@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav, seekSeconds } from "./helpers";
-import { areaColor, averageColor, copyFiles, downloadVideo, exportVideo, makeMusic, makePhoto, probe, test, tone } from "./media";
+import { areaColor, averageColor, band, copyFiles, downloadVideo, exportVideo, makeMusic, makePhoto, probe, samples, test, tone } from "./media";
 
 function inRange(value: number, min: number, max: number) {
   return value >= min && value <= max;
@@ -86,7 +86,7 @@ test("加入照片和影片：照選的順序接在最後面、每次一筆可�
   await expect(page.getByTestId("media-notice")).toContainText("3 個影片或照片都已連結");
 });
 
-test("背景音樂：放到影片結尾為止、照選的音量；預覽時跟著播放頭播；輸出時混進去", async ({ page, media }) => {
+test("背景音樂：放到影片結尾為止、照選的音量；預覽時跟著播放頭播；輸出時混進去，頭尾淡入淡出、有人講話時自動調小（和電腦版 Editkin 一樣）", async ({ page, media }) => {
   test.setTimeout(150_000);
   const photo = makePhoto(media.dir, "still.png", "white", 640, 360);
   const music = makeMusic(media.dir, "music.m4a", 1000, 20);
@@ -116,12 +116,31 @@ test("背景音樂：放到影片結尾為止、照選的音量；預覽時跟�
   await page.getByRole("button", { name: "暫停預覽" }).click();
   await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused)).toBe(true);
 
-  await exportVideo(page, "720p");
+  // 原音：不拉平，音樂的音量才量得準（淡入淡出與講話時調小，三種聲音處理都一樣會做）。
+  await exportVideo(page, "720p", { sound: "original" });
   const file = await downloadVideo(page);
   const info = probe(file);
   expect(inRange(info.duration, 5.95, 6.1), `長度還是 6 秒（實際 ${info.duration}）`).toBe(true);
-  // 測試音是 1/8 滿刻度（RMS 約 0.088），音量 30% 約 0.026。
-  const only = tone(file, 3.3, 5.7);
+  // 照片那段沒人講話、還沒開始淡出（音樂 6 秒，最後 1.2 秒淡出）：測試音是 1/8 滿刻度（RMS 約 0.088），音量 30% 約 0.026。
+  const only = tone(file, 3.5, 4.6);
   expect(inRange(only.frequency, 990, 1010), `照片那段聽得到音樂的 1000Hz（實際 ${only.frequency.toFixed(1)}）`).toBe(true);
-  expect(inRange(only.rms, 0.02, 0.033), `音樂是 30% 的音量（RMS ${only.rms.toFixed(4)}）`).toBe(true);
+  const data = samples(file);
+  const musicLevel = band(data, 3.5, 4.6, 1000);
+  expect(inRange(musicLevel, 0.02, 0.033), `音樂是 30% 的音量（RMS ${musicLevel.toFixed(4)}）`).toBe(true);
+  // 紅色那支在講話（440Hz）的時候，音樂被調小（Editkin 的閃避：這個音量約小 12 dB），講話本身不受影響。
+  const ducked = band(data, 0.8, 2.6, 1000) / musicLevel;
+  expect(ducked, `有人講話時音樂變小（剩 ${(ducked * 100).toFixed(0)}%）`).toBeLessThan(0.5);
+  const speech = band(data, 0.8, 2.6, 440);
+  expect(inRange(speech, 0.07, 0.1), `講話的音量照原本（RMS ${speech.toFixed(4)}）`).toBe(true);
+  // 頭尾淡入淡出：一開始（同樣被調小的情況下）比 1 秒左右小很多；結尾最後 0.2 秒幾乎聽不到。
+  const fadeIn = band(data, 0.05, 0.25, 1000) / band(data, 0.8, 1, 1000);
+  expect(fadeIn, `音樂從小聲開始（${(fadeIn * 100).toFixed(0)}%）`).toBeLessThan(0.4);
+  const fadeOut = band(data, 5.75, 5.95, 1000) / musicLevel;
+  expect(fadeOut, `音樂在結尾淡出（剩 ${(fadeOut * 100).toFixed(0)}%）`).toBeLessThan(0.3);
+
+  // 專案檔記著這首是背景音樂（Editkin 的 role），電腦版 Editkin 輸出時也會同樣淡入淡出、閃避。
+  const projectDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "儲存專案檔" }).click();
+  const saved = JSON.parse(await readFile(await (await projectDownload).path(), "utf8")) as { assets: Array<{ name: string; role?: string }> };
+  expect(saved.assets.map((asset) => [asset.name, asset.role ?? null])).toEqual([["red.mp4", null], ["still.png", null], ["music.m4a", "background-music"]]);
 });

@@ -1,7 +1,9 @@
 /**
- * 聲音混音：每個片段的聲音各自解碼、換成輸出取樣率（線性內插）、乘上音量後加總。
+ * 聲音混音：每個片段的聲音各自解碼、換成輸出取樣率（線性內插）、乘上音量（與淡入淡出）後加總。
  * 一次只處理一小段（例如 1 秒），每個片段只留住「這一段需要的」原始取樣，長影片也不會把整段聲音放進記憶體。
+ * 混完不削峰：輸出影片時交給最後的拉平與限幅（audioChain.ts），先削掉會留下破音，後面再怎麼調小都救不回來。
  */
+import { edgeFade } from "./mastering";
 
 export const OUTPUT_SAMPLE_RATE = 48_000;
 export const OUTPUT_CHANNELS = 2;
@@ -25,6 +27,8 @@ export interface AudioPlacement {
   /** 時間軸時間 + offset = 素材時間（秒）：sourceStart − start，再加上素材本身的起始時間。 */
   offset: number;
   volume: number;
+  /** 頭尾各淡入、淡出幾秒（背景音樂用，照 Editkin 0.15；沒有或 0 = 不淡）。 */
+  fade?: number;
 }
 
 /** 容許的時間戳誤差（取樣數）：容器時間戳四捨五入造成的 1～2 個取樣差，不當成空隙或重疊。 */
@@ -62,7 +66,8 @@ export class ClipAudio {
     const lastPosition = this.position(to - 1);
     while (!this.ended && this.bufferStart + this.length <= Math.floor(lastPosition) + 1) await this.pull();
 
-    const { volume } = this.placement;
+    const { volume, start, end } = this.placement;
+    const fade = this.placement.fade ?? 0;
     const [left, right] = this.buffers as [Float32Array, Float32Array];
     const outLeft = out[0]!;
     const outRight = out[1] ?? out[0]!;
@@ -73,8 +78,9 @@ export class ClipAudio {
       const fraction = position - index;
       const next = index + 1 < this.length ? index + 1 : index;
       const target = frame - windowStart;
-      outLeft[target]! += (left[index]! + (left[next]! - left[index]!) * fraction) * volume;
-      if (outRight !== outLeft) outRight[target]! += (right[index]! + (right[next]! - right[index]!) * fraction) * volume;
+      const gain = fade > 0 ? volume * edgeFade(frame / OUTPUT_SAMPLE_RATE - start, end - start, fade, fade) : volume;
+      outLeft[target]! += (left[index]! + (left[next]! - left[index]!) * fraction) * gain;
+      if (outRight !== outLeft) outRight[target]! += (right[index]! + (right[next]! - right[index]!) * fraction) * gain;
     }
     // 用過的舊取樣丟掉，只留下一段內插需要的最後一個。
     this.discardBefore(Math.floor(lastPosition));
@@ -139,7 +145,7 @@ export class ClipAudio {
   }
 }
 
-/** 混完的聲音限制在 −1～1：幾段大音量疊在一起時，超出的部分削掉，而不是讓編碼器爆音。 */
+/** 限制在 −1～1（不經過限幅器的用途，例如送去辨識字幕）：幾段大音量疊在一起時，超出的部分削掉。 */
 export function clampInPlace(channels: Float32Array[]): void {
   for (const channel of channels) {
     for (let index = 0; index < channel.length; index += 1) {
@@ -181,7 +187,6 @@ export class AudioMixer {
     const finished = this.active.filter((clip) => clip.endFrame <= windowEnd);
     this.active = this.active.filter((clip) => clip.endFrame > windowEnd);
     for (const clip of finished) await clip.close();
-    clampInPlace(out);
     return out;
   }
 

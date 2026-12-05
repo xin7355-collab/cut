@@ -126,7 +126,7 @@ describe("ClipAudio", () => {
 });
 
 describe("AudioMixer", () => {
-  it("重疊的片段相加、乘上各自音量，超過 1 的削掉", async () => {
+  it("重疊的片段相加、乘上各自音量；超過 1 也不削（交給輸出的限幅器，先削會破音）", async () => {
     const constant = (value: number) => () => value;
     const [left] = await renderAll(
       [placement({ end: 1 }), placement({ start: 0.5, end: 1, offset: -0.5 }), placement({ start: 0, end: 0.25, volume: 0.5 })],
@@ -136,7 +136,23 @@ describe("AudioMixer", () => {
     );
     expect(left![100]).toBeCloseTo(0.8, 6);
     expect(left![RATE / 4 + 100]).toBeCloseTo(0.6, 6);
-    expect(left![RATE / 2 + 100]).toBe(1);
+    expect(left![RATE / 2 + 100]).toBeCloseTo(1.2, 6);
+  });
+
+  it("背景音樂頭尾淡入淡出（直線），乘在音量上；切成幾塊混結果一樣", async () => {
+    const one = () => 1;
+    const music = placement({ start: 1, end: 3, offset: -1, volume: 0.5, fade: 0.4 });
+    const [whole] = await renderAll([music], [chunked(one, RATE, 0, 2)], 4 * RATE, 4 * RATE);
+    const [pieces] = await renderAll([music], [chunked(one, RATE, 0, 2)], 4 * RATE, 1234);
+    expect(Array.from(pieces!)).toEqual(Array.from(whole!));
+    expect(whole![RATE - 1]).toBe(0);
+    expect(whole![RATE]).toBe(0);
+    expect(whole![RATE + 0.2 * RATE]).toBeCloseTo(0.25, 6);
+    expect(whole![RATE + 0.4 * RATE]).toBeCloseTo(0.5, 6);
+    expect(whole![2 * RATE]).toBeCloseTo(0.5, 6);
+    expect(whole![3 * RATE - 0.2 * RATE]).toBeCloseTo(0.25, 6);
+    expect(whole![3 * RATE - 1]).toBeLessThan(0.001);
+    expect(whole![3 * RATE]).toBe(0);
   });
 
   it("片段第一次用到才開解碼器、用完就關；沒有聲音的片段（open 回傳 null）略過", async () => {

@@ -10,6 +10,8 @@
  *   esbuild 打包時會留下 `// node_modules/<套件>/…` 的註解，照這個找。
  * - npm 套件沒附 LICENSE 檔（ONNX Runtime 的 npm 套件就沒有）：用 FALLBACK_LICENSES 補；
  *   沒有補的就讓建置失敗，不默默交出少了授權全文的清單。
+ * - 直接放進網站的 wasm 檔（人聲降噪的 RNNoise）：不是 JS 模組，套件的 LICENSE 只管包裝它的 JS，
+ *   wasm 本身的授權（BSD）要另外附：ASSET_NOTICES 依輸出的檔名補上。
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -57,6 +59,65 @@ export const FALLBACK_LICENSES: Readonly<Record<string, { identifier: string; te
   },
   "onnxruntime-common": { identifier: "MIT", text: MIT_MICROSOFT },
 };
+
+/** RNNoise 原始碼每個檔頭的著作權人與條款（rnnoise-sys 0.1.3 收錄的 xiph/rnnoise 原始碼，條款一字不改）。 */
+const RNNOISE_NOTICE = `Copyright (c) 2017 Mozilla
+Copyright (c) 2017 Jean-Marc Valin
+Copyright (c) 2018 Gregor Richards
+Copyright (c) 2003-2008 Jean-Marc Valin
+Copyright (c) 2005-2007, Xiph.Org Foundation
+Copyright (c) 2007-2009 Xiph.Org Foundation
+Copyright (c) 2009-2010 Xiph.Org Foundation
+Copyright (c) 2007-2008 CSIRO
+Copyright (c) 2008, Xiph.Org Foundation, CSIRO
+Copyright (c) 2008-2011 Octasic Inc.
+Copyright (c) 2003-2004, Mark Borgerding
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+\`\`AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The WebAssembly binary (rnnoise_simd.wasm) was built by @shiguredo/rnnoise-wasm 2022.2.0
+and is distributed in @sapphi-red/web-noise-suppressor 0.4.2 (MIT). It also contains
+Emscripten runtime and libc code; see https://github.com/emscripten-core/emscripten/blob/main/LICENSE`;
+
+/** 輸出的檔名 → 這個檔案本身的授權（Vite 打包時加了內容雜湊：rnnoise_simd-<雜湊>.wasm）。 */
+export const ASSET_NOTICES: ReadonlyArray<{ asset: RegExp; entry: LicenseEntry }> = [
+  {
+    asset: /(?:^|\/)rnnoise_simd-[\w-]+\.wasm$/,
+    entry: { name: "rnnoise (WebAssembly build)", version: "2022.2.0", identifier: "BSD", text: RNNOISE_NOTICE },
+  },
+];
+
+/** 這次建置輸出了哪些需要另外附授權的二進位檔。 */
+export function assetNotices(fileNames: Iterable<string>): LicenseEntry[] {
+  const found = new Map<string, LicenseEntry>();
+  for (const fileName of fileNames) {
+    for (const notice of ASSET_NOTICES) {
+      if (notice.asset.test(fileName)) found.set(`${notice.entry.name}@${notice.entry.version}`, notice.entry);
+    }
+  }
+  return [...found.values()];
+}
 
 /** 模組路徑 → 它所屬套件的根目錄與名稱（取最後一個 node_modules 之後的那一層，scope 套件取兩層）。 */
 export function packageOf(moduleId: string): { dir: string; name: string } | null {
@@ -197,13 +258,14 @@ export function workerLicenses(fileName: string): { collect: Plugin; merge: Plug
       // 等 Vite 內建的授權清單產生之後才合併。
       order: "post",
       handler(_options, bundle) {
-        if (!entries.size) return;
+        const all = [...entries.values(), ...assetNotices(Object.keys(bundle))];
+        if (!all.length) return;
         const asset = bundle[fileName];
         if (!asset || asset.type !== "asset") {
           this.error(`找不到 Vite 產生的 ${fileName}：請確認 vite.config.ts 的 build.license.fileName 和這裡一致。`);
         }
         const text = typeof asset.source === "string" ? asset.source : new TextDecoder().decode(asset.source);
-        asset.source = mergeLicenseMarkdown(text, [...entries.values()]);
+        asset.source = mergeLicenseMarkdown(text, all);
       },
     },
   };

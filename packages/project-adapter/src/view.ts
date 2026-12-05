@@ -14,6 +14,8 @@ export interface AssetView {
   width: number | null;
   height: number | null;
   isComposition: boolean;
+  /** 素材的用途（Editkin MediaAsset.role），例如背景音樂的 "background-music"；沒有是 null。 */
+  role: string | null;
 }
 
 /** 轉場（Editkin 的 CreativeTransition）：樣式 id 與秒數。樣式手機不一定認得，輸出時由 transitions.ts 判斷。 */
@@ -192,6 +194,7 @@ export function buildView(doc: JsonObject): ProjectView {
       width: num(asset.width) ?? null,
       height: num(asset.height) ?? null,
       isComposition: typeof asset.compositionId === "string",
+      role: str(asset.role) ?? null,
     };
   });
   const assetById = new Map(assets.map((asset) => [asset.id, asset]));

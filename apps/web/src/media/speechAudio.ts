@@ -1,4 +1,4 @@
-import { AudioMixer, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
+import { AudioMixer, clampInPlace, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
 import { openAsset, pcmSource, type OpenedAsset } from "./decode";
 import type { LinkedMedia } from "./library";
 import type { RenderPlan } from "./plan";
@@ -78,7 +78,10 @@ export async function extractSpeechAudio(
     for (let from = 0; from < totalFrames; from += WINDOW_FRAMES) {
       signal.throwIfAborted();
       const frames = Math.min(WINDOW_FRAMES, totalFrames - from);
-      const out = downsampler.process(await mixer.render(from, frames));
+      const mixed = await mixer.render(from, frames);
+      // 混音器不削峰（交給輸出的限幅器）；辨識只要不爆掉的波形。
+      clampInPlace(mixed);
+      const out = downsampler.process(mixed);
       samples.set(out.subarray(0, samples.length - written), written);
       written += out.length;
       options.onProgress?.((from + frames) / totalFrames);

@@ -1,0 +1,751 @@
+{
+  "generatedBy": "npm run audio:reference",
+  "ffmpeg": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
+  "note": "Editkin 0.15 的輸出參數：sidechaincompress=threshold=0.025:ratio=8:attack=25:release=360:makeup=1；loudnorm=I=-18:LRA=11:TP=-3。",
+  "sampleRate": 48000,
+  "loudness": [
+    {
+      "name": "1 kHz、−20 dBFS、雙聲道",
+      "signal": {
+        "segments": [
+          {
+            "seconds": 5,
+            "tones": [
+              {
+                "frequency": 1000,
+                "amplitude": 0.1
+              }
+            ]
+          }
+        ]
+      },
+      "integrated": -20,
+      "truePeak": -20
+    },
+    {
+      "name": "1 kHz、0 dBFS、只有左聲道（BS.1770：−3.01）",
+      "signal": {
+        "left": true,
+        "segments": [
+          {
+            "seconds": 5,
+            "tones": [
+              {
+                "frequency": 1000,
+                "amplitude": 1
+              }
+            ]
+          }
+        ]
+      },
+      "integrated": -3,
+      "truePeak": 0
+    },
+    {
+      "name": "EBU 3341 案例 3：−36／−23／−36 dBFS（門檻）",
+      "signal": {
+        "segments": [
+          {
+            "seconds": 10,
+            "tones": [
+              {
+                "frequency": 1000,
+                "amplitude": 0.015849
+              }
+            ]
+          },
+          {
+            "seconds": 60,
+            "tones": [
+              {
+                "frequency": 1000,
+                "amplitude": 0.070795
+              }
+            ]
+          },
+          {
+            "seconds": 10,
+            "tones": [
+              {
+                "frequency": 1000,
+                "amplitude": 0.015849
+              }
+            ]
+          }
+        ]
+      },
+      "integrated": -23,
+      "truePeak": -23
+    },
+    {
+      "name": "EBU 3341 案例 5：−26／−20／−26 dBFS（相對門檻）",
+      "signal": {
+        "segments": [
+          {
+            "seconds": 20,
+            "tones": [
+              {
+                "frequency": 1000,
+                "amplitude": 0.050119
+              }
+            ]
+          },
+          {
+            "seconds": 20.1,
+            "tones": [
+              {
+                "frequency": 1000,
+                "amplitude": 0.1
+              }
+            ]
+          },
+          {
+            "seconds": 20,
+            "tones": [
+              {
+                "frequency": 1000,
+                "amplitude": 0.050119
+              }
+            ]
+          }
+        ]
+      },
+      "integrated": -23,
+      "truePeak": -20
+    },
+    {
+      "name": "100 Hz＋3 kHz＋10 kHz（K 加權）",
+      "signal": {
+        "segments": [
+          {
+            "seconds": 5,
+            "tones": [
+              {
+                "frequency": 100,
+                "amplitude": 0.1
+              },
+              {
+                "frequency": 3000,
+                "amplitude": 0.05
+              },
+              {
+                "frequency": 10000,
+                "amplitude": 0.05
+              }
+            ]
+          }
+        ]
+      },
+      "integrated": -17.7,
+      "truePeak": -14
+    },
+    {
+      "name": "12 kHz、相位 45°（取樣點之間的峰值）",
+      "signal": {
+        "segments": [
+          {
+            "seconds": 2,
+            "tones": [
+              {
+                "frequency": 12000,
+                "amplitude": 0.5,
+                "phase": 0.7853981633974483
+              }
+            ]
+          }
+        ]
+      },
+      "integrated": -2.7,
+      "truePeak": -5.4
+    }
+  ],
+  "ducking": {
+    "music": {
+      "segments": [
+        {
+          "seconds": 3,
+          "tones": [
+            {
+              "frequency": 2000,
+              "amplitude": 0.0625
+            }
+          ]
+        }
+      ]
+    },
+    "results": [
+      {
+        "key": {
+          "segments": [
+            {
+              "seconds": 3,
+              "tones": [
+                {
+                  "frequency": 300,
+                  "amplitude": 0.012
+                }
+              ]
+            }
+          ]
+        },
+        "rms": [
+          {
+            "from": 0,
+            "to": 0.02,
+            "value": 0.0441942
+          },
+          {
+            "from": 0.02,
+            "to": 0.05,
+            "value": 0.0441942
+          },
+          {
+            "from": 0.05,
+            "to": 0.1,
+            "value": 0.0441942
+          },
+          {
+            "from": 0.1,
+            "to": 0.2,
+            "value": 0.0441942
+          },
+          {
+            "from": 0.2,
+            "to": 0.5,
+            "value": 0.0441942
+          },
+          {
+            "from": 0.5,
+            "to": 1,
+            "value": 0.0441942
+          },
+          {
+            "from": 1,
+            "to": 1.5,
+            "value": 0.0441942
+          },
+          {
+            "from": 1.5,
+            "to": 1.6,
+            "value": 0.0441942
+          },
+          {
+            "from": 1.6,
+            "to": 1.8,
+            "value": 0.0441942
+          },
+          {
+            "from": 1.8,
+            "to": 2.2,
+            "value": 0.0441942
+          },
+          {
+            "from": 2.2,
+            "to": 3,
+            "value": 0.0441942
+          }
+        ]
+      },
+      {
+        "key": {
+          "segments": [
+            {
+              "seconds": 3,
+              "tones": [
+                {
+                  "frequency": 300,
+                  "amplitude": 0.02
+                }
+              ]
+            }
+          ]
+        },
+        "rms": [
+          {
+            "from": 0,
+            "to": 0.02,
+            "value": 0.0441797
+          },
+          {
+            "from": 0.02,
+            "to": 0.05,
+            "value": 0.0437443
+          },
+          {
+            "from": 0.05,
+            "to": 0.1,
+            "value": 0.0434164
+          },
+          {
+            "from": 0.1,
+            "to": 0.2,
+            "value": 0.0433566
+          },
+          {
+            "from": 0.2,
+            "to": 0.5,
+            "value": 0.0433538
+          },
+          {
+            "from": 0.5,
+            "to": 1,
+            "value": 0.0433538
+          },
+          {
+            "from": 1,
+            "to": 1.5,
+            "value": 0.0433538
+          },
+          {
+            "from": 1.5,
+            "to": 1.6,
+            "value": 0.0433538
+          },
+          {
+            "from": 1.6,
+            "to": 1.8,
+            "value": 0.0433538
+          },
+          {
+            "from": 1.8,
+            "to": 2.2,
+            "value": 0.0433538
+          },
+          {
+            "from": 2.2,
+            "to": 3,
+            "value": 0.0433538
+          }
+        ]
+      },
+      {
+        "key": {
+          "segments": [
+            {
+              "seconds": 3,
+              "tones": [
+                {
+                  "frequency": 300,
+                  "amplitude": 0.03
+                }
+              ]
+            }
+          ]
+        },
+        "rms": [
+          {
+            "from": 0,
+            "to": 0.02,
+            "value": 0.0423847
+          },
+          {
+            "from": 0.02,
+            "to": 0.05,
+            "value": 0.0387517
+          },
+          {
+            "from": 0.05,
+            "to": 0.1,
+            "value": 0.0377734
+          },
+          {
+            "from": 0.1,
+            "to": 0.2,
+            "value": 0.0376193
+          },
+          {
+            "from": 0.2,
+            "to": 0.5,
+            "value": 0.0376123
+          },
+          {
+            "from": 0.5,
+            "to": 1,
+            "value": 0.0376123
+          },
+          {
+            "from": 1,
+            "to": 1.5,
+            "value": 0.0376123
+          },
+          {
+            "from": 1.5,
+            "to": 1.6,
+            "value": 0.0376123
+          },
+          {
+            "from": 1.6,
+            "to": 1.8,
+            "value": 0.0376123
+          },
+          {
+            "from": 1.8,
+            "to": 2.2,
+            "value": 0.0376123
+          },
+          {
+            "from": 2.2,
+            "to": 3,
+            "value": 0.0376123
+          }
+        ]
+      },
+      {
+        "key": {
+          "segments": [
+            {
+              "seconds": 3,
+              "tones": [
+                {
+                  "frequency": 300,
+                  "amplitude": 0.05
+                }
+              ]
+            }
+          ]
+        },
+        "rms": [
+          {
+            "from": 0,
+            "to": 0.02,
+            "value": 0.0349614
+          },
+          {
+            "from": 0.02,
+            "to": 0.05,
+            "value": 0.0273453
+          },
+          {
+            "from": 0.05,
+            "to": 0.1,
+            "value": 0.0261038
+          },
+          {
+            "from": 0.1,
+            "to": 0.2,
+            "value": 0.025923
+          },
+          {
+            "from": 0.2,
+            "to": 0.5,
+            "value": 0.0259149
+          },
+          {
+            "from": 0.5,
+            "to": 1,
+            "value": 0.0259149
+          },
+          {
+            "from": 1,
+            "to": 1.5,
+            "value": 0.0259149
+          },
+          {
+            "from": 1.5,
+            "to": 1.6,
+            "value": 0.0259149
+          },
+          {
+            "from": 1.6,
+            "to": 1.8,
+            "value": 0.0259149
+          },
+          {
+            "from": 1.8,
+            "to": 2.2,
+            "value": 0.0259149
+          },
+          {
+            "from": 2.2,
+            "to": 3,
+            "value": 0.0259149
+          }
+        ]
+      },
+      {
+        "key": {
+          "segments": [
+            {
+              "seconds": 3,
+              "tones": [
+                {
+                  "frequency": 300,
+                  "amplitude": 0.2
+                }
+              ]
+            }
+          ]
+        },
+        "rms": [
+          {
+            "from": 0,
+            "to": 0.02,
+            "value": 0.0135896
+          },
+          {
+            "from": 0.02,
+            "to": 0.05,
+            "value": 0.00813026
+          },
+          {
+            "from": 0.05,
+            "to": 0.1,
+            "value": 0.0077607
+          },
+          {
+            "from": 0.1,
+            "to": 0.2,
+            "value": 0.00770696
+          },
+          {
+            "from": 0.2,
+            "to": 0.5,
+            "value": 0.00770455
+          },
+          {
+            "from": 0.5,
+            "to": 1,
+            "value": 0.00770455
+          },
+          {
+            "from": 1,
+            "to": 1.5,
+            "value": 0.00770455
+          },
+          {
+            "from": 1.5,
+            "to": 1.6,
+            "value": 0.00770455
+          },
+          {
+            "from": 1.6,
+            "to": 1.8,
+            "value": 0.00770455
+          },
+          {
+            "from": 1.8,
+            "to": 2.2,
+            "value": 0.00770455
+          },
+          {
+            "from": 2.2,
+            "to": 3,
+            "value": 0.00770455
+          }
+        ]
+      },
+      {
+        "key": {
+          "segments": [
+            {
+              "seconds": 3,
+              "tones": [
+                {
+                  "frequency": 300,
+                  "amplitude": 0.5
+                }
+              ]
+            }
+          ]
+        },
+        "rms": [
+          {
+            "from": 0,
+            "to": 0.02,
+            "value": 0.00773611
+          },
+          {
+            "from": 0.02,
+            "to": 0.05,
+            "value": 0.00364676
+          },
+          {
+            "from": 0.05,
+            "to": 0.1,
+            "value": 0.003481
+          },
+          {
+            "from": 0.1,
+            "to": 0.2,
+            "value": 0.00345689
+          },
+          {
+            "from": 0.2,
+            "to": 0.5,
+            "value": 0.00345581
+          },
+          {
+            "from": 0.5,
+            "to": 1,
+            "value": 0.00345581
+          },
+          {
+            "from": 1,
+            "to": 1.5,
+            "value": 0.00345581
+          },
+          {
+            "from": 1.5,
+            "to": 1.6,
+            "value": 0.00345581
+          },
+          {
+            "from": 1.6,
+            "to": 1.8,
+            "value": 0.00345581
+          },
+          {
+            "from": 1.8,
+            "to": 2.2,
+            "value": 0.00345581
+          },
+          {
+            "from": 2.2,
+            "to": 3,
+            "value": 0.00345581
+          }
+        ]
+      },
+      {
+        "key": {
+          "segments": [
+            {
+              "seconds": 1.5,
+              "tones": [
+                {
+                  "frequency": 300,
+                  "amplitude": 0.2
+                }
+              ]
+            },
+            {
+              "seconds": 1.5,
+              "tones": []
+            }
+          ]
+        },
+        "rms": [
+          {
+            "from": 0,
+            "to": 0.02,
+            "value": 0.0135896
+          },
+          {
+            "from": 0.02,
+            "to": 0.05,
+            "value": 0.00813026
+          },
+          {
+            "from": 0.05,
+            "to": 0.1,
+            "value": 0.0077607
+          },
+          {
+            "from": 0.1,
+            "to": 0.2,
+            "value": 0.00770696
+          },
+          {
+            "from": 0.2,
+            "to": 0.5,
+            "value": 0.00770455
+          },
+          {
+            "from": 0.5,
+            "to": 1,
+            "value": 0.00770455
+          },
+          {
+            "from": 1,
+            "to": 1.5,
+            "value": 0.00770455
+          },
+          {
+            "from": 1.5,
+            "to": 1.6,
+            "value": 0.0100191
+          },
+          {
+            "from": 1.6,
+            "to": 1.8,
+            "value": 0.0219515
+          },
+          {
+            "from": 1.8,
+            "to": 2.2,
+            "value": 0.0427326
+          },
+          {
+            "from": 2.2,
+            "to": 3,
+            "value": 0.0441942
+          }
+        ]
+      }
+    ]
+  },
+  "leveling": {
+    "program": {
+      "segments": [
+        {
+          "seconds": 8,
+          "tones": [
+            {
+              "frequency": 440,
+              "amplitude": 0.25
+            },
+            {
+              "frequency": 1250,
+              "amplitude": 0.1
+            }
+          ]
+        },
+        {
+          "seconds": 8,
+          "tones": [
+            {
+              "frequency": 440,
+              "amplitude": 0.0889
+            },
+            {
+              "frequency": 1250,
+              "amplitude": 0.0355
+            }
+          ]
+        },
+        {
+          "seconds": 8,
+          "tones": [
+            {
+              "frequency": 440,
+              "amplitude": 0.25
+            },
+            {
+              "frequency": 1250,
+              "amplitude": 0.1
+            }
+          ]
+        }
+      ]
+    },
+    "sections": [
+      {
+        "from": 2,
+        "to": 6,
+        "integrated": -17.9
+      },
+      {
+        "from": 10,
+        "to": 14,
+        "integrated": -23.5
+      },
+      {
+        "from": 18,
+        "to": 22,
+        "integrated": -16.1
+      }
+    ],
+    "integrated": -18.3,
+    "truePeak": -12.8
+  }
+}

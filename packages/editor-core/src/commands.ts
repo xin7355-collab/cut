@@ -28,6 +28,8 @@ export interface AssetInput {
   kind: "video" | "audio" | "image";
   uri: string;
   duration: number;
+  /** 素材的用途：背景音樂是 "background-music"（Editkin 輸出時淡入淡出、被人聲壓低、預覽分開播）。 */
+  role?: string;
   width?: number;
   height?: number;
 }

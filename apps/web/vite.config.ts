@@ -71,7 +71,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}"],
+        // 人聲降噪的 RNNoise（157 KB）一起預先下載：沒網路時輸出也能降噪。
+        globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}", "**/rnnoise_simd-*.wasm"],
         // 自動字幕的程式（約 0.5 MB）與繁中字典（約 1 MB）不預先下載：沒用自動字幕的人不必多下載，
         // 用過一次就由下面的 runtimeCaching 留在手機上。
         globIgnores: ["**/speechWorker-*.js", "**/zhConvert-*.js"],

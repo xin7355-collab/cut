@@ -567,11 +567,13 @@ function importAsset(doc: JsonObject, input: AssetInput): JsonObject {
     throw new EditError("素材缺少名稱或檔名", "BAD_DATA");
   }
   if (!isFiniteNumber(input.duration) || input.duration <= 0) throw new EditError("素材長度必須大於 0 秒", "OUT_OF_RANGE");
+  // 和 Editkin 0.15 的指令檢查一樣：用途只要是文字就收（不認得的值 Editkin 當一般素材）；不是文字兩邊都拒絕。
+  if (input.role !== undefined && typeof input.role !== "string") throw new EditError("素材用途的格式不對", "BAD_DATA");
   // Editkin 的完整路徑不檢查寬高，但畫面要用寬高算縮放，0 或負數會讓輸出整片黑：手機刻意擋下。
   for (const value of [input.width, input.height]) {
     if (value !== undefined && (!isFiniteNumber(value) || value <= 0)) throw new EditError("素材的寬高不合法", "OUT_OF_RANGE");
   }
-  const asset = clean({ id: input.id, name: input.name, kind: input.kind, uri: input.uri, duration: input.duration, width: input.width, height: input.height });
+  const asset = clean({ id: input.id, name: input.name, kind: input.kind, uri: input.uri, duration: input.duration, role: input.role, width: input.width, height: input.height });
   return { ...doc, assets: [...assets, asset] };
 }
 

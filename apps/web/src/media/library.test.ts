@@ -3,7 +3,7 @@ import type { AssetView } from "@cut/project-adapter";
 import { getMedia, linkMedia, forgetMedia, unlinkMedia, matchMedia, type MatchCandidate, type MediaInfo } from "./library";
 
 function asset(id: string, name: string, duration: number | null, kind: AssetView["kind"] = "video"): AssetView {
-  return { id, name, kind, duration, fileName: name, width: null, height: null, isComposition: false };
+  return { id, name, kind, duration, fileName: name, width: null, height: null, isComposition: false, role: null };
 }
 
 function file(name: string, duration: number, kind: MediaInfo["kind"] = "video", audioDecodable = true): MatchCandidate {

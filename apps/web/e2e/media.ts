@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -55,6 +55,42 @@ export function makeTalkVideo(dir: string, name: string, seconds: number, audio:
   run("ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-y", ...video, ...sound,
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", ...(audio ? ["-c:a", "aac", "-shortest"] : ["-an"]), path,
+  ]);
+  return path;
+}
+
+/** 16 位元單聲道 WAV（ffmpeg 讀得懂、不用另外裝套件）。 */
+function wavFile(samples: Float32Array, rate: number): Buffer {
+  const data = Buffer.alloc(samples.length * 2);
+  samples.forEach((value, index) => data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, value)) * 32_767), index * 2));
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+/**
+ * 聲音自己算好（48 kHz 單聲道，±1）的影片：測降噪、拉平這種要精確控制聲音內容的情況
+ * （ffmpeg 的式子寫不出會慢慢變的音高、固定種子的噪音）。AAC 用 192 kbps，小聲的噪音也保留得住。
+ */
+export function makeSoundVideo(dir: string, name: string, samples: Float32Array): string {
+  const wav = join(dir, `${name}.wav`);
+  writeFileSync(wav, wavFile(samples, 48_000));
+  const path = join(dir, name);
+  run("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", `color=c=orange:s=320x180:r=30:d=${samples.length / 48_000}`, "-i", wav,
+    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", path,
   ]);
   return path;
 }
@@ -125,9 +161,17 @@ export const test = appTest.extend<object, { media: Media }>({
 /** 真的在瀏覽器裡一格一格編碼：本機幾秒，CI 機器慢又和其他測試搶 CPU，等久一點。 */
 export const RENDER_TIMEOUT = 90_000;
 
-export async function exportVideo(page: Page, quality: "720p" | "1080p") {
+/** 匯出頁的聲音、淡入淡出選項；沒給就用預設（拉平音量、不淡入淡出）。 */
+export interface ExportChoices {
+  sound?: "level" | "level-denoise" | "original";
+  fade?: 0 | 0.5 | 1 | 2;
+}
+
+export async function exportVideo(page: Page, quality: "720p" | "1080p", choices: ExportChoices = {}) {
   await nav(page, "匯出").click();
   await page.getByLabel("輸出畫質").selectOption(quality);
+  if (choices.sound) await page.getByLabel("聲音處理").selectOption(choices.sound);
+  if (choices.fade !== undefined) await page.getByLabel("開頭結尾淡入淡出").selectOption(String(choices.fade));
   await page.getByRole("button", { name: "開始輸出影片" }).click();
   const done = page.getByTestId("render-done");
   await expect(done).toBeVisible({ timeout: RENDER_TIMEOUT });
@@ -224,4 +268,60 @@ export function tone(file: string, from: number, to: number): { frequency: numbe
   }
   const count = Math.max(1, end - start);
   return { frequency: crossings / 2 / ((end - start) / 48000), rms: Math.sqrt(energy / count) / 32768 };
+}
+
+/**
+ * 整支的聲音（左右平均成單聲道、48 kHz，±1）：解碼一次，多個時間段一起算。
+ * 用 16 位元整數輸出（和 tone() 一樣）：ffmpeg 混成單聲道時，輸出浮點數不會把左右各乘 0.5（是各乘 0.707），量起來會大 3 dB。
+ */
+export function samples(file: string): Float32Array {
+  const raw = run("ffmpeg", ["-v", "error", "-i", file, "-f", "s16le", "-ac", "1", "-ar", "48000", "-"]);
+  const pcm = new Int16Array(raw.buffer, raw.byteOffset, Math.floor(raw.length / 2));
+  return Float32Array.from(pcm, (value) => value / 32_768);
+}
+
+/** 一段時間的音量（RMS，滿刻度正弦波約 0.707）。 */
+export function rmsOf(data: Float32Array, from: number, to: number): number {
+  const start = Math.floor(from * 48_000);
+  const end = Math.min(data.length, Math.floor(to * 48_000));
+  let energy = 0;
+  for (let index = start; index < end; index += 1) energy += data[index]! * data[index]!;
+  return Math.sqrt(energy / Math.max(1, end - start));
+}
+
+/**
+ * 一段時間裡某個音高的成分有多大（單一頻率的傅立葉係數，換算成那個正弦波的 RMS）：
+ * 人聲與背景音樂用不同音高，就能分開量（例如音樂有沒有在講話時被調小）。時間段取整數個週期，其他音高幾乎不會漏進來。
+ */
+export function band(data: Float32Array, from: number, to: number, frequency: number): number {
+  const start = Math.floor(from * 48_000);
+  const end = Math.min(data.length, Math.floor(to * 48_000));
+  const step = (2 * Math.PI * frequency) / 48_000;
+  let real = 0;
+  let imaginary = 0;
+  for (let index = start; index < end; index += 1) {
+    real += data[index]! * Math.cos(step * index);
+    imaginary -= data[index]! * Math.sin(step * index);
+  }
+  return (Math.SQRT2 * Math.hypot(real, imaginary)) / Math.max(1, end - start);
+}
+
+/**
+ * 響度（ffmpeg 的 ebur128 濾鏡，ITU-R BS.1770，和電腦版 Editkin 用的 loudnorm 同一套量法）：
+ * integrated（LUFS）與真實峰值（dBTP）。給 from／to 只量那一段。
+ */
+export function loudness(file: string, from?: number, to?: number): { integrated: number; truePeak: number } {
+  const range = from === undefined ? [] : ["-ss", String(from), ...(to === undefined ? [] : ["-to", String(to)])];
+  const result = spawnSync("ffmpeg", ["-hide_banner", "-nostats", ...range, "-i", file, "-map", "0:a", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0) throw new Error(`ffmpeg 量響度失敗：${result.error?.message ?? result.stderr}`);
+  const summary = result.stderr.slice(result.stderr.lastIndexOf("Summary:"));
+  const number = (pattern: RegExp) => {
+    const text = pattern.exec(summary)?.[1];
+    if (text === undefined) throw new Error(`ffmpeg 的響度報告看不懂：${summary}`);
+    return text === "-inf" ? Number.NEGATIVE_INFINITY : Number(text);
+  };
+  return { integrated: number(/I:\s+(-inf|-?[\d.]+) LUFS/), truePeak: number(/Peak:\s+(-inf|-?[\d.]+) dBFS/) };
 }

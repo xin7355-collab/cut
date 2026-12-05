@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  alignTime, asObjects, createPhoneProject, isObject, newMediaAsset, newTimelineClip, parseEditkinText, serializeEditkin, toFrame, validateEditable,
+  alignTime, asObjects, BACKGROUND_MUSIC_ROLE, createPhoneProject, isObject, newMediaAsset, newTimelineClip, parseEditkinText, serializeEditkin, toFrame, validateEditable,
   type JsonObject,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
@@ -421,9 +421,12 @@ describe("import_asset＋add_clip（建好後再加影片、照片、背景音�
     let doc = phone();
     doc = edit(doc, { type: "move_clip", clipId: "clip-n4", timelineStart: 7 });
     doc = edit(doc, addBatch(asset("asset-photo", "image", 5), clipOn("clip-photo", "asset-photo", "video-main", 4, 3)));
-    doc = edit(doc, addBatch(asset("asset-song", "audio", 30), clipOn("clip-song", "asset-song", "audio-main", 1, 13, { volume: 0.3 })));
+    const song = newMediaAsset({ id: "asset-song", name: "song.m4a", kind: "audio", duration: 30, role: BACKGROUND_MUSIC_ROLE }) as unknown as AssetInput;
+    doc = edit(doc, addBatch(song, clipOn("clip-song", "asset-song", "audio-main", 1, 13, { volume: 0.3 })));
     expect(clipIds(doc, "video-main")).toEqual(["clip-n2", "clip-photo", "clip-n4"]);
     expect(clip(doc, "clip-song")).toMatchObject({ timelineStart: 1, duration: 13, volume: 0.3 });
+    // 背景音樂標記照 Editkin 的欄位存（role 在 duration 後面，和電腦版加音樂時一樣）。
+    expect(asObjects(doc.assets).at(-1)).toEqual({ id: "asset-song", name: "song.m4a", kind: "audio", uri: "song.m4a", duration: 30, role: "background-music" });
     expect(errorsOf(doc)).toEqual([]);
     expect(parseEditkinText(serializeEditkin(doc)).ok).toBe(true);
   });
@@ -436,6 +439,7 @@ describe("import_asset＋add_clip（建好後再加影片、照片、背景音�
     expect(errorCode(() => edit(doc, { type: "import_asset", asset: { ...photo, kind: "text" as AssetInput["kind"] } }))).toBe("OUT_OF_RANGE");
     expect(errorCode(() => edit(doc, { type: "import_asset", asset: { ...photo, duration: 0 } }))).toBe("OUT_OF_RANGE");
     expect(errorCode(() => edit(doc, { type: "import_asset", asset: { ...photo, name: " " } }))).toBe("BAD_DATA");
+    expect(errorCode(() => edit(doc, { type: "import_asset", asset: { ...photo, role: 5 as unknown as string } }))).toBe("BAD_DATA");
 
     const add = (clipInput: ClipInput, base = withPhoto) => errorCode(() => edit(base, { type: "add_clip", clip: clipInput }));
     expect(add(clipOn("x", "asset-photo", "video-main", 11, 5.5))).toBe("OUT_OF_RANGE"); // 照片素材只有 5 秒

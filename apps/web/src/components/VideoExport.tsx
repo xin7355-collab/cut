@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatClock, safeFileStem, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { useMedia } from "../media/library";
 import { buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
+import type { SoundMode } from "../media/exportAudio";
 import type { RenderResult } from "../media/render";
 import { shareFile } from "../lib/share";
 import { toast } from "../lib/toast";
@@ -11,7 +12,7 @@ import { Button } from "./ui";
 
 type Status =
   | { kind: "idle" }
-  | { kind: "rendering"; done: number; total: number; elapsedMs: number; stage?: "fonts" }
+  | { kind: "rendering"; done: number; total: number; elapsedMs: number; stage?: "fonts" | "loudness"; fraction?: number }
   | { kind: "done"; result: RenderResult; url: string }
   | { kind: "error"; message: string };
 
@@ -19,8 +20,11 @@ function formatBytes(bytes: number): string {
   return bytes >= 1024 * 1024 * 1024 ? `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+const FADE_CHOICES = [0, 0.5, 1, 2] as const;
+
 function remaining(status: Extract<Status, { kind: "rendering" }>): string {
   if (status.stage === "fonts") return "下載字幕字型中…";
+  if (status.stage === "loudness") return "拉平音量要先聽過整支";
   if (status.done < 1 || status.elapsedMs < 2000) return "估算剩餘時間中…";
   const seconds = Math.ceil(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
   return seconds >= 60 ? `約剩 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `約剩 ${seconds} 秒`;
@@ -30,6 +34,8 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
   const media = useMedia(sessionKey);
   const plan = useMemo(() => buildRenderPlan(doc, view, new Set(media.keys())), [doc, view, media]);
   const [quality, setQuality] = useState<QualityId>("1080p");
+  const [sound, setSound] = useState<SoundMode>("level");
+  const [fade, setFade] = useState<number>(0);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const abort = useRef<AbortController | null>(null);
   const announce = useRef<HTMLParagraphElement>(null);
@@ -76,7 +82,11 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
         quality,
         fileName,
         signal: controller.signal,
-        onProgress: (progress) => setStatus({ kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs, stage: progress.stage }),
+        sound,
+        fade,
+        onProgress: (progress) => setStatus({
+          kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs, stage: progress.stage, fraction: progress.fraction,
+        }),
       });
       setStatus({ kind: "done", result, url: URL.createObjectURL(result.file) });
     } catch (error) {
@@ -126,13 +136,28 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
 
       {status.kind === "rendering" ? (
         <div className="space-y-2 rounded-xl bg-slate-800/60 p-3" data-testid="render-progress">
-          <div className="flex justify-between text-sm">
-            <p ref={announce} tabIndex={-1}>輸出中 {Math.floor((status.done / Math.max(1, status.total)) * 100)}%</p>
-            <span className="text-slate-400">{remaining(status)}</span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="輸出進度" aria-valuemin={0} aria-valuemax={status.total} aria-valuenow={status.done}>
-            <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${(status.done / Math.max(1, status.total)) * 100}%` }} />
-          </div>
+          {status.stage === "loudness" ? (
+            <>
+              <div className="flex justify-between text-sm">
+                <p ref={announce} tabIndex={-1}>分析音量中 {Math.floor((status.fraction ?? 0) * 100)}%</p>
+                <span className="text-slate-400">{remaining(status)}</span>
+              </div>
+              {/* 和「輸出進度」分開：那條代表真的開始編碼、寫檔了。 */}
+              <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="分析音量進度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((status.fraction ?? 0) * 100)}>
+                <div className="h-full bg-sky-400 transition-[width]" style={{ width: `${(status.fraction ?? 0) * 100}%` }} />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex justify-between text-sm">
+                <p ref={announce} tabIndex={-1}>輸出中 {Math.floor((status.done / Math.max(1, status.total)) * 100)}%</p>
+                <span className="text-slate-400">{remaining(status)}</span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="輸出進度" aria-valuemin={0} aria-valuemax={status.total} aria-valuenow={status.done}>
+                <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${(status.done / Math.max(1, status.total)) * 100}%` }} />
+              </div>
+            </>
+          )}
           <p className="text-xs text-amber-200">請留在這個畫面、不要鎖定螢幕或切到別的 App，否則 iPhone 會停掉輸出。</p>
           <Button tone="ghost" className="w-full" onClick={() => abort.current?.abort()}>取消輸出</Button>
         </div>
@@ -154,6 +179,31 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
               <option value="720p">720p（比較快、檔案比較小）</option>
             </select>
           </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-slate-300">聲音</span>
+            <select value={sound} onChange={(event) => setSound(event.target.value as SoundMode)} className="min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px]" aria-label="聲音處理">
+              <option value="level">拉平音量（建議，和電腦版 Editkin 一樣）</option>
+              <option value="level-denoise">拉平音量＋人聲降噪</option>
+              <option value="original">原音（只防止爆音）</option>
+            </select>
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-slate-300">開頭與結尾</span>
+            <select value={fade} onChange={(event) => setFade(Number(event.target.value))} className="min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px]" aria-label="開頭結尾淡入淡出">
+              {FADE_CHOICES.map((seconds) => <option key={seconds} value={seconds}>{seconds ? `從黑畫面淡入、淡出到黑（${seconds} 秒）` : "不要淡入淡出"}</option>)}
+            </select>
+          </label>
+          <details className="rounded-xl bg-slate-800/40 px-3 py-2 text-xs text-slate-300">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm text-slate-200">聲音與淡入淡出是什麼？</summary>
+            <ul className="list-disc space-y-1 pb-2 pl-4">
+              <li>拉平音量：整支調到一樣的響度（−18 LUFS，和電腦版 Editkin 輸出的一樣），太小聲的片段抬高、太大聲的壓低，也不會爆音。要先把整支聽過一遍，開始前會多「分析音量」一下。</li>
+              <li>人聲降噪：去掉講話背後的風聲、冷氣聲、雜音。只適合以講話為主的影片：歌聲、樂器也可能被當成雜音壓掉（背景音樂不受影響）。</li>
+              <li>原音：不調音量，只在快要爆音時壓下來。</li>
+              <li>背景音樂三種都一樣：頭尾自動淡入淡出、有人講話時自動調小（和電腦版 Editkin 一樣）。</li>
+              <li>淡入淡出：開頭從黑畫面、無聲慢慢出現，結尾慢慢變黑、變安靜（字幕一起）。只做在這次輸出的影片裡，不會存進專案。</li>
+              <li>預覽播的是原本的聲音；這些效果只會出現在輸出的影片。</li>
+            </ul>
+          </details>
           <Button ref={startButton} tone="primary" className="w-full" disabled={!ready} onClick={() => void start()}>開始輸出影片</Button>
           <p className="text-xs text-slate-400">長度 {formatClock(plan.duration)}，檔案約 {formatBytes(estimate)}。手機會發熱、比較耗電，建議接上充電器。</p>
           {status.kind === "error" ? <p className="rounded-xl bg-rose-950/60 p-3 text-sm text-rose-100" role="alert">{status.message}</p> : null}

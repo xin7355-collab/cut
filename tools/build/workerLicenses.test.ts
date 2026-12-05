@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { FALLBACK_LICENSES, embeddedPackages, licenseEntryFor, mergeLicenseMarkdown, packageOf } from "./workerLicenses";
+import { assetNotices, FALLBACK_LICENSES, embeddedPackages, licenseEntryFor, mergeLicenseMarkdown, packageOf } from "./workerLicenses";
 
 const root = new URL("../../", import.meta.url).pathname;
 const temp = mkdtempSync(join(tmpdir(), "cut-licenses-"));
@@ -130,5 +130,17 @@ describe("mergeLicenseMarkdown", () => {
     expect(mergeLicenseMarkdown(empty, [{ name: "only", version: "1.0.0", identifier: "MIT", text: "Only text" }])).toBe(
       "# Licenses\n\nThe app bundles dependencies which contain the following licenses:\n\n## only - 1.0.0 (MIT)\n\nOnly text\n",
     );
+  });
+});
+
+describe("assetNotices", () => {
+  it("輸出了 RNNoise 的 wasm（帶雜湊的檔名）就附上它的 BSD 條款與著作權人；沒有就不附", () => {
+    const [entry, ...rest] = assetNotices(["index.html", "assets/rnnoise_simd-B1x_9aZ.wasm", "assets/index-abc.js"]);
+    expect(rest).toEqual([]);
+    expect(entry!.name).toBe("rnnoise (WebAssembly build)");
+    expect(entry!.text).toContain("Copyright (c) 2017 Mozilla");
+    expect(entry!.text).toContain("Redistributions in binary form must reproduce the above copyright");
+    expect(entry!.text).toContain("EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.");
+    expect(assetNotices(["assets/rnnoise-abc.wasm", "assets/index.js", "assets/ort-wasm-simd-threaded-x.wasm"])).toEqual([]);
   });
 });

@@ -1,5 +1,5 @@
 import type { ColorValues } from "@cut/editor-core";
-import { asObjects, isObject, type AssetView, type CaptionView, type JsonObject, type ProjectView, type TrackView, type TransformView } from "@cut/project-adapter";
+import { asObjects, BACKGROUND_MUSIC_ROLE, isObject, type AssetView, type CaptionView, type JsonObject, type ProjectView, type TrackView, type TransformView } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
 import { isNeutralTransform } from "./placement";
@@ -27,6 +27,8 @@ export interface VisualSegment extends Segment {
 
 export interface AudioSegment extends Segment {
   volume: number;
+  /** 背景音樂（素材標了 Editkin 的 background-music）：輸出時頭尾淡入淡出、有人講話時壓低；其他聲音都算人聲那一路。 */
+  music: boolean;
 }
 
 export interface RenderPlan {
@@ -86,7 +88,7 @@ function audibleSegments(view: ProjectView, track: TrackView): AudioSegment[] {
   return track.clips.flatMap((clip): AudioSegment[] => {
     const asset = view.assetById.get(clip.assetId);
     if (!asset || clip.duration <= EPSILON || clip.volume <= 0 || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) return [];
-    return [{ ...segmentOf(clip), volume: clip.volume }];
+    return [{ ...segmentOf(clip), volume: clip.volume, music: asset.role === BACKGROUND_MUSIC_ROLE }];
   });
 }
 

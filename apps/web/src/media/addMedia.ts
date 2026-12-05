@@ -1,4 +1,4 @@
-import { EDITKIN_IMAGE_SECONDS, newMediaAsset, newTimelineClip, usableFrames, type ProjectView, type TrackView } from "@cut/project-adapter";
+import { BACKGROUND_MUSIC_ROLE, EDITKIN_IMAGE_SECONDS, newMediaAsset, newTimelineClip, usableFrames, type ProjectView, type TrackView } from "@cut/project-adapter";
 import type { AssetInput, ClipInput, EditCommand } from "@cut/editor-core";
 import type { MediaInfo } from "./library";
 import { mainVideoTrack } from "./plan";
@@ -134,7 +134,8 @@ export function planMusic(view: ProjectView, picked: PickedMedia, options: { sta
   const frames = Math.min(available, limit - startFrame);
   if (frames < 1) return { ok: false, error: `「${picked.name}」太短了（不到 1/${Math.round(fps)} 秒）。` };
   const assetId = `asset-${newId()}`;
-  const asset = newMediaAsset({ id: assetId, name: picked.name, kind: info.kind, duration: info.duration, width: info.width, height: info.height });
+  // 標成背景音樂：輸出時（手機與電腦版 Editkin 都一樣）頭尾淡入淡出、有人講話時自動壓低。
+  const asset = newMediaAsset({ id: assetId, name: picked.name, kind: info.kind, duration: info.duration, role: BACKGROUND_MUSIC_ROLE, width: info.width, height: info.height });
   const clip = newTimelineClip({ id: `clip-${newId()}`, assetId, trackId: track.id, timelineStart: startFrame / fps, sourceStart: 0, duration: frames / fps, volume: options.volume });
   return {
     ok: true,

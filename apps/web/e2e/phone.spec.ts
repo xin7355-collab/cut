@@ -70,8 +70,8 @@ test("手機剪輯：選影片 → 剪掉開頭、加字幕 → 輸出 MP4，畫
   expect(tone(file, 0.1, 0.9).rms, "剪掉的開頭是靜音").toBeLessThan(0.003);
   const first = tone(file, 1.2, 2.8);
   expect(inRange(first.frequency, 435, 445), `1～3 秒是紅色那支的 440Hz（實際 ${first.frequency.toFixed(1)}）`).toBe(true);
-  // 測試影片的音量是 1/8 滿刻度（RMS 約 0.088）：音量 100% 輸出後應該差不多。
-  expect(inRange(first.rms, 0.06, 0.11), `音量沒有被放大或變小（RMS ${first.rms.toFixed(3)}）`).toBe(true);
+  // 測試影片的音量是 1/8 滿刻度（RMS 約 0.088、約 −18.5 LUFS）：預設拉平到 −18 LUFS，輸出後應該差不多。
+  expect(inRange(first.rms, 0.06, 0.11), `音量沒有被放大或變小很多（RMS ${first.rms.toFixed(3)}）`).toBe(true);
   const second = tone(file, 3.2, 5.8);
   expect(inRange(second.frequency, 875, 885), `3～6 秒是藍色那支的 880Hz（實際 ${second.frequency.toFixed(1)}）`).toBe(true);
 

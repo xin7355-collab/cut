@@ -60,6 +60,11 @@
    - 改專案寬高（`set_project_resolution`，動態圖卡跟著等比例縮放）與片段位置（`update_clip_transform`：位置、縮放、旋轉、不透明度）；
    - 「完整顯示」「填滿畫面」是算出來的縮放倍數（含轉了角度），換比例、轉 90° 時維持同一種擺法（`placement.ts`）；
    - 預覽（CSS `transform`）和輸出（畫布 `setTransform`）用同一套公式，和轉場的縮放、位移合在一起；父子圖層只照自己的位置畫（輸出前提醒）。
+14. 「匯出」→「聲音」「開頭與結尾」（0.10.0，只影響輸出的影片，不存進專案）：
+   - 聲音照 Editkin 0.15 輸出的做法：背景音樂（素材 `role: "background-music"`）頭尾淡入淡出、有人聲時被壓低（閃避），整支拉平到 −18 LUFS、真實峰值 −3 dBTP；
+     也可以選「原音」（只防爆音）或加「人聲降噪」（RNNoise wasm，只處理人聲那一路）；
+   - 一秒一秒串流處理（`audioChain.ts`），拉平要先量：先跑一遍只量（「分析音量中」），再開一條一模一樣的新鏈輸出（`exportAudio.ts`）；
+   - 開頭結尾淡入淡出：畫面蓋一層黑、聲音乘同一條直線（`mastering.ts` 的公式，畫面和聲音共用）。
 
 ### 接力模式（本機，不需要帳號）
 
@@ -92,12 +97,12 @@
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
 | `packages/editor-core` | 18 種剪輯動作（名稱對齊 Editkin，含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
 | `supabase/tests` | 在暫時的 PostgreSQL 上測權限、鎖、衝突、併發 |
-| `tools/editkin-oracle` | 和 Editkin 0.15 的真程式對照；`npm run color:reference` 產生調色的標準色票（真的 ffmpeg 算） |
+| `tools/editkin-oracle` | 和 Editkin 0.15 的真程式對照；`npm run color:reference` 產生調色的標準色票、`npm run audio:reference` 產生聲音後製（閃避、拉平）的標準答案（都是真的 ffmpeg 算） |
 | `tools/fixtures` | 產生測試用的範例專案（全部是自製的假資料） |
 
 兩個 `packages/` 沒有任何外部相依。將來電腦端（Node）直接共用同一套程式，不會有兩份規則。

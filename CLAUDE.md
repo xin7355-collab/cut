@@ -89,6 +89,8 @@
     公式改了要和 `tests/fixtures/color-reference.json` 比（Editkin 0.15 濾鏡鏈交給真 ffmpeg 算的色票；加濾鏡後用 `npm run color:reference` 重產）。
   - `apps/web/src/media/placement.ts`（擺法公式：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算，Node 可測，預覽與輸出共用）＋`components/FramePicker.tsx`：
     畫面比例（`set_project_resolution`）與片段位置（`update_clip_transform`），順序照 Editkin 0.15 輸出（等比放進畫布 → 以中心縮放、順時針轉 → 位移）。
+  - `apps/web/src/media/mastering.ts`（響度量測、拉平、閃避、限幅、淡入淡出的公式，Node 可測）＋`audioChain.ts`（一秒一秒的處理鏈）＋`exportAudio.ts`（先量再輸出）＋`denoise.ts`（RNNoise wasm 人聲降噪）：
+    輸出的聲音照 Editkin 0.15（背景音樂靠素材 `role: "background-music"` 判斷）；改了要和 `tests/fixtures/audio-reference.json` 比（`npm run audio:reference` 重產，要 ffmpeg）。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。

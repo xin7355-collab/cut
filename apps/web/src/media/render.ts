@@ -3,14 +3,16 @@ import {
   Quality, StreamTarget, canEncodeVideo, getFirstEncodableAudioCodec, type AudioCodec, type VideoSample,
 } from "mediabunny";
 import type { ColorValues } from "@cut/editor-core";
-import { AudioMixer, OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
+import { OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE } from "./audio";
 import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
 import { gradeKey } from "./color";
 import { FrameGrader } from "./colorGl";
 import { openAsset, pcmSource, type OpenedAsset } from "./decode";
+import { prepareExportAudio, type ExportAudio, type SoundMode } from "./exportAudio";
 import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } from "./fonts";
 import { ImageError, rasterizeImage, releaseCanvas } from "./image";
 import type { LinkedMedia } from "./library";
+import { edgeFade, programFade } from "./mastering";
 import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment, type VisualSegment } from "./plan";
 import { placementOf, type Size } from "./placement";
 import { containRect, frameEffectAt, NO_EFFECT, type FrameEffect, type Rect } from "./transitions";
@@ -24,8 +26,10 @@ export interface RenderProgress {
   frame: number;
   frameCount: number;
   elapsedMs: number;
-  /** fonts：還在下載字幕字型，還沒開始做畫面。 */
-  stage?: "fonts";
+  /** fonts：還在下載字幕字型；loudness：先把整支的聲音量一遍（拉平要先知道響度）。兩者都還沒開始做畫面。 */
+  stage?: "fonts" | "loudness";
+  /** loudness 階段的進度 0～1。 */
+  fraction?: number;
 }
 
 export interface RenderOptions {
@@ -35,6 +39,10 @@ export interface RenderOptions {
   fileName: string;
   signal: AbortSignal;
   onProgress?: (progress: RenderProgress) => void;
+  /** 聲音後製（預設 level：和電腦版 Editkin 一樣拉平到 −18 LUFS）。 */
+  sound?: SoundMode;
+  /** 整支影片開頭結尾淡入淡出（畫面從黑、聲音從無）的秒數；0 或不給 = 不淡。 */
+  fade?: number;
 }
 
 export interface RenderResult {
@@ -122,7 +130,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   const opened = new Map<string, OpenedAsset>();
   const notes: string[] = [];
   let output: Output | null = null;
-  let mixer: AudioMixer | null = null;
+  let audio: ExportAudio | null = null;
   let frames: AsyncGenerator<VideoSample | null> | null = null;
   /** 正在用的照片（已縮放到輸出大小、套好濾鏡）；連續兩段是同一張照片、同一個濾鏡時不重解。 */
   let still: { key: string; canvas: HTMLCanvasElement; content: Rect } | null = null;
@@ -186,6 +194,22 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
     }
 
+    if (audioCodec) {
+      // 拉平要先把整支的聲音量一遍：在開始寫檔之前做，中途取消不會留下半個檔案。
+      audio = await prepareExportAudio({
+        segments: audioSegments,
+        startTimeOf: (segment) => opened.get(segment.assetId)!.startTime,
+        open: async (segment, placement) => pcmSource(opened.get(segment.assetId)!, placement),
+        duration: plan.duration,
+        sound: options.sound ?? "level",
+        fade: options.fade ?? 0,
+        signal,
+        onMeasure: (fraction) => options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0, stage: "loudness", fraction }),
+        notes,
+      });
+      options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
+    }
+
     disk = await openDisk();
     if (!disk) {
       const estimate = estimateBytes(plan, options.quality, Boolean(audioCodec));
@@ -210,21 +234,13 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     if (audioSource) output.addAudioTrack(audioSource);
     await output.start();
 
-    if (audioSource) {
-      const placements = audioSegments.map((segment): AudioPlacement => ({
-        start: segment.start,
-        end: segment.end,
-        offset: segment.sourceStart - segment.start + opened.get(segment.assetId)!.startTime,
-        volume: segment.volume,
-      }));
-      mixer = new AudioMixer(placements, async (placement, index) => pcmSource(opened.get(audioSegments[index]!.assetId)!, placement));
-    }
-
     const measure = (text: string, font: string) => {
       ctx.font = font;
       return ctx.measureText(text).width;
     };
     const framesPerWindow = Math.max(1, Math.round(plan.fps * WINDOW_SECONDS));
+    // 畫面和聲音用同一組淡入淡出（聲音在 exportAudio 的最後一段做）。
+    const { fadeIn, fadeOut } = programFade(plan.duration, options.fade ?? 0);
     const totalSamples = Math.round(plan.duration * OUTPUT_SAMPLE_RATE);
     const started = performance.now();
     let current = -1;
@@ -292,13 +308,20 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
           const layout = layoutCaptions(captions, captionStyle, size, plan.height, measure);
           if (layout) drawCaptionLayout(ctx, layout);
         }
+        // 開頭從黑畫面淡入、結尾淡出到黑（字幕一起）：蓋一層半透明的黑。
+        const visible = fadeIn > 0 || fadeOut > 0 ? edgeFade(time, plan.duration, fadeIn, fadeOut) : 1;
+        if (visible < 1) {
+          ctx.fillStyle = `rgba(0, 0, 0, ${1 - visible})`;
+          ctx.fillRect(0, 0, size.width, size.height);
+        }
         await videoSource.add(time, 1 / plan.fps);
       }
-      if (mixer && audioSource) {
+      if (audio && audioSource) {
+        // 每一段緊接著上一段（reader 只能依序往後讀）：最後一段補到整支的長度。
         const from = Math.round((windowStart / plan.fps) * OUTPUT_SAMPLE_RATE);
         const to = windowEnd === plan.frameCount ? totalSamples : Math.round((windowEnd / plan.fps) * OUTPUT_SAMPLE_RATE);
         if (to > from) {
-          const channels = await mixer.render(from, to - from);
+          const channels = await audio.reader.read(to - from);
           const data = new Float32Array((to - from) * OUTPUT_CHANNELS);
           channels.forEach((channel, plane) => data.set(channel, plane * (to - from)));
           const sample = new AudioSample({ data, format: "f32-planar", numberOfChannels: OUTPUT_CHANNELS, sampleRate: OUTPUT_SAMPLE_RATE, timestamp: from / OUTPUT_SAMPLE_RATE });
@@ -313,8 +336,8 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     frames = null;
     releaseCanvas(still?.canvas ?? null);
     still = null;
-    await mixer?.close();
-    mixer = null;
+    await audio?.close();
+    audio = null;
     await output.finalize();
     const data: Blob = disk ? await disk.handle.getFile() : new Blob([(target as BufferTarget).buffer!], { type: "video/mp4" });
     return {
@@ -336,7 +359,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     releaseCanvas(still?.canvas ?? null);
     grader?.dispose();
     document.removeEventListener("visibilitychange", onVisibility);
-    await mixer?.close().catch(() => undefined);
+    await audio?.close().catch(() => undefined);
     for (const asset of opened.values()) asset.input.dispose();
   }
 }

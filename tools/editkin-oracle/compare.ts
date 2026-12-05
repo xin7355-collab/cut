@@ -4,7 +4,7 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  asObjects, createPhoneProject, EDITKIN_FORMATTING, isObject, newMediaAsset, newTimelineClip, parseEditkinText, serializeEditkin,
+  asObjects, BACKGROUND_MUSIC_ROLE, createPhoneProject, EDITKIN_FORMATTING, isObject, newMediaAsset, newTimelineClip, parseEditkinText, serializeEditkin,
   type JsonObject, type MediaAssetKind,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
@@ -232,9 +232,14 @@ function start(base: string): State {
 /** 手機專案（phoneMade）主軌結束的時間。 */
 const PHONE_END = 443 / 30;
 
-function assetInput(id: string, kind: MediaAssetKind, duration: number): AssetInput {
+function assetInput(id: string, kind: MediaAssetKind, duration: number, extra: JsonObject = {}): AssetInput {
   const visual = kind !== "audio";
-  return newMediaAsset({ id, name: `${id}.${kind === "audio" ? "m4a" : kind === "image" ? "JPG" : "MOV"}`, kind, duration, width: visual ? 1080 : null, height: visual ? 1920 : null }) as unknown as AssetInput;
+  // 介面加的背景音樂帶 Editkin 的用途標記（role），電腦版輸出時才會淡入淡出、被人聲壓低。
+  const asset = newMediaAsset({
+    id, name: `${id}.${kind === "audio" ? "m4a" : kind === "image" ? "JPG" : "MOV"}`, kind, duration,
+    ...(kind === "audio" ? { role: BACKGROUND_MUSIC_ROLE } : {}), width: visual ? 1080 : null, height: visual ? 1920 : null,
+  });
+  return { ...asset, ...extra } as unknown as AssetInput;
 }
 
 function clipInput(id: string, assetId: string, trackId: string, timelineStart: number, duration: number, extra: JsonObject = {}): ClipInput {
@@ -348,6 +353,8 @@ const SCENARIOS: Scenario[] = [
   { name: "加片段：音樂放畫面軌", base: "phone-made", commands: [importAndAdd("audio", 30, "video-main", PHONE_END, 2)], expect: "both-refuse" },
   { name: "加片段：找不到軌道", base: "phone-made", commands: [importAndAdd("video", 3, "video-none", 0, 2)], expect: "both-refuse" },
   { name: "匯入素材：id 重複", base: "phone-made", commands: [{ type: "import_asset", asset: assetInput("asset-p1", "video", 3) }], expect: "both-refuse" },
+  { name: "匯入素材：用途是空白（兩邊都照存）", base: "phone-made", commands: [{ type: "import_asset", asset: assetInput("asset-blank", "audio", 3, { role: " " }) }], expect: "same" },
+  { name: "匯入素材：用途不是文字", base: "phone-made", commands: [{ type: "import_asset", asset: assetInput("asset-odd", "audio", 3, { role: 5 }) }], expect: "both-refuse" },
   { name: "加片段：縮放為 0", base: "phone-made", commands: [importAndAdd("video", 3, "video-main", PHONE_END, 2, { transform: { x: 0, y: 0, scale: 0, rotation: 0, opacity: 1 } })], expect: "both-refuse" },
   { name: "加片段到鎖定軌不在手機做", base: "advanced", commands: [{ type: "add_clip", clip: clipInput("clip-new", "asset-main", "video-locked", 30, 1) }], expect: "ours-stricter" },
   // Editkin 的 applyCommand 本身不檢查樣式值，是入口的指令檢查只收 1–9；這條確保對照一直走真實入口。

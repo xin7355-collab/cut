@@ -30,9 +30,17 @@ export interface NewAssetFields {
   name: string;
   kind: MediaAssetKind;
   duration: number;
+  /** 素材的用途（背景音樂用 BACKGROUND_MUSIC_ROLE）；一般影片、照片不給。 */
+  role?: string;
   width?: number | null;
   height?: number | null;
 }
+
+/**
+ * Editkin 0.15 認得的背景音樂標記（MediaAsset.role）：輸出時頭尾各淡入淡出 min(1.2 秒, 長度 ÷ 5)、有人講話時被壓低。
+ * 電腦版自動配樂、MCP 加的音樂都標這個；沒標的聲音一律當成人聲那一路。
+ */
+export const BACKGROUND_MUSIC_ROLE = "background-music";
 
 /**
  * 一個素材（Editkin MediaAsset 的必要欄位）。uri 只放檔名：手機拿不到完整路徑，之後在電腦上用 Editkin 開時再重新連結。
@@ -40,6 +48,7 @@ export interface NewAssetFields {
  */
 export function newMediaAsset(fields: NewAssetFields): JsonObject {
   const asset: JsonObject = { id: fields.id, name: fields.name, kind: fields.kind, uri: fields.name, duration: fields.duration };
+  if (fields.role) asset.role = fields.role;
   if (fields.width && fields.height) {
     asset.width = fields.width;
     asset.height = fields.height;

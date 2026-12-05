@@ -71,6 +71,8 @@ describe("planMusic（加背景音樂）", () => {
     if (!plan.ok) throw new Error(plan.error);
     const next = applyEdit(doc, plan.command).doc;
     expect(clipsOn(next, "audio-main")).toEqual([["asset-t1", 0, 5, 0.3]]);
+    // 標成 Editkin 的背景音樂：輸出時（手機、電腦版都一樣）頭尾淡入淡出、有人講話時壓低。
+    expect(buildView(next).assetById.get("asset-t1")?.role).toBe("background-music");
   });
 
   it("從播放頭開始、音樂比影片短：放完為止，並算出後面幾秒沒有音樂", () => {
