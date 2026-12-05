@@ -69,6 +69,7 @@
   - 手機剪輯：從相簿選影片、剪輯，直接在 iPhone 輸出 MP4（不需要電腦，影片不上傳；聲音要 iOS 26）。
   - 接力：電腦存的 `.editkin.json` 在 iPhone 上改字幕、切片段，存成新檔帶回電腦用 Editkin 輸出。
   - 研究與計畫在 `docs/`（PROJECT_AUDIT、COMPATIBILITY、ARCHITECTURE、IMPLEMENTATION_PLAN、DECISIONS）。
+  - 使用者要的、還沒做的功能記在 `docs/IMPLEMENTATION_PLAN.md` §7；外部開源方案的評估在 `docs/DECISIONS.md`（同一個點子先查這裡）。
 - 主要檔案：
   - `packages/project-adapter/`：讀檔、判斷版本、盤點未知欄位（`known.ts` 是 Editkin 0.15 的欄位清單）、規則檢查、照原檔排版寫回。
   - `packages/editor-core/`：剪輯指令（名稱刻意對齊 Editkin 的 `EditorCommand`，方便對照與將來交給 Editkin MCP 重播）、復原／重做、存出。
