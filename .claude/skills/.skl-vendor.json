@@ -1,45 +1,51 @@
 {
   "skills": [
     "app-guardrails-audit",
-    "browser-automation",
+    "apple-hig-expert",
     "code-reviewer",
     "commit-craft",
     "dependency-auditor",
     "design-qa",
+    "e2e-testing",
     "focused-fix",
     "idea-precheck",
     "performance-optimization",
-    "performance-profiler",
     "senior-architect",
     "senior-backend",
     "senior-frontend",
-    "ship-gate"
+    "ship-gate",
+    "source-driven-development"
   ],
   "source_repo": "https://github.com/xin7355-collab/skl",
   "source_commit": "7acdfd4",
-  "updated_at": "2026-12-05T00:24:59Z",
+  "updated_at": "2026-12-05T03:46:04Z",
   "packs": [
-    "core",
-    "pwa"
+    "core"
   ],
   "extra_skills": [
+    "community/skills/performance-optimization",
+    "community/skills/source-driven-development",
+    "ecc/skills/e2e-testing",
     "engineering-team/skills/senior-backend",
-    "engineering-team/skills/senior-security"
+    "engineering-team/skills/senior-frontend",
+    "product-team/apple-hig-expert/skills/apple-hig-expert",
+    "product-team/skills/design-qa"
   ],
   "hashes": {
     "app-guardrails-audit": "b1bef1b2680a1630c889d0579542c22e6451585ef4ef9cada876467428fa973b",
-    "browser-automation": "943c8169db62a4af0d4fe3c7d10f7212d60f1a909b8f2ec51827c2a5e8aa2d7e",
+    "apple-hig-expert": "97cfa6208dba67559d09826acd5cb13ec8c409f1aaa8fce3186c5fec311226de",
     "code-reviewer": "c9001c5d97cb01337825e68b0615186e1477fc041bcd549b5940cc619c3bee8e",
     "commit-craft": "2b35f0f4e8bd95da49a3bdfba5e20fe5ad165e8b931b624f863a3e037620383f",
     "dependency-auditor": "728ac3cabd83c85debb2654c5ab1557abe043c28d368707f859855dd41a91649",
     "design-qa": "adb74a83a0f65698f3fb68e5fb50be9a015aeb6e5d93fa69d8d29e9415999389",
+    "e2e-testing": "b1048eeaa3e5a7bb0244cad46831715d2c64f8d92f98ff74d4b12dff897fbe74",
     "focused-fix": "912e8534aacbfcb3fb622f1d643a76848061e928a811a9b3d9c2b72dca7f0792",
     "idea-precheck": "3e1980189e7e01d013add3b55a0ca044644fe6eb243f58094739dc434eab7ed9",
     "performance-optimization": "f8b8eaf2e2c75f48f30f647d9193bf90620619f57b1805c17466c63a4236d202",
-    "performance-profiler": "b439bd5d7fc2dbc0e4cc7205976fd718ebc1dd76ce825d0e114739eca78f877c",
     "senior-architect": "724c7fb1fbf7ed38dea0a39c04bd0054a54cc1934989a7525a9c6eedb46ab9de",
     "senior-backend": "6b3afaa12924d64fda72b6e8c4f270c36c6852cc10c61bea3ee65c488b21e80f",
     "senior-frontend": "60cc3c386f5a411540269ffa4c53e6df1808492a65a26aa082fde60dacfe51da",
-    "ship-gate": "8d3383d901089b680220ded0be2e93e7369309e2f04befb29e3d6ecd92be232a"
+    "ship-gate": "8d3383d901089b680220ded0be2e93e7369309e2f04befb29e3d6ecd92be232a",
+    "source-driven-development": "2d8958f0a7239a1d2127c8178980dfd7f0d505bc292549b1802268af30e8f78a"
   }
 }
