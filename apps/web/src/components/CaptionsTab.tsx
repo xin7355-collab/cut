@@ -3,6 +3,8 @@ import { alignTime, formatTimecode, type CaptionStyleView, type CaptionView, typ
 import type { CaptionPatch, CaptionStylePatch } from "@cut/editor-core";
 import type { SessionController } from "../state/useSession";
 import { toast } from "../lib/toast";
+import { fontStack } from "../media/captions";
+import { useCaptionFonts } from "../media/useCaptionFonts";
 import { Button, Card, Help, useNativeChange } from "./ui";
 
 interface CaptionsProps {
@@ -265,6 +267,8 @@ function CaptionPreview({ view, caption }: { view: ProjectView; caption: Caption
     return () => observer.disconnect();
   }, []);
   const style = view.captionStyle;
+  // 讓這裡的示意文字也用選的字型（內建的 Noto Sans TC／Serif TC 要先登記、下載用到的字）。
+  useCaptionFonts(style, view.captions);
   const scale = height / Math.max(1, view.height);
   const vertical = view.height > view.width;
   const textStyle = useMemo<CSSProperties>(() => {
@@ -277,7 +281,7 @@ function CaptionPreview({ view, caption }: { view: ProjectView; caption: Caption
       }).join(", ")
       : "none";
     return {
-      fontFamily: `"${style.fontFamily}", "PingFang TC", "Noto Sans TC", sans-serif`,
+      fontFamily: fontStack(style.fontFamily),
       fontSize: Math.max(6, style.fontSize * scale),
       color: style.color,
       fontWeight: style.bold ? 700 : 400,

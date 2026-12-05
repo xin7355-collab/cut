@@ -2,30 +2,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav, openSample, seekSeconds } from "./helpers";
-import { averageColor, makeVideo, maxGreen, probe, test, tone } from "./media";
-
-/** 真的在瀏覽器裡一格一格編碼：本機幾秒，CI 機器慢又和其他測試搶 CPU，等久一點。 */
-const RENDER_TIMEOUT = 90_000;
-
-/** 720p 輸出裡字幕會出現的區域（預設樣式：置中、離底部 72/1080）。純藍、純紅背景的綠色是 0，白字接近 255。 */
-const CAPTION_AREA = { x: 480, y: 560, width: 320, height: 150 };
-
-async function exportVideo(page: Page, quality: "720p" | "1080p") {
-  await nav(page, "匯出").click();
-  await page.getByLabel("輸出畫質").selectOption(quality);
-  await page.getByRole("button", { name: "開始輸出影片" }).click();
-  const done = page.getByTestId("render-done");
-  await expect(done).toBeVisible({ timeout: RENDER_TIMEOUT });
-  return done;
-}
-
-async function downloadVideo(page: Page): Promise<string> {
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "存到相簿／分享" }).click();
-  const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^手機剪輯 .+\.mp4$/);
-  return download.path();
-}
+import { CAPTION_AREA, averageColor, downloadVideo, exportVideo, makeVideo, maxGreen, probe, test, tone } from "./media";
 
 /** 模擬 iOS 16.4～18 的 Safari：有影片編碼，沒有 AudioEncoder／AudioDecoder，也不能把檔案寫到手機儲存空間。 */
 async function simulateOldIos(page: Page) {

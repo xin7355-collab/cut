@@ -75,6 +75,7 @@
   - `packages/editor-core/`：剪輯指令（名稱刻意對齊 Editkin 的 `EditorCommand`，方便對照與將來交給 Editkin MCP 重播）、復原／重做、存出。
   - `apps/web/`：手機 PWA（本機模式，不連任何伺服器）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
   - `apps/web/src/media/`：手機輸出 MP4（Mediabunny＋WebCodecs，MPL-2.0 原封使用、不改它的原始碼）。只輸出主畫面軌、聲音、字幕。
+    字幕字型自帶 Noto Sans／Serif TC（`fonts.ts`，Fontsource 切片、OFL），畫布畫字前一定要先等字型。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。

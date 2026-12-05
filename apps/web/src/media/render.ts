@@ -4,6 +4,7 @@ import {
 } from "mediabunny";
 import { AudioMixer, OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE, type AudioPlacement, type PcmSource } from "./audio";
 import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
+import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } from "./fonts";
 import type { LinkedMedia } from "./library";
 import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment } from "./plan";
 
@@ -16,6 +17,8 @@ export interface RenderProgress {
   frame: number;
   frameCount: number;
   elapsedMs: number;
+  /** fonts：還在下載字幕字型，還沒開始做畫面。 */
+  stage?: "fonts";
 }
 
 export interface RenderOptions {
@@ -50,6 +53,11 @@ const WINDOW_SECONDS = 1;
 /** 取格時往後偏一點點：避免 2.9999999 秒這種浮點誤差拿到上一格。比 240 fps 的一格（4 毫秒）小很多。 */
 const SAMPLE_NUDGE = 1e-4;
 const EPSILON = 1e-6;
+/**
+ * 等字幕字型最多多久：一部片幾百個字約幾百 KB，4G 下幾秒內就好；超過就改用手機內建字型輸出並說明，
+ * 不讓使用者在 0% 一直等下去。
+ */
+const FONT_TIMEOUT_MS = 20_000;
 
 interface OpenedAsset {
   name: string;
@@ -201,6 +209,18 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     }
     if (plan.missingAudio.length) notes.push(`沒連結的聲音素材不會出現在影片裡：${plan.missingAudio.map((asset) => asset.name).join("、")}。`);
 
+    // 畫布不會等網頁字型：先把字幕用到的字型下載好，否則畫出來的是備援字型，而且使用者不會知道。
+    let captionStyle = plan.captionStyle;
+    const fontRequests = captionStyle ? captionFontRequests(captionStyle, plan.captions) : [];
+    if (captionStyle && fontRequests.length) {
+      options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0, stage: "fonts" });
+      const report = await loadCaptionFonts(fontRequests, { timeoutMs: FONT_TIMEOUT_MS, signal, retryFailed: true });
+      if (report.failed.length) captionStyle = withoutFamilies(captionStyle, report.failed);
+      notes.push(...fontNotes(report));
+      // 字型好了就換回「輸出中 0%」：第一秒的畫面做完才會再更新進度，不要讓「下載字型中」多掛一兩秒。
+      options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
+    }
+
     disk = await openDisk();
     if (!disk) {
       const estimate = estimateBytes(plan, options.quality, Boolean(audioCodec));
@@ -273,8 +293,8 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
           }
         }
         const captions = activeCaptions(plan.captions, time);
-        if (captions.length && plan.captionStyle) {
-          const layout = layoutCaptions(captions, plan.captionStyle, size, plan.height, measure);
+        if (captions.length && captionStyle) {
+          const layout = layoutCaptions(captions, captionStyle, size, plan.height, measure);
           if (layout) drawCaptionLayout(ctx, layout);
         }
         await videoSource.add(time, 1 / plan.fps);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EDITKIN_DEFAULT_CAPTION_STYLE, type CaptionView } from "@cut/project-adapter";
-import { activeCaptions, captionDrawStyle, colorAlpha, cssColor, fontString, layoutCaptions, wrapText, type CaptionDrawStyle } from "./captions";
+import { activeCaptions, captionDrawStyle, colorAlpha, cssColor, fontStack, fontString, layoutCaptions, wrapText, type CaptionDrawStyle } from "./captions";
 
 /** 假的量字寬：每個字的寬度 = 字級（中英文一樣寬，方便算）。 */
 const measure = (text: string, font: string) => [...text].length * Number(/([\d.]+)px/.exec(font)![1]);
@@ -42,9 +42,15 @@ describe("cssColor／fontString", () => {
       'italic bold 36px "Noto Sans TC", "PingFang TC", "Noto Sans CJK TC", "Heiti TC", "Microsoft JhengHei", sans-serif',
     );
     expect(fontString({ fontFamily: 'Evil", serif; x', fontSize: 54, color: "#fff", bold: false, italic: false }, 20)).toBe(
-      '20px "Evil, serif; x", "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Heiti TC", "Microsoft JhengHei", sans-serif',
+      '20px "Evil, serif; x", "PingFang TC", "Noto Sans CJK TC", "Heiti TC", "Microsoft JhengHei", sans-serif',
     );
     expect(fontString({ fontFamily: "PingFang TC", fontSize: 54, color: "#fff", bold: false, italic: false }, 20).match(/PingFang TC/g)).toHaveLength(1);
+  });
+
+  it("字型清單：備援只放系統字型（網頁字型輸出到一半才下載完會換字型）；選的字型是空字串時只用系統字型", () => {
+    expect(fontStack(' "Noto Serif TC" ')).toBe('"Noto Serif TC", "PingFang TC", "Noto Sans CJK TC", "Heiti TC", "Microsoft JhengHei", sans-serif');
+    expect(fontStack("")).toBe('"PingFang TC", "Noto Sans CJK TC", "Heiti TC", "Microsoft JhengHei", sans-serif');
+    expect(fontStack("Noto Sans TC")).not.toMatch(/Noto Sans TC.*Noto Sans TC/);
   });
 });
 

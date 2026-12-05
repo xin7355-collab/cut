@@ -9,12 +9,14 @@ test("首頁：不被搜尋引擎收錄、有 PWA 設定、手機畫面不溢出
   const version = await page.locator('meta[name="app-version"]').getAttribute("content");
   expect(version, "index.html 要帶版本號").toMatch(/^\d+\.\d+\.\d+\+\S+$/);
   await expect(page.getByText(`版本 ${version}`)).toBeVisible();
-  // 打包進來的套件授權要附上（Mediabunny 是 MPL-2.0，散布時必須告知授權與原始碼）。
+  // 打包進來的套件授權要附上（Mediabunny 是 MPL-2.0，散布時必須告知授權與原始碼；字幕字型是 OFL-1.1，散布字型檔時要附授權全文）。
   const licenses = await page.request.get(new URL((await page.getByRole("link", { name: "第三方授權" }).getAttribute("href"))!, page.url()).href);
   expect(licenses.ok(), "第三方授權檔要能打開").toBe(true);
   const licenseText = await licenses.text();
   expect(licenseText).toContain("mediabunny");
   expect(licenseText).toContain("MPL-2.0");
+  for (const font of ["@fontsource/noto-sans-tc", "@fontsource/noto-serif-tc"]) expect(licenseText).toContain(font);
+  expect(licenseText).toContain("SIL OPEN FONT LICENSE Version 1.1");
   await expect(page.getByRole("heading", { name: "開啟 Editkin 專案" })).toBeVisible();
   await expect(nav(page, "時間軸")).toBeDisabled();
   await expectNoHorizontalOverflow(page);
@@ -229,6 +231,31 @@ test.describe("PWA", () => {
     await context.setOffline(true);
     await page.reload();
     await expect(page.getByRole("heading", { name: "開啟 Editkin 專案" })).toBeVisible();
+    await context.setOffline(false);
+  });
+
+  test("字幕字型下載過就留在手機上：沒網路時同一部片的字幕照樣用選的字型", async ({ page, context }) => {
+    await page.goto("./");
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    // Chromium 的 FontFace.family 會連引號一起回傳（"\"Noto Sans TC\""），比對前先拿掉。
+    const loadedFaces = () => page.evaluate(() => [...document.fonts].filter((face) => face.family.replace(/["']/g, "") === "Noto Sans TC" && face.status === "loaded").length);
+    const cachedFonts = () => page.evaluate(async () => (await (await caches.open("caption-fonts")).keys()).length);
+
+    // 範例專案的字幕是 Noto Sans TC（Editkin 預設）：打開字幕分頁就會下載用到的切片，並存進快取。
+    await page.getByRole("button", { name: "用範例專案試試看" }).click();
+    await nav(page, "字幕").click();
+    await expect.poll(loadedFaces).toBeGreaterThan(0);
+    await expect.poll(cachedFonts).toBeGreaterThan(0);
+
+    await context.setOffline(true);
+    await page.reload();
+    await page.getByRole("button", { name: "用範例專案試試看" }).click();
+    await nav(page, "字幕").click();
+    await expect.poll(loadedFaces, { message: "沒網路時從手機上的快取載入字型" }).toBeGreaterThan(0);
     await context.setOffline(false);
   });
 });

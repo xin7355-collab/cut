@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test as appTest } from "./helpers";
+import type { Page } from "@playwright/test";
+import { expect, nav, test as appTest } from "./helpers";
 
 /**
  * 手機剪輯的 E2E 素材：測試時才用 ffmpeg 產生（純色畫面＋固定音高），不把影片放進 repo。
@@ -73,6 +74,26 @@ export const test = appTest.extend<object, { media: Media }>({
   ],
 });
 
+/** 真的在瀏覽器裡一格一格編碼：本機幾秒，CI 機器慢又和其他測試搶 CPU，等久一點。 */
+export const RENDER_TIMEOUT = 90_000;
+
+export async function exportVideo(page: Page, quality: "720p" | "1080p") {
+  await nav(page, "匯出").click();
+  await page.getByLabel("輸出畫質").selectOption(quality);
+  await page.getByRole("button", { name: "開始輸出影片" }).click();
+  const done = page.getByTestId("render-done");
+  await expect(done).toBeVisible({ timeout: RENDER_TIMEOUT });
+  return done;
+}
+
+export async function downloadVideo(page: Page): Promise<string> {
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "存到相簿／分享" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^手機剪輯 .+\.mp4$/);
+  return download.path();
+}
+
 export interface StreamInfo {
   codec_type: string;
   codec_name: string;
@@ -94,12 +115,37 @@ export function averageColor(file: string, seconds: number): [number, number, nu
   return [raw[0]!, raw[1]!, raw[2]!];
 }
 
+export interface Area {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 720p 輸出裡字幕會出現的區域（預設樣式：置中、離底部 72/1080）。純藍、純紅背景的綠色是 0，白字接近 255。 */
+export const CAPTION_AREA: Area = { x: 480, y: 560, width: 320, height: 150 };
+
+/** 某一秒、某個區域的原始像素（RGB 各一個位元組）。 */
+export function cropRgb(file: string, seconds: number, area: Area): Buffer {
+  return run("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", file, "-frames:v", "1", "-vf", `crop=${area.width}:${area.height}:${area.x}:${area.y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+}
+
 /** 某一秒、某個區域裡最亮的綠色值：純藍、純紅背景的綠色是 0，白色字幕的綠色接近 255。 */
-export function maxGreen(file: string, seconds: number, area: { x: number; y: number; width: number; height: number }): number {
-  const raw = run("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", file, "-frames:v", "1", "-vf", `crop=${area.width}:${area.height}:${area.x}:${area.y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+export function maxGreen(file: string, seconds: number, area: Area): number {
+  const raw = cropRgb(file, seconds, area);
   let max = 0;
   for (let index = 1; index < raw.length; index += 3) max = Math.max(max, raw[index]!);
   return max;
+}
+
+/**
+ * 兩張同區域截圖裡「差很多」的像素數（綠色差超過 96：一邊是白字筆畫、一邊是紅底）。
+ * 同一個字型重新編碼一次只會在邊緣有些微差（遠小於 96）；換了字型，筆畫位置不同，會有上百個像素差很多。
+ */
+export function strongDiff(a: Buffer, b: Buffer): number {
+  let count = 0;
+  for (let index = 1; index < Math.min(a.length, b.length); index += 3) if (Math.abs(a[index]! - b[index]!) > 96) count += 1;
+  return count;
 }
 
 /** 一段時間裡的聲音：音高（用過零點估算）與音量（RMS，滿刻度 = 1）。 */

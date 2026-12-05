@@ -10,7 +10,7 @@ import { Button } from "./ui";
 
 type Status =
   | { kind: "idle" }
-  | { kind: "rendering"; done: number; total: number; elapsedMs: number }
+  | { kind: "rendering"; done: number; total: number; elapsedMs: number; stage?: "fonts" }
   | { kind: "done"; result: RenderResult; url: string }
   | { kind: "error"; message: string };
 
@@ -19,6 +19,7 @@ function formatBytes(bytes: number): string {
 }
 
 function remaining(status: Extract<Status, { kind: "rendering" }>): string {
+  if (status.stage === "fonts") return "下載字幕字型中…";
   if (status.done < 1 || status.elapsedMs < 2000) return "估算剩餘時間中…";
   const seconds = Math.ceil(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
   return seconds >= 60 ? `約剩 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `約剩 ${seconds} 秒`;
@@ -84,7 +85,7 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
         quality,
         fileName,
         signal: controller.signal,
-        onProgress: (progress) => setStatus({ kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs }),
+        onProgress: (progress) => setStatus({ kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs, stage: progress.stage }),
       });
       setStatus({ kind: "done", result, url: URL.createObjectURL(result.file) });
     } catch (error) {

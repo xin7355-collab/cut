@@ -62,7 +62,7 @@
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
 | `packages/editor-core` | 11 種剪輯動作（名稱對齊 Editkin）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、字幕排版（captions）、輸出 MP4（render，用 Mediabunny） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
 | `supabase/tests` | 在暫時的 PostgreSQL 上測權限、鎖、衝突、併發 |
 | `tools/editkin-oracle` | 和 Editkin 0.15 的真程式對照 |
@@ -235,6 +235,8 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
   - 瀏覽器能寫檔（iOS 26 起）：邊做邊寫進手機暫存空間；
   - 不能：整支放記憶體，上限 200 MB。估得超過就先擋下，建議改 720p 或剪短。
 - 聲音要 iOS 26。之前的版本沒有聲音編碼，只能輸出沒有聲音的影片，並說明原因。
+- 字幕字型：網頁自帶 Noto Sans TC／Noto Serif TC（iPhone 沒有），輸出前先下載字幕用到的字；
+  下載不到就整支片改用系統字型並說明（做法與理由見 DECISIONS.md「繁中字型」）。
 - 輸出時保持螢幕不鎖定（Wake Lock）。
   - 切到別的 App 時，iPhone 可能停掉網頁的編碼；
   - 輸出失敗時如果中途切走過，就講明原因，請使用者留在畫面上再輸出一次。

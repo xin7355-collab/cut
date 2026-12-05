@@ -57,8 +57,23 @@ export type Measure = (text: string, font: string) => number;
 
 const EPSILON = 1e-6;
 const LINE_HEIGHT = 1.25;
-/** iPhone 沒有 Noto Sans TC，接著找系統內建的蘋方；最後才交給瀏覽器預設字型。 */
-const FALLBACK_FONTS = ['"PingFang TC"', '"Noto Sans TC"', '"Noto Sans CJK TC"', '"Heiti TC"', '"Microsoft JhengHei"', "sans-serif"];
+/**
+ * 選的字型沒有（或還沒下載到）的字，改用系統內建的中文字型：iPhone 是蘋方，其次 Android、舊 Mac、Windows 的內建字型。
+ * 這裡刻意不放網頁字型（例如打包的 Noto Sans TC）：畫布遇到還沒下載的網頁字型會先用下一個字型畫，
+ * 輸出到一半下載完成的話，後面的畫面就會突然換字型。
+ */
+const FALLBACK_FONTS = ['"PingFang TC"', '"Noto Sans CJK TC"', '"Heiti TC"', '"Microsoft JhengHei"', "sans-serif"];
+
+/** 專案裡的字型名稱可能帶引號或空白（手改過的檔案）：拿掉，避免組出壞掉的 CSS 字型字串。 */
+export function normalizeFamily(family: string): string {
+  return family.replace(/["\\]/g, "").trim();
+}
+
+/** CSS／畫布用的字型清單：選的字型在前，後面接系統內建字型。選的字型是空字串時只用系統字型。 */
+export function fontStack(family: string): string {
+  const name = normalizeFamily(family);
+  return [name ? `"${name}"` : null, ...FALLBACK_FONTS].filter((font, index, all) => font && all.indexOf(font) === index).join(", ");
+}
 
 export function captionDrawStyle(doc: JsonObject): CaptionDrawStyle | null {
   const style = doc.captionStyle;
@@ -104,9 +119,7 @@ export function activeCaptions(captions: readonly CaptionView[], time: number): 
 }
 
 export function fontString(style: TextStyle, size: number): string {
-  const family = style.fontFamily.replace(/["\\]/g, "").trim();
-  const stack = [family ? `"${family}"` : null, ...FALLBACK_FONTS].filter((font, index, all) => font && all.indexOf(font) === index);
-  return `${style.italic ? "italic " : ""}${style.bold ? "bold " : ""}${Math.max(1, Math.round(size * 100) / 100)}px ${stack.join(", ")}`;
+  return `${style.italic ? "italic " : ""}${style.bold ? "bold " : ""}${Math.max(1, Math.round(size * 100) / 100)}px ${fontStack(style.fontFamily)}`;
 }
 
 /** #RGB、#RRGGBB、#RRGGBBAA → CSS 顏色；看不懂的值用 fallback，不讓整段字幕消失。 */

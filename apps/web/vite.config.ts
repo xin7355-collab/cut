@@ -26,6 +26,9 @@ export default defineConfig({
   build: {
     target: ["es2022", "safari16"],
     sourcemap: false,
+    // 字幕字型的小切片不要內嵌成 base64：內嵌會讓字型模組（每次更新都要重新下載）變大，
+    // 也會繞過字型的離線快取；全部當成獨立檔案，用到才下載。
+    assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
     // 打包進網頁的套件授權全文（Mediabunny 是 MPL-2.0、Dexie 是 Apache-2.0，散布時都要附上）。
     // 用 .txt：iPhone 的 Safari 會直接顯示，.md 可能變成下載。
     license: { fileName: "third-party-licenses.txt" },
@@ -64,6 +67,20 @@ export default defineConfig({
       workbox: {
         globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}"],
         cleanupOutdatedCaches: true,
+        runtimeCaching: [
+          {
+            // 字幕字型切成上百片、全部約 16 MB，不能預先全部快取；用到哪片才下載，下載過就留在手機上，
+            // 沒網路時同樣的字照樣能預覽、輸出。檔名帶內容雜湊，內容不會變，先用快取最省流量。
+            urlPattern: /\/assets\/noto-(?:sans|serif)-tc-[^/]+\.woff2$/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "caption-fonts",
+              // 四組字型（黑體／明體 × 一般／粗體）各 108 片；超過就先刪最久沒用的，空間不夠時整個快取可以被清掉。
+              expiration: { maxEntries: 500, purgeOnQuotaError: true },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+        ],
       },
     }),
   ],

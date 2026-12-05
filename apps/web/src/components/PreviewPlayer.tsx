@@ -3,6 +3,7 @@ import type { JsonObject, ProjectView } from "@cut/project-adapter";
 import { activeCaptions, captionDrawStyle, drawCaptionLayout, layoutCaptions } from "../media/captions";
 import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
 import { segmentIndexAt, sourceTimeAt, videoSegments, type Segment } from "../media/plan";
+import { useCaptionFonts } from "../media/useCaptionFonts";
 import { toast } from "../lib/toast";
 import { Button } from "./ui";
 
@@ -30,6 +31,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   const media = useMedia(sessionKey);
   const segments = useMemo(() => videoSegments(view), [view]);
   const style = useMemo(() => captionDrawStyle(doc), [doc]);
+  const fontEpoch = useCaptionFonts(style, view.captions);
   const wrapper = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
@@ -213,6 +215,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   }, [seek]);
 
   // 字幕畫在影片上面的畫布：和輸出用同一套排版，所以這裡看到的位置、大小、換行就是輸出的樣子。
+  // fontEpoch 在字型下載完成時改變：畫布不會自己換字型，要重畫一次才會從備援字型換成選的字型。
   useEffect(() => {
     const canvas = overlay.current;
     if (!canvas || !box.width) return;
@@ -229,7 +232,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       return ctx.measureText(text).width;
     });
     if (layout) drawCaptionLayout(ctx, layout);
-  }, [box, playhead, view.captions, view.height, style]);
+  }, [box, playhead, view.captions, view.height, style, fontEpoch]);
 
   if (!segments.length) return null;
   return (
