@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssetView } from "@cut/project-adapter";
-import { getMedia, linkMedia, forgetMedia, matchMedia, type MatchCandidate, type MediaInfo } from "./library";
+import { getMedia, linkMedia, forgetMedia, unlinkMedia, matchMedia, type MatchCandidate, type MediaInfo } from "./library";
 
 function asset(id: string, name: string, duration: number | null, kind: AssetView["kind"] = "video"): AssetView {
   return { id, name, kind, duration, fileName: name, width: null, height: null, isComposition: false };
@@ -63,5 +63,16 @@ describe("linkMedia／forgetMedia", () => {
     forgetMedia("s1");
     expect(getMedia("s1").size).toBe(0);
     expect(getMedia(undefined).size).toBe(0);
+  });
+
+  it("取消部分素材的連結：只拿掉指定的；沒有變動時不換新的 Map（畫面不必重畫）", () => {
+    const media = { file: new File(["x"], "a.mov"), info: file("a.mov", 1).info };
+    linkMedia("s3", [["a", media], ["b", media]]);
+    const before = getMedia("s3");
+    unlinkMedia("s3", ["zzz"]);
+    expect(getMedia("s3")).toBe(before);
+    unlinkMedia("s3", ["a"]);
+    expect([...getMedia("s3").keys()]).toEqual(["b"]);
+    forgetMedia("s3");
   });
 });

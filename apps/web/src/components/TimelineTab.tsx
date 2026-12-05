@@ -3,7 +3,7 @@ import { alignTime, formatClock, formatTimecode, type ClipView, type ProjectView
 import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
 import { videoSegments } from "../media/plan";
-import { MediaNotice } from "./media";
+import { CopyProgress, MediaNotice } from "./media";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { Button, Card, Help, useNativeChange } from "./ui";
 
@@ -73,7 +73,10 @@ export function TimelineTab(props: TimelineProps) {
     <Card className="space-y-3 px-0 pb-3">
       {/* 有連結影片才顯示預覽；電腦專案沒有影片時不佔版面。手機專案重新整理後提示重新選影片。 */}
       {linkedAny ? (
-        <PreviewPlayer sessionKey={session.key} view={view} doc={session.history.present} playhead={playhead} setPlayhead={setPlayhead} />
+        <>
+          <PreviewPlayer sessionKey={session.key} view={view} doc={session.history.present} playhead={playhead} setPlayhead={setPlayhead} />
+          <CopyProgress sessionKey={session.key} />
+        </>
       ) : session.origin === "phone" && segments.length ? (
         <div className="px-4"><MediaNotice sessionKey={session.key} view={view} /></div>
       ) : null}

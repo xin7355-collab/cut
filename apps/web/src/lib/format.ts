@@ -1,0 +1,20 @@
+const UNITS = [
+  ["GB", 1024 * 1024 * 1024],
+  ["MB", 1024 * 1024],
+  ["KB", 1024],
+] as const;
+
+/**
+ * 給人看的檔案大小。小檔用 KB：一律換成 MB 的話，幾十 KB 的短片會顯示成「0.0 MB」，看起來像沒存到；
+ * 1 GB 以上用 GB（iPhone 的 4K 影片一支就可能好幾 GB）。不到 10 留一位小數，其餘取整數。
+ */
+export function formatBytes(bytes: number): string {
+  const value = Number.isFinite(bytes) ? Math.max(0, bytes) : 0;
+  for (const [unit, size] of UNITS) {
+    if (value >= size) {
+      const scaled = value / size;
+      return `${scaled.toFixed(scaled < 10 ? 1 : 0)} ${unit}`;
+    }
+  }
+  return `${Math.round(value)} B`;
+}

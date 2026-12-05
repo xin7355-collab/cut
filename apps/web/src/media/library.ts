@@ -25,9 +25,9 @@ export interface LinkedMedia {
 type Library = ReadonlyMap<string, LinkedMedia>;
 
 /**
- * 每個專案（session key）各自一份「素材 id → 手機上的檔案」。只放記憶體：
- * File 物件指向手機暫存的原檔，不會把影片讀進記憶體；但重新整理後就沒了，要請使用者重選（會自動配對）。
- * 不存進 IndexedDB：一支 4K 影片動輒數百 MB，複製一份進瀏覽器空間很快就會塞滿手機。
+ * 每個專案（session key）各自一份「素材 id → 手機上的檔案」。這裡只放記憶體：
+ * File 物件指向檔案本身，不會把影片讀進記憶體。重新整理後由 mediaCopies.ts 從網站空間的副本連結回來；
+ * 存不了副本（私密瀏覽、空間不夠）時就要請使用者重選（會自動配對）。
  */
 const libraries = new Map<string, Library>();
 const EMPTY: Library = new Map();
@@ -49,6 +49,22 @@ export function linkMedia(sessionKey: string, entries: Iterable<readonly [string
     if (previous && previous.file !== media.file) revoke(previous.file);
     next.set(assetId, media);
   }
+  libraries.set(sessionKey, next);
+  emit();
+}
+
+/** 取消幾個素材的連結（例如它們用的副本被刪掉了，檔案已經讀不到）。 */
+export function unlinkMedia(sessionKey: string, assetIds: Iterable<string>): void {
+  const next = new Map(getMedia(sessionKey));
+  let changed = false;
+  for (const assetId of assetIds) {
+    const previous = next.get(assetId);
+    if (!previous) continue;
+    revoke(previous.file);
+    next.delete(assetId);
+    changed = true;
+  }
+  if (!changed) return;
   libraries.set(sessionKey, next);
   emit();
 }

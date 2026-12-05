@@ -91,7 +91,11 @@ test("手機剪輯：選影片 → 剪掉開頭、加字幕 → 輸出 MP4，畫
   expect(saved.captions).toMatchObject([{ text: "新字幕", start: 4, duration: 2 }]);
 });
 
-test("手機剪輯：重新整理後剪輯還在，重選影片會照檔名配回去", async ({ page, media }) => {
+test("手機剪輯：重新整理後剪輯還在；存不了影片副本（私密瀏覽）時，重選影片會照檔名配回去", async ({ page, media }) => {
+  // 私密瀏覽：Safari 不給網站檔案空間，影片副本存不了，重新整理後只能重選（存得了的情況見 media-copies.spec.ts）。
+  await page.addInitScript(() => {
+    delete (StorageManager.prototype as unknown as Record<string, unknown>).getDirectory;
+  });
   // 小螢幕（iPhone SE、放大顯示）：專案清單在畫面下方要捲動才點得到，最容易留下捲動位置。
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("./");
@@ -119,6 +123,7 @@ test("手機剪輯：重新整理後剪輯還在，重選影片會照檔名配�
   }), "「選擇手機裡的影片」被上方標題列蓋住了").toBe(true);
   await expect(notice).toContainText("已連結 0／2 支影片");
   await expect(notice).toContainText("red.mp4、blue.mov");
+  await expect(notice).toContainText("這個瀏覽器不能把影片存在網站裡");
   await expect(page.getByTestId("preview")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await nav(page, "匯出").click();
@@ -219,7 +224,10 @@ test("手機剪輯：輸出到一半可以取消，暫存檔會清掉", async ({
   const storedFiles = () => page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
     const names: string[] = [];
-    for await (const name of (root as unknown as { keys(): AsyncIterable<string> }).keys()) names.push(name);
+    // 只看根目錄的檔案：media 資料夾放的是影片副本（media-copies.spec.ts 另外測），不是輸出的暫存檔。
+    for await (const handle of (root as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+      if (handle.kind === "file") names.push(handle.name);
+    }
     return names;
   });
   // 先確認輸出中真的有寫到手機儲存空間，下面「取消後清掉」的檢查才有意義。

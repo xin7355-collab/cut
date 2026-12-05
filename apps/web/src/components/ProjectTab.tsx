@@ -8,6 +8,8 @@ import type { SessionController } from "../state/useSession";
 import { needsReview, type Session } from "../state/session";
 import { db, deleteProject, type ProjectMeta } from "../state/storage";
 import { forgetMedia, linkMedia, type MediaInfo } from "../media/library";
+import { deleteMediaCopies, saveMediaCopies, useCopyUsage } from "../media/mediaCopies";
+import { formatBytes } from "../lib/format";
 import { copyText } from "../lib/share";
 import { toast } from "../lib/toast";
 import { FilePickButton, MediaNotice } from "./media";
@@ -20,12 +22,6 @@ const STATUS_TEXT = {
   unknown: "看不出版本：只能檢視，不能修改",
 } as const;
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 function formatDate(time: number): string {
   return new Date(time).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
@@ -36,6 +32,7 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
   const [busy, setBusy] = useState(false);
   // 不設上限：清單只讀小小的 meta 表；藏起來的舊專案仍佔空間，使用者卻看不到、刪不掉。
   const projects = useLiveQuery(() => db.projects.orderBy("updatedAt").reverse().toArray(), [], [] as ProjectMeta[]);
+  const copies = useCopyUsage();
 
   // 格式有疑慮時先停在這頁看相容性說明，沒問題就直接進時間軸。
   const proceed = (opened: Session | null) => {
@@ -82,10 +79,16 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
 
   const remove = async (meta: ProjectMeta) => {
     const detail = meta.origin === "phone" ? "（相簿裡的影片不會被刪掉）" : "（不影響電腦或雲端上的原始檔案）";
-    if (!window.confirm(`從這台手機移除「${meta.name}」的修改紀錄？\n${detail}`)) return;
+    const stored = copies.bySession.get(meta.key);
+    const copyNote = stored ? `\n存在這支手機的影片副本（${formatBytes(stored)}）也會一起刪掉。` : "";
+    if (!window.confirm(`從這台手機移除「${meta.name}」的修改紀錄？\n${detail}${copyNote}`)) return;
     if (session?.key === meta.key) controller.close();
     forgetMedia(meta.key);
     await deleteProject(meta.key);
+    await deleteMediaCopies(meta.key, false).catch((error: unknown) => {
+      // 專案已經刪掉了：副本沒刪成的，下次打開 App 時會自動收掉，不會一直佔空間。
+      toast(`專案已移除，但影片副本沒刪成（${error instanceof Error ? error.message : String(error)}）：下次打開 App 時會自動清掉。`, "info");
+    });
   };
 
   return (
@@ -108,7 +111,10 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
                 <li key={meta.key} className="flex items-center gap-2 px-3 py-2">
                   <button type="button" className="min-h-11 flex-1 text-left" onClick={() => void resume(meta.key)} disabled={busy}>
                     <div className="font-medium">{meta.name}{session?.key === meta.key ? <span className="ml-2 text-xs text-amber-400">編輯中</span> : null}</div>
-                    <div className="text-xs text-slate-400">{formatDate(meta.updatedAt)}・{meta.editCount} 個修改・{formatBytes(meta.bytes)}</div>
+                    <div className="text-xs text-slate-400">
+                      {formatDate(meta.updatedAt)}・{meta.editCount} 個修改・{formatBytes(meta.bytes)}
+                      {copies.bySession.get(meta.key) ? `・影片副本 ${formatBytes(copies.bySession.get(meta.key)!)}` : ""}
+                    </div>
                   </button>
                   <Button tone="ghost" aria-label={`移除 ${meta.name}`} onClick={() => void remove(meta)}>移除</Button>
                 </li>
@@ -171,6 +177,7 @@ function CurrentProject({ controller, view, onStart }: { controller: SessionCont
         <Button tone="primary" onClick={onStart}>開始剪輯</Button>
         <Button tone="ghost" onClick={controller.close}>關閉這個專案</Button>
       </div>
+      <CopiesHelp sessionKey={session.key} />
       {unknownEntities.length ? (
         <div className="mt-3">
           <Help summary="新版欄位是哪些？">
@@ -197,6 +204,34 @@ function CurrentProject({ controller, view, onStart }: { controller: SessionCont
       </div>
       ) : null}
     </Card>
+  );
+}
+
+/** 影片副本佔多少空間、怎麼只刪副本（專案留著）。沒有副本時不顯示。 */
+function CopiesHelp({ sessionKey }: { sessionKey: string }) {
+  const stored = useCopyUsage().bySession.get(sessionKey) ?? 0;
+  const [busy, setBusy] = useState(false);
+  if (!stored) return null;
+  const drop = async () => {
+    if (!window.confirm(`刪掉存在這支手機裡的影片副本（${formatBytes(stored)}）？\n相簿裡的原始影片不受影響；之後要預覽或輸出時，要重新選一次影片。`)) return;
+    setBusy(true);
+    try {
+      await deleteMediaCopies(sessionKey, true);
+      toast("已刪掉這個專案的影片副本。", "success");
+    } catch (error) {
+      toast(`刪不掉影片副本：${error instanceof Error ? error.message : String(error)}。請重新整理後再試一次。`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-3">
+      <Help summary={`影片副本佔了 ${formatBytes(stored)}`}>
+        <p>選過的影片在這個網站裡多存了一份，重新整理或關掉 App 後才不用重選；相簿裡的原檔不受影響。同一支影片用在好幾個專案只存一份。</p>
+        <p>移除專案時副本會一起刪掉。只想省空間、專案留著：按下面的按鈕，之後要預覽或輸出時再重選影片。</p>
+        <Button tone="ghost" className="w-full" disabled={busy} onClick={() => void drop()}>{busy ? "刪除中…" : "只刪影片副本"}</Button>
+      </Help>
+    </div>
   );
 }
 
@@ -236,7 +271,10 @@ function NewPhoneProject({ controller, onStart }: { controller: SessionControlle
       const project = createPhoneProject(usable.map(({ file, info }) => ({ name: file.name, duration: info.duration, width: info.width, height: info.height })), { name, now });
       const opened = await controller.openText(`${safeFileStem(name)}.editkin.json`, project.text, "phone");
       if (!opened) return;
-      linkMedia(opened.key, project.assetIds.map((assetId, index) => [assetId, usable[index]!] as const));
+      const entries = project.assetIds.map((assetId, index) => [assetId, usable[index]!] as const);
+      linkMedia(opened.key, entries);
+      // 背景存一份在手機的網站空間：重新整理或關掉 App 後不用重選。
+      saveMediaCopies(opened.key, entries);
       onStart();
       if (problems.length) toast(`已加入 ${usable.length} 支影片。${describe(problems)}`, "error");
       else toast(`已加入 ${usable.length} 支影片，照選的順序排好了。`, "success");
@@ -258,7 +296,8 @@ function NewPhoneProject({ controller, onStart }: { controller: SessionControlle
         <Help summary="需要什麼手機？要多久？">
           <p>iPhone 的 Safari，iOS 26 以上可以輸出有聲音的影片；iOS 16.4～18 只能輸出沒有聲音的影片（那些版本的瀏覽器還不能編碼聲音）。</p>
           <p>影片是在手機上一格一格處理的，長度越長、畫質越高越久；還沒有在實機量過速度，輸出時畫面會顯示預估剩餘時間。</p>
-          <p>重新整理或關掉 App 後，剪輯內容都還在，但要重新選一次影片（會照檔名自動配對）。</p>
+          <p>選的影片會在這個網站裡存一份（只在這支手機，不上傳），重新整理或關掉 App 後不用重選。會多佔一份手機空間：移除專案時一起刪掉，也可以在專案頁只刪副本。</p>
+          <p>私密瀏覽或手機空間不夠時存不了，那時重新整理後要重選一次（會照檔名自動配對）。</p>
         </Help>
       </div>
     </Card>

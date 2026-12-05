@@ -1,12 +1,13 @@
 import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useSessionController } from "./state/useSession";
 import { needsExport } from "./state/session";
-import { dismissToast, useToast } from "./lib/toast";
+import { dismissToast, toast, useToast } from "./lib/toast";
 import { ProjectTab } from "./components/ProjectTab";
 import { TimelineTab } from "./components/TimelineTab";
 import { CaptionsTab } from "./components/CaptionsTab";
 import { ExportTab } from "./components/ExportTab";
 import { Button, Icon } from "./components/ui";
+import { restoreMediaCopies, scheduleMediaCopiesCleanup } from "./media/mediaCopies";
 
 type Tab = "project" | "timeline" | "captions" | "export";
 
@@ -39,7 +40,16 @@ function Editor() {
     setSelectedClipId(null);
     setSelectedCaptionId(null);
     if (!sessionKey) setTab("project");
+    // 打開專案就把存在手機裡的影片副本連結回來：重新整理或關掉 App 後不用重選。
+    else {
+      void restoreMediaCopies(sessionKey).catch((error: unknown) => {
+        toast(`讀不回存在手機裡的影片（${error instanceof Error ? error.message : String(error)}）：請重新選一次影片。`, "error");
+      });
+    }
   }, [sessionKey]);
+
+  // 收拾上次寫到一半（網頁被關掉）或已經沒有專案在用的影片副本。
+  useEffect(() => scheduleMediaCopiesCleanup(), []);
 
   // 各分頁共用整頁的捲動位置：從「專案」清單下方點開專案時，時間軸會停在捲到一半，上方的預覽與「選擇手機裡的影片」
   // 被捲出畫面，使用者不知道要重選影片。換分頁就回到頂端。用 layout effect 才會比子元件的 effect
