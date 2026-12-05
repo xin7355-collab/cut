@@ -141,3 +141,125 @@
   - TypeScript strict：有開，寫在 `tsconfig.base.json`；工具只看 `tsconfig.json`；
   - robots.txt：不用，改用 `noindex, nofollow` 標籤（CLAUDE.md §4）。
 - 工具限制（範圍外，沒改）：兩支掃描工具都沒有略過不進 git 的資料夾，以及 `.claude/skills/` 裡複製來的技能。
+
+## 外部參考評估：手機剪輯進階功能（2026-12-05）
+
+使用者覺得手機剪輯功能很一般，要求先記下缺的功能（[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §7），再去 GitHub 找可以用的開源方案。
+
+### 共同條件
+
+- 要在 iPhone Safari 裡跑、影片不上傳、前端不放金鑰。
+- GitHub Pages 不能設 HTTP 標頭，所以沒有 SharedArrayBuffer。下面推薦的方案都不需要它。
+- 授權：MIT／Apache／BSD／CC0／OFL（字型）可用；MPL 原封使用可用；LGPL 有疑慮；GPL／AGPL 不能用。
+- 星數、最近更新、授權：2026-12-05 用 GitHub 搜尋 API 與 LICENSE 檔查的，主要推薦項目都抽查過。
+- **全部還沒在 iPhone 實機測過**：速度、記憶體都【尚待驗證】。
+
+### 總表
+
+| 功能 | 結論 | 用什麼 | 費用／第一次下載 |
+|---|---|---|---|
+| 自動字幕 | 參考後自己做小的 | 原型用 transformers.js＋Whisper（授權最乾淨）；輸出用 opencc-js 轉成台灣繁體 | 0 元；第一次下載模型約 200 MB 以上 |
+| 自動翻譯（第二行） | 參考後自己做小的，建議延後 | Mozilla 的翻譯模型，引擎要自己編；中翻日、韓要先經過英文 | 0 元；每個方向 44～60 MB |
+| 轉場 | 直接用 | 淡入淡出、交叉溶接、滑動用現有 canvas 2D 自己做；更多花樣用 gl-transitions 的著色器 | 0 元 |
+| 濾鏡／調色 | 參考後自己做小的 | 自己寫 WebGL2 LUT（約 60 行）；LUT 用公式產生，避開素材授權 | 0 元 |
+| 直式 9:16 智慧裁切 | 參考後自己做小的 | MediaPipe 臉部偵測＋自己寫「鏡頭跟著人移動」的平滑 | 0 元；WASM 約 15 MB（壓縮後約 4 MB） |
+| 人像去背 | 直接用 | MediaPipe 人像分割（模型 250 KB，和上面共用 WASM） | 0 元 |
+| 背景音樂 | 參考後自己做小的 | 從「檔案」App 選自己的音樂；可內建幾首 CC0 曲子 | 0 元 |
+| 淡入淡出 | 放心做 | 現有混音器加音量斜坡 | 0 元 |
+| 變速保留音高 | 直接用 | Signalsmith Stretch（114 KB） | 0 元 |
+| 人聲降噪 | 直接用 | web-noise-suppressor 裡的 RNNoise（153 KB） | 0 元 |
+| 音量自動拉平 | 參考後自己做小的 | 照 BS.1770 自己寫串流版響度量測 | 0 元 |
+| 自動剪掉空白 | 放心做 | 自己寫（演算法參考 auto-editor） | 0 元 |
+| 繁中字型（修缺陷） | 直接用 | Fontsource 切片版 Noto Sans TC／Noto Serif TC，只載入用到的字 | 0 元；300 個字約 361 KB |
+
+### 自動字幕、翻譯
+
+| 名稱 | 星數 | 最近更新 | 授權 | 從程式看 | 判斷 |
+|---|---|---|---|---|---|
+| [transformers.js](https://github.com/huggingface/transformers.js)＋Whisper | 16,473 | 2026-12-03 | Apache-2.0；Whisper 權重 MIT | 回傳帶時間的段落；iOS 26 用 WebGPU，沒有 SharedArrayBuffer 時自動改單執行緒 WASM | 原型首選：授權最乾淨、裝一個套件就好；base 模型約 206 MB |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)＋SenseVoice-Small | 16,452 | 2026-12-04 | 程式 Apache-2.0；模型是 FunASR 自訂授權 | 先切出講話的段落再辨識；中英日韓、自動標點 | 中文可能比較準，但模型授權有疑慮（見下）、WASM 要自己編、官方範例只有麥克風版；模型 228 MB |
+| [opencc-js](https://github.com/nk2028/opencc-js) | 369 | 2026-09-21 | MIT（字典 Apache-2.0） | 簡轉繁；`cn→twp` 連用詞一起換（自行車→腳踏車） | 直接用：兩種辨識都輸出簡體，一定要接；壓縮後約 450 KB |
+| [mozilla/translations](https://github.com/mozilla/translations) | 388 | 2026-11-27 | MPL-2.0（程式和模型） | 繁中→英、英→日、英→韓都有正式模型 | 翻譯首選，但沒有維護中的 npm 套件，引擎要自己編 |
+| [Breeze-ASR-25](https://github.com/mtkresearch/Breeze-ASR-25)（聯發科） | 234 | 2025-07-01 | MIT（LICENSE 檔） | Whisper-large-v2 針對台灣華語、中英夾雜微調；官方數字台灣華語 WER 7.97（原版 9.84） | 手機跑不動（ONNX 版約 1.5 GB），只能當雲端選項；超過一年沒更新 |
+
+要注意：
+
+- **Safari 的語音辨識 API 不能辨識影片檔**：WebKit 原始碼裡只吃麥克風。
+- **SenseVoice 的模型授權不是標準開源授權**（2026-12-05 讀過 FunASR 的 MODEL_LICENSE）：
+  - 可以使用、修改、分享，但要標出處、保留模型名稱；
+  - 條款可以單方面修改、自動生效；
+  - 有「不得無理詆毀」的行為條款，違反就終止授權。
+- 模型 200 MB 以上：
+  - 第一次要下載（建議只在 Wi-Fi），存在手機上，iOS 可能清掉網頁資料；
+  - 單檔超過 100 MB 不能放進 GitHub repo，要從 Hugging Face 下載。
+- 記憶體【都尚待驗證】：有開發者回報 iOS 26 分頁約 2 GB 會被砍；iOS 26.2 有 ONNX Runtime 記憶體洩漏的回報。辨識不要和輸出 MP4 同時跑。
+- 台灣口音、中英夾雜準不準【尚待驗證】。可以先用 iPhone 打開 sherpa-onnx 官方範例講話試（網址出自它的 README）：
+  https://huggingface.co/spaces/k2-fsa/web-assembly-vad-asr-sherpa-onnx-zh-en-ja-ko-cantonese-sense-voice
+- 中翻日、中翻韓沒有直接的小模型，要先翻成英文再翻一次，錯誤會疊加。
+- 雲端備選：Cloudflare Workers AI 的 Whisper 約每分鐘 US$0.0005、每天有免費額度【摘自搜尋結果，未讀官方頁】，Worker 本身能當放金鑰的代理。
+  - 但聲音要上傳，違反「不上傳」原則：要你同意才做，並設預算上限。
+
+### 轉場、濾鏡、直式裁切、去背
+
+| 名稱 | 星數 | 最近更新 | 授權 | 從程式看 | 判斷 |
+|---|---|---|---|---|---|
+| [gl-transitions](https://github.com/gl-transitions/gl-transitions) | 2,283 | 2026-12-04 | MIT（LICENSE 檔；少數轉場檔是 BSD，用到的要逐一確認） | 467 個轉場，每個是不到 1 KB 的 GLSL 著色器，另附 WGSL 版 | 直接用：只匯入要用的那幾個，渲染器自己寫（約 100 行 WebGL2） |
+| [MediaPipe](https://github.com/google-ai-edge/mediapipe) Tasks Vision | 38,032 | 2026-12-05 | Apache-2.0（npm 1.3.0，模型卡也是） | 臉部偵測回傳臉框與特徵點；人像分割回傳遮罩；輸入可以是 canvas | 直接用：WASM＋WebGL2 或 CPU，不需要 SharedArrayBuffer |
+| [smartcrop.js](https://github.com/jwagner/smartcrop.js) | 12,962 | 2024-03-16 | MIT | 用邊緣、膚色、飽和度挑最佳裁切框 | 只當沒偵測到臉時的備案（超過一年沒更新） |
+| [pixijs/filters](https://github.com/pixijs/filters) | 1,165 | 2026-12-04 | MIT | 多種濾鏡，LUT 要條狀圖、要整個 pixi.js | 只參考著色器寫法 |
+
+要注意：
+
+- 交叉溶接時兩段影片要同時解碼，iPhone 記憶體夠不夠【尚待驗證】。
+- MediaPipe 在 iPhone 的已知問題：反覆建立偵測器記憶體會一直漲（issue #5036）、切到背景後 WebGL 失效（#5122）。每次輸出只建立一次。
+- 直式裁切分兩段做：先用低解析度（320 px、每秒 3～5 張）分析出平滑的鏡頭路徑，輸出時再逐格裁切。
+- 臉部模型只適合 2 公尺內的正面臉；遠景要改用物體偵測找「人」（模型 4.6 MB）。
+- 接法：在現有「畫格 → 2D canvas → 字幕 → 編碼」中間插一個 WebGL2 canvas，字幕和編碼都不用改。
+- 動工前先做一頁真機測試：1080p 解碼 → 套 LUT → 編碼 300 格，量每格幾毫秒。
+
+### 聲音
+
+| 名稱 | 星數 | 最近更新 | 授權 | 從程式看 | 判斷 |
+|---|---|---|---|---|---|
+| [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) | 610 | 2026-10-22 | MIT | WASM＋AudioWorklet，可以整段處理、設定速度 | 直接用：0.75～1.5 倍效果最好；npm 網頁版 1.3.2 是 2025-06 發佈，C++ 本體持續更新 |
+| [web-noise-suppressor](https://github.com/sapphi-red/web-noise-suppressor) | 99 | 2026-12-04 | MIT（內含 RNNoise 的 BSD） | AudioWorklet 降噪，可選 RNNoise、Speex、GTCRN | 直接用：只處理人聲片段，而且要在混入音樂之前做 |
+| [auto-editor](https://github.com/WyattBlue/auto-editor) | 6,301 | 2026-12-05 | Unlicense（公有領域） | 每格取最大音量，低於門檻算空白，前後各留 0.2 秒；是命令列程式 | 只照抄演算法；剪完產生剪輯指令，可以復原 |
+| [loudness-worklet](https://github.com/lcweden/loudness-worklet) | 14 | 2026-10-17 | MIT | BS.1770 響度量測的 AudioWorklet 版 | 參考：改寫成配合現有「每次處理 1 秒」的做法 |
+| [soundza/soundkit](https://github.com/soundza/soundkit) | 23 | 2026-11-26 | 程式 MIT、聲音 CC0（LICENSE-AUDIO 檔） | 25 首配樂、225 個音效 | 可以挑幾首放進 repo 當內建音樂 |
+
+要注意：
+
+- **Apple Music 的歌有 DRM，網頁拿不到**（連 iMovie 都不能用）。只能用使用者自己的音樂檔，從「檔案」App 選。
+- OfflineAudioContext 會把結果整段放在記憶體（48 kHz 立體聲每分鐘約 23 MB），要分段做。
+- 音量拉平要分兩遍：先量響度，再乘增益並加限幅防破音。
+
+### 繁中字型
+
+- 查證：Apple 官方的 iOS 系統字型清單裡沒有 Noto Sans TC／Noto Serif TC。WebKit 也只讓網頁用系統字型和網頁自帶的字型，所以一定要自己帶。
+- [Fontsource](https://github.com/fontsource/fontsource)（MIT，6,318 星，2026-12-03 更新）的 `@fontsource/noto-sans-tc` 5.3.1（OFL-1.1）：每種粗細切成約 104 片，只載入用到的字。
+  - 實測：字幕 300 個不同的字要載 10 片，共 361 KB；800 個字約 797 KB。
+  - repo 每種粗細多 3～4 MB；只放一般和粗體兩種。
+- 也可以考慮台灣的開源字型（都是 OFL-1.1）：jf open 粉圓、霞鶩文楷 TC、源泉圓體。粉圓要用 Google 版（原版的保留名稱不能用在切片版）。
+- 要注意：
+  - OFL 要附版權聲明與授權全文：字型資料夾放一份 OFL.txt。
+  - canvas 畫字不會等字型：輸出前要 `await document.fonts.load(字型, 全部字幕文字)`。第二個參數不給的話只會載入英文那一片。
+  - 切片約涵蓋 1.1 萬個漢字，罕用字會退回蘋方。
+
+### 評估過、不能用的
+
+| 名稱 | 原因 |
+|---|---|
+| IMG.LY background-removal-js | AGPL-3.0 |
+| RobustVideoMatting | GPL-3.0 |
+| rubberband-wasm | GPL-2.0 |
+| SoundTouchJS | 維護者自己從 LGPL 改成 MPL，這樣改在法律上成不成立不確定 |
+| DeepFilterNet 網頁版 | 第三方移植，WASM 34 MB，太大 |
+| Pixabay 音樂 | 條款禁止原封不動單獨散布，不能放進公開 repo |
+| SoundSafari/CC0-1.0-Music | 超過一年沒更新、來源可疑 |
+| Apple Music／MusicKit JS | DRM；要付費開發者會員，而且只能播放、拿不到聲音資料 |
+| RawTherapee 底片 LUT | 查不到授權 |
+| Google AutoFlip | 只有 C++ 桌面版，網頁不能用（只參考做法） |
+| NLLB-200 翻譯模型 | CC-BY-NC-4.0，不能商用 |
+| whisper.cpp 網頁版 | 需要多執行緒（SharedArrayBuffer），GitHub Pages 不能設定 |
+| vosk-browser | 中文辨識不準 |
+| Moonshine 舊的中文 Base 模型 | 不能商用（新的中文 Tiny Streaming 是 MIT，但 npm 版需要 SharedArrayBuffer） |
