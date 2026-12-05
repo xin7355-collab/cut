@@ -78,3 +78,46 @@ test("自動剪掉空白：整段都很安靜的片段不會整段刪掉，並�
   await expect(page.getByTestId("silence-skipped")).toContainText("1 個片段沒剪：整段都很安靜");
   await expect(result.getByRole("button", { name: /剪掉這/ })).toHaveCount(0);
 });
+
+test("自動剪掉空白：有轉場的片段照樣剪，轉場留在頭尾、中間的刀口沒有轉場", async ({ page, media }) => {
+  test.setTimeout(120_000);
+  const talk = makeTalkVideo(media.dir, "talk-2.mp4", 6, TALK);
+  await page.goto("./");
+  // 紅（一直有聲音）｜講話（中間有停頓）｜藍（一直有聲音）：只有中間那段會被剪。
+  await page.getByTestId("video-input").setInputFiles([media.red, talk, media.blue]);
+  await expect(clipButtons(page)).toHaveCount(3);
+  const picker = page.getByTestId("transition-picker");
+  await clipButtons(page).nth(0).click();
+  await picker.getByLabel("轉場樣式").selectOption("luma_fade");
+  await clipButtons(page).nth(1).click();
+  await picker.getByLabel("轉場樣式").selectOption("prism_flash_cut");
+  await expect(page.getByRole("button", { name: "復原：轉場：閃白" })).toBeVisible();
+
+  const panel = page.getByTestId("silence-cut");
+  await panel.getByText("自動剪掉沒講話的空白").click();
+  await panel.getByRole("button", { name: "找出空白" }).click();
+  const result = page.getByTestId("silence-result");
+  await expect(result).toContainText("找到 2 段空白，共 1.9 秒");
+  await expect(page.getByTestId("silence-skipped")).toHaveCount(0);
+  await result.getByRole("button", { name: "剪掉這 2 段空白（可復原）" }).click();
+  await expect(page.getByText("已剪掉 2 段空白，共 1.9 秒。")).toBeVisible();
+  await expect(clipButtons(page)).toHaveCount(4);
+  await expect(page.getByText("/ 00:10:03")).toBeVisible();
+
+  // 講話那段剪成兩小段：第一小段保留和紅色之間的淡出淡入、和第二小段之間沒有轉場；第二小段保留和藍色之間的閃白。
+  // 第一小段沿用原片段的 id，剪之前就是選取的狀態：再點一下會取消選取，所以看狀態再點。
+  if ((await clipButtons(page).nth(1).getAttribute("aria-pressed")) !== "true") await clipButtons(page).nth(1).click();
+  await expect(picker).toContainText("開頭和前一段之間有「淡出淡入（經過黑畫面）」轉場");
+  await expect(picker.getByLabel("轉場樣式")).toHaveValue("");
+  await clipButtons(page).nth(2).click();
+  await expect(picker).not.toContainText("開頭和前一段之間");
+  await expect(picker.getByLabel("轉場樣式")).toHaveValue("prism_flash_cut");
+  await clipButtons(page).nth(3).click();
+  await expect(picker).toContainText("開頭和前一段之間有「閃白」轉場");
+
+  // 整批（拿掉轉場、剪、放回轉場）一次復原。
+  await page.getByRole("button", { name: "復原：自動剪掉空白" }).click();
+  await expect(clipButtons(page)).toHaveCount(3);
+  await clipButtons(page).nth(1).click();
+  await expect(picker.getByLabel("轉場樣式")).toHaveValue("prism_flash_cut");
+});

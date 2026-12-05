@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyEdit } from "@cut/editor-core";
 import { buildView, createPhoneProject, parseEditkinText, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import { buildRenderPlan, estimateBytes, mainTrackSpeech, mainVideoTrack, musicSegments, outputSize, segmentIndexAt, sourceTimeAt, videoBitrate, visualSegments, type Segment } from "./plan";
@@ -31,7 +32,7 @@ describe("buildRenderPlan", () => {
     expect(linked.missingAudio).toEqual([]);
   });
 
-  it("電腦做的澎湖專案：背景音樂照音量混進來；缺音樂只提醒、缺影片才擋；轉場與調色列成提醒", () => {
+  it("電腦做的澎湖專案：背景音樂照音量混進來；缺音樂只提醒、缺影片才擋；調色與手機不認得的轉場列成提醒", () => {
     const doc = fixture("penghu-trip.editkin.json");
     const view = buildView(doc);
     const plan = buildRenderPlan(doc, view, new Set(["asset-beach", "asset-boat", "asset-sunset"]));
@@ -39,7 +40,12 @@ describe("buildRenderPlan", () => {
     expect(plan.audio.map((segment) => [segment.clipId, segment.volume])).toEqual([["clip-beach", 1], ["clip-music", 0.6], ["clip-boat", 1], ["clip-sunset", 1]]);
     expect(plan.missingVideo).toEqual([]);
     expect(plan.missingAudio.map((asset) => asset.name)).toEqual(["summer.mp3"]);
-    expect(plan.warnings).toEqual(["2 個片段有調色、特效、轉場、遮罩或動畫，手機輸出時這些效果不會出現。"]);
+    // clip-sunset 的濾鏡（lookPresetId）做不到；兩邊的 cross_dissolve 不是 Editkin 0.15 內建的樣式，手機不知道怎麼畫。
+    expect(plan.warnings).toEqual([
+      "1 個片段有調色、濾鏡、特效、遮罩或動畫，手機輸出時這些效果不會出現。",
+      "2 個轉場是手機不認得的樣式（cross_dissolve），輸出時那裡會直接切換。",
+    ]);
+    expect(plan.video.every((segment) => segment.transitions === undefined)).toBe(true);
     expect(plan.captions).toHaveLength(4);
     expect(plan.captionStyle?.fontSize).toBe(54);
   });
@@ -52,8 +58,26 @@ describe("buildRenderPlan", () => {
     expect(plan.video.map((segment) => segment.clipId)).toEqual(["clip-plain", "clip-animated"]);
     expect(plan.warnings).toEqual([
       "另外 2 條畫面軌（疊在主畫面上的畫面）不會輸出。",
-      "1 個片段有調色、特效、轉場、遮罩或動畫，手機輸出時這些效果不會出現。",
+      "1 個片段有調色、濾鏡、特效、遮罩或動畫，手機輸出時這些效果不會出現。",
     ]);
+  });
+
+  it("手機加的轉場：認得的樣式帶進畫面片段（輸出與預覽照著畫），不列成提醒", () => {
+    const doc = phoneDoc();
+    const [first, second] = mainVideoTrack(buildView(doc))!.clips;
+    const fade = { presetId: "luma_fade", duration: 0.35 };
+    const next = applyEdit(doc, {
+      type: "batch", label: "轉場", commands: [
+        { type: "set_clip_creative", clipId: first!.id, patch: { transitionOut: fade } },
+        { type: "set_clip_creative", clipId: second!.id, patch: { transitionIn: fade } },
+      ],
+    }).doc;
+    const plan = buildRenderPlan(next, buildView(next), new Set());
+    expect(plan.video.map((segment) => segment.transitions)).toEqual([
+      { in: null, out: { kind: "fade", duration: 0.35 } },
+      { in: { kind: "fade", duration: 0.35 }, out: null },
+    ]);
+    expect(plan.warnings).toEqual([]);
   });
 
   it("靜音的軌道、音量 0 的片段不混音", () => {

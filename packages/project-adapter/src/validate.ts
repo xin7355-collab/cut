@@ -72,6 +72,13 @@ export function validateEditable(doc: JsonObject): Issue[] {
       if (creative?.transitionOut && (!next || Math.abs(start + duration - numberOr(next.timelineStart, 0)) > EPSILON)) {
         error(`transition-out|${clipId}`, `片段 ${clipId} 的離場轉場需要後方相鄰片段`);
       }
+      // 轉場長度：至少一格、最多 2 秒、不超過片段（Editkin 0.15 validateClipForTrack）。
+      for (const transition of [creative?.transitionIn, creative?.transitionOut]) {
+        if (!transition) continue;
+        const valid = isObject(transition) && typeof transition.presetId === "string" && transition.presetId.trim().length > 0
+          && isFiniteNumber(transition.duration) && (!isFiniteNumber(fps) || transition.duration >= 1 / fps) && transition.duration <= Math.min(2, duration);
+        if (!valid) error(`transition|${clipId}`, `片段 ${clipId} 的轉場不合法`);
+      }
       const keyframeIds = new Set<string>();
       let previousTime = -1;
       for (const keyframe of asObjects(clip.keyframes)) {

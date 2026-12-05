@@ -1,5 +1,6 @@
 import { asObjects, isObject, type AssetView, type CaptionView, type JsonObject, type ProjectView, type TrackView } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
+import { segmentTransitions, transitionKind, type SegmentTransitions } from "./transitions";
 
 /** 時間軸上一段要畫出來（或要出聲）的片段，時間單位是秒。 */
 export interface Segment {
@@ -13,6 +14,8 @@ export interface Segment {
 /** 主畫面軌上要畫的一段：影片逐格解碼；照片整段顯示同一張。 */
 export interface VisualSegment extends Segment {
   kind: "video" | "image";
+  /** 頭尾的轉場（手機畫得出來的才有）。 */
+  transitions?: SegmentTransitions;
 }
 
 export interface AudioSegment extends Segment {
@@ -57,7 +60,8 @@ export function visualSegments(view: ProjectView): VisualSegment[] {
   return track.clips.flatMap((clip): VisualSegment[] => {
     const asset = view.assetById.get(clip.assetId);
     if (clip.duration <= EPSILON || !asset || asset.isComposition || (asset.kind !== "video" && asset.kind !== "image")) return [];
-    return [{ ...segmentOf(clip), kind: asset.kind }];
+    const transitions = segmentTransitions(clip);
+    return [{ ...segmentOf(clip), kind: asset.kind, ...(transitions ? { transitions } : {}) }];
   }).sort((a, b) => a.start - b.start);
 }
 
@@ -122,12 +126,23 @@ function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView 
   const rawMain = asObjects(doc.tracks).find((track) => track.id === main?.id);
   const effects = asObjects(rawMain?.clips).filter((clip) => {
     const creative = isObject(clip.creative) ? clip.creative : null;
-    const creativeUsed = creative !== null && Object.entries(creative).some(([key, value]) => (key === "effectPresetIds" ? Array.isArray(value) && value.length > 0 : value !== undefined && value !== null));
+    // 轉場另外算：認得的樣式手機會畫，不認得的下面單獨提醒。
+    const creativeUsed = creative !== null && Object.entries(creative).some(([key, value]) => {
+      if (key === "transitionIn" || key === "transitionOut") return false;
+      if (Array.isArray(value)) return value.length > 0;
+      return value !== undefined && value !== null;
+    });
     // 欄位依 Editkin 0.15 的片段格式：這些有設定時畫面會跟原片不同。
     return creativeUsed || !isDefault(clip.transform, NEUTRAL_TRANSFORM) || !isDefault(clip.color, NEUTRAL_COLOR) || asObjects(clip.keyframes).length > 0
       || asObjects(clip.masks).length > 0 || ["transform3d", "floatingFrame", "layout", "chromaKey"].some((key) => clip[key] !== undefined && clip[key] !== null);
   }).length;
-  if (effects) warnings.push(`${effects} 個片段有調色、特效、轉場、遮罩或動畫，手機輸出時這些效果不會出現。`);
+  if (effects) warnings.push(`${effects} 個片段有調色、濾鏡、特效、遮罩或動畫，手機輸出時這些效果不會出現。`);
+  const unknownTransitions = (main?.clips ?? []).flatMap((clip) => [clip.transitionIn, clip.transitionOut])
+    .filter((transition) => transition !== null && !transitionKind(transition.presetId))
+    .map((transition) => transition!.presetId);
+  if (unknownTransitions.length) {
+    warnings.push(`${unknownTransitions.length} 個轉場是手機不認得的樣式（${[...new Set(unknownTransitions)].slice(0, 3).join("、")}），輸出時那裡會直接切換。`);
+  }
   if (asObjects(doc.motionGraphics).length) warnings.push("動態圖卡（標題動畫）不會輸出。");
   const unplayable = main?.clips.filter((clip) => {
     const asset = view.assetById.get(clip.assetId);

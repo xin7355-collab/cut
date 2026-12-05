@@ -38,6 +38,21 @@ export interface AssetInput {
  */
 export type ClipInput = JsonObject & { id: string; assetId: string; trackId: string };
 
+/** 轉場：Editkin 的 CreativeTransition。presetId 是 Editkin 的轉場樣式（例如 luma_fade），duration 是秒。 */
+export interface TransitionInput {
+  presetId: string;
+  duration: number;
+}
+
+/**
+ * set_clip_creative 的修改：手機只改轉場（電腦版的濾鏡、特效樣式原封不動）。
+ * transitionIn 是片段開頭、transitionOut 是片段結尾；null = 移除，沒寫 = 不動。
+ */
+export interface CreativePatch {
+  transitionIn?: TransitionInput | null;
+  transitionOut?: TransitionInput | null;
+}
+
 export interface CaptionStylePatch {
   fontFamily?: string;
   fontSize?: number;
@@ -67,6 +82,7 @@ export type EditCommand =
   | { type: "smart_cut_clip"; clipId: string; keepRanges: KeepRange[]; segmentIds?: string[] }
   | { type: "import_asset"; asset: AssetInput }
   | { type: "add_clip"; clip: ClipInput }
+  | { type: "set_clip_creative"; clipId: string; patch: CreativePatch }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
   | { type: "delete_caption"; captionId: string }
@@ -84,6 +100,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   smart_cut_clip: "剪掉不要的段落",
   import_asset: "加入素材",
   add_clip: "加入片段",
+  set_clip_creative: "轉場",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
   delete_caption: "刪除字幕",

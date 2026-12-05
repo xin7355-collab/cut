@@ -8,7 +8,7 @@ import {
   type JsonObject, type MediaAssetKind,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { applyEdit, EditError, type AssetInput, type ClipInput, type EditCommand } from "@cut/editor-core";
+import { applyEdit, EditError, type AssetInput, type ClipInput, type CreativePatch, type EditCommand, type TransitionInput } from "@cut/editor-core";
 
 const editkinDir = process.env.ORACLE_EDITKIN_DIR;
 if (!editkinDir) throw new Error("請用 `npm run oracle` 執行（它會先準備好 Editkin 原始碼）");
@@ -248,6 +248,18 @@ function importAndAdd(kind: MediaAssetKind, assetDuration: number, trackId: stri
   };
 }
 
+/** 介面「兩段之間加轉場」送出的形狀：前一段的離場＋後一段的入場，同一個樣式與長度、一次可以復原。null = 拿掉。 */
+function transitionBetween(left: string, right: string, transition: TransitionInput | null): EditCommand {
+  return {
+    type: "batch", label: "轉場", commands: [
+      { type: "set_clip_creative", clipId: left, patch: { transitionOut: transition } },
+      { type: "set_clip_creative", clipId: right, patch: { transitionIn: transition } },
+    ],
+  };
+}
+
+const creativeOf = (clipId: string, patch: CreativePatch): EditCommand => ({ type: "set_clip_creative", clipId, patch });
+
 interface Scenario {
   name: string;
   base: keyof typeof BASES;
@@ -334,6 +346,61 @@ const SCENARIOS: Scenario[] = [
   { name: "加片段到鎖定軌不在手機做", base: "advanced", commands: [{ type: "add_clip", clip: clipInput("clip-new", "asset-main", "video-locked", 30, 1) }], expect: "ours-stricter" },
   // Editkin 的 applyCommand 本身不檢查樣式值，是入口的指令檢查只收 1–9；這條確保對照一直走真實入口。
   { name: "字幕對齊值超出 1–9", base: "penghu-trip", commands: [{ type: "set_caption_style", patch: { alignment: 10 } }], expect: "both-refuse" },
+  // 轉場（set_clip_creative）
+  { name: "轉場：兩段之間淡入淡出", base: "phone-made", commands: [transitionBetween("clip-p2", "clip-p4", { presetId: "luma_fade", duration: 0.35 })], expect: "same" },
+  {
+    name: "轉場：同一段入場甩鏡、離場閃白", base: "phone-made", expect: "same", commands: [
+      creativeOf("clip-p4", { transitionIn: { presetId: "chromatic_whip_cut", duration: 0.5 }, transitionOut: { presetId: "prism_flash_cut", duration: 1 } }),
+      creativeOf("clip-p2", { transitionOut: { presetId: "chromatic_whip_cut", duration: 0.5 } }),
+    ],
+  },
+  {
+    name: "轉場：加了再拿掉（留下空的 creative）", base: "phone-made", expect: "same", commands: [
+      transitionBetween("clip-p4", "clip-p6", { presetId: "lens_blur_cut", duration: 2 }),
+      transitionBetween("clip-p4", "clip-p6", null),
+    ],
+  },
+  { name: "轉場：換掉電腦版設的交叉溶解，保留濾鏡", base: "penghu-trip", commands: [transitionBetween("clip-boat", "clip-sunset", { presetId: "prism_flash_cut", duration: 0.8 })], expect: "same" },
+  { name: "轉場：比片段長，夾到片段長度", base: "phone-made", expect: "same", commands: [{ type: "trim_clip_end", clipId: "clip-p6", seconds: 2 }, creativeOf("clip-p6", { transitionIn: { presetId: "luma_fade", duration: 1.5 } })] },
+  { name: "轉場：之後修剪到比轉場短", base: "phone-made", expect: "same", commands: [creativeOf("clip-p6", { transitionIn: { presetId: "luma_fade", duration: 1.5 } }), { type: "trim_clip_end", clipId: "clip-p6", seconds: 2 }] },
+  { name: "轉場：沒寫樣式與長度以外的鍵（Editkin 指令檢查會濾掉）", base: "phone-made", commands: [creativeOf("clip-p4", {})], expect: "same" },
+  { name: "轉場：超過 2 秒", base: "phone-made", commands: [transitionBetween("clip-p2", "clip-p4", { presetId: "luma_fade", duration: 2.5 })], expect: "both-refuse" },
+  { name: "轉場：不到 1 格", base: "phone-made", commands: [transitionBetween("clip-p2", "clip-p4", { presetId: "luma_fade", duration: 0.01 })], expect: "both-refuse" },
+  { name: "轉場：第一段沒有前一段", base: "phone-made", commands: [creativeOf("clip-p2", { transitionIn: { presetId: "luma_fade", duration: 0.35 } })], expect: "both-refuse" },
+  { name: "轉場：最後一段沒有下一段", base: "phone-made", commands: [creativeOf("clip-p6", { transitionOut: { presetId: "luma_fade", duration: 0.35 } })], expect: "both-refuse" },
+  {
+    name: "轉場：中間有空隙", base: "phone-made", expect: "both-refuse", commands: [{
+      type: "batch", label: "移開再加轉場", commands: [
+        { type: "move_clip", clipId: "clip-p6", timelineStart: 16 },
+        creativeOf("clip-p6", { transitionIn: { presetId: "luma_fade", duration: 0.35 } }),
+      ],
+    }],
+  },
+  { name: "轉場：樣式空白", base: "phone-made", commands: [transitionBetween("clip-p2", "clip-p4", { presetId: " ", duration: 0.35 })], expect: "both-refuse" },
+  { name: "鎖定軌不在手機改轉場", base: "advanced", commands: [creativeOf("clip-locked", { transitionIn: null })], expect: "ours-stricter" },
+  {
+    // 介面「自動剪掉空白」遇到有轉場的片段時送出的形狀（silence.ts cutCommands）。
+    name: "自動剪空白：有轉場的片段先拿掉、剪完放回頭尾", base: "phone-made", expect: "same", commands: [
+      transitionBetween("clip-p2", "clip-p4", { presetId: "luma_fade", duration: 0.5 }),
+      transitionBetween("clip-p4", "clip-p6", { presetId: "prism_flash_cut", duration: 1 }),
+      {
+        type: "batch", label: "自動剪掉空白", commands: [
+          creativeOf("clip-p4", { transitionIn: null, transitionOut: null }),
+          { type: "smart_cut_clip", clipId: "clip-p4", keepRanges: [{ start: 0.4, end: 3 }, { start: 4, end: 7 }], segmentIds: ["clip-p4", "seg-2"] },
+          creativeOf("clip-p4", { transitionIn: { presetId: "luma_fade", duration: 0.5 } }),
+          creativeOf("seg-2", { transitionOut: { presetId: "prism_flash_cut", duration: 1 } }),
+        ],
+      },
+    ],
+  },
+  {
+    name: "自動剪空白：有轉場的片段直接剪", base: "phone-made", expect: "ours-stricter", commands: [{
+      type: "batch", label: "加轉場後直接剪", commands: [
+        creativeOf("clip-p4", { transitionOut: { presetId: "luma_fade", duration: 0.5 } }),
+        { type: "smart_cut_clip", clipId: "clip-p4", keepRanges: [{ start: 0.4, end: 3 }, { start: 4, end: 7 }], segmentIds: ["clip-p4", "seg-2"] },
+      ],
+    }],
+  },
 ];
 
 // ───────────── 隨機情境 ─────────────
@@ -463,6 +530,27 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
       return { type: "add_clip", clip: clipInput(`${id}-clip`, reused.id as string, trackId, timelineStart, Math.min(duration, reusedDuration), extra) };
     }
     return importAndAdd(kind, assetDuration, trackId, timelineStart, duration, extra, id);
+  }
+
+  if (clips.length && roll < 0.86) {
+    // 轉場：多半是介面的做法（相鄰兩段一起加或一起拿掉），偶爾故意給不相鄰、太長、不到 1 格、空白樣式或不存在的片段。
+    const { clip, siblings } = pick(clips);
+    const clipId = random() < 0.97 ? (clip.id as string) : "clip-missing";
+    const clipDuration = clip.duration as number;
+    const transition = (): TransitionInput | null => (random() < 0.15 ? null : {
+      presetId: random() < 0.92 ? pick(["luma_fade", "lens_blur_cut", "chromatic_whip_cut", "prism_flash_cut", "exp26_depth_push"]) : " ",
+      duration: pick([() => 0.35, () => 0.2, () => 1, () => 2, () => 2.5, () => 0.4 / fps, () => 1 / fps, () => int(1, 60) / fps, () => clipDuration + 0.3])(),
+    });
+    if (random() < 0.5) {
+      const ordered = [...siblings].sort((a, b) => (a.timelineStart as number) - (b.timelineStart as number));
+      const next = ordered[ordered.indexOf(clip) + 1];
+      if (next) return transitionBetween(clipId, next.id as string, transition());
+    }
+    const side = random();
+    const patch: CreativePatch = {};
+    if (side < 0.8) patch.transitionIn = transition();
+    if (side >= 0.4) patch.transitionOut = transition();
+    return creativeOf(clipId, patch);
   }
 
   const op = random();

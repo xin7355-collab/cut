@@ -9,6 +9,7 @@ import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } fro
 import { ImageError, rasterizeImage, releaseCanvas } from "./image";
 import type { LinkedMedia } from "./library";
 import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment } from "./plan";
+import { containRect, frameEffectAt, NO_EFFECT, type FrameEffect, type Rect } from "./transitions";
 
 /** 給使用者看的輸出錯誤（訊息裡有可以怎麼做）。 */
 export class RenderError extends Error {
@@ -119,7 +120,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   let mixer: AudioMixer | null = null;
   let frames: AsyncGenerator<VideoSample | null> | null = null;
   /** 正在用的照片（已縮放到輸出大小）；連續兩段是同一張照片時不重解。 */
-  let still: { assetId: string; canvas: HTMLCanvasElement } | null = null;
+  let still: { assetId: string; canvas: HTMLCanvasElement; content: Rect } | null = null;
   let disk: Awaited<ReturnType<typeof openDisk>> = null;
   let interrupted = false;
   const onVisibility = () => {
@@ -239,7 +240,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
             hint = index;
             if (segment.kind === "image") {
               const linked = media.get(segment.assetId)!;
-              still ??= { assetId: segment.assetId, canvas: await rasterizeImage(linked.file, linked.file.name, size) };
+              still ??= { assetId: segment.assetId, ...(await rasterizeImage(linked.file, linked.file.name, size)) };
             } else {
               const asset = opened.get(segment.assetId)!;
               frames = asset.videoSink!.samplesAtTimestamps(frameTimestamps(segment, asset, plan.fps, frame, plan.frameCount));
@@ -248,13 +249,17 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
         }
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, size.width, size.height);
+        const segment = current >= 0 ? plan.video[current]! : null;
+        const effect = segment ? frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start) : NO_EFFECT;
         if (still) {
-          ctx.drawImage(still.canvas, 0, 0);
+          const image = still;
+          drawWithEffect(ctx, size, effect, image.content, () => ctx.drawImage(image.canvas, 0, 0));
         } else if (frames) {
+          // 全黑的那幾格（淡出淡入的轉場點）也要把這一格取出來關掉，下一格才對得上。
           const { value } = await frames.next();
           if (value) {
             // 依影片的旋轉資訊轉正、等比例縮放置中；比例不同時上下或左右留黑邊。
-            value.drawWithFit(ctx, { fit: "contain" });
+            drawWithEffect(ctx, size, effect, containRect(value.displayWidth, value.displayHeight, size), () => value.drawWithFit(ctx, { fit: "contain" }));
             value.close();
           }
         }
@@ -308,6 +313,34 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     document.removeEventListener("visibilitychange", onVisibility);
     await mixer?.close().catch(() => undefined);
     for (const asset of opened.values()) asset.input.dispose();
+  }
+}
+
+/**
+ * 套著轉場效果畫一格（底下已經塗黑）。照 Editkin 的做法：片段畫面以輸出畫面中心縮放、水平位移，
+ * 不透明度讓它在黑底上淡出淡入；閃白是把畫面內容（不含黑邊）的 RGB 加亮，再跟著不透明度一起變淡。
+ */
+function drawWithEffect(ctx: CanvasRenderingContext2D, size: { width: number; height: number }, effect: FrameEffect, content: Rect, draw: () => void): void {
+  if (effect === NO_EFFECT) {
+    draw();
+    return;
+  }
+  if (effect.alpha <= 0) return;
+  ctx.save();
+  try {
+    ctx.globalAlpha = effect.alpha;
+    const cx = size.width / 2;
+    const cy = size.height / 2;
+    ctx.setTransform(effect.scale, 0, 0, effect.scale, cx - cx * effect.scale + effect.offsetX * size.width, cy - cy * effect.scale);
+    draw();
+    if (effect.flash > 0) {
+      // lighter = 把顏色加上去（不是蓋上一層白）：暗的地方也會變亮，和 Editkin 的加亮一樣。
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = `rgba(255, 255, 255, ${effect.flash})`;
+      ctx.fillRect(content.x, content.y, content.width, content.height);
+    }
+  } finally {
+    ctx.restore();
   }
 }
 

@@ -3,7 +3,8 @@ import {
   validateEditable, type ClipAnalysis, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import {
-  EditError, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type EditCommand, type KeepRange,
+  EditError, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type CreativePatch, type EditCommand,
+  type KeepRange,
 } from "./commands";
 
 /** Editkin 0.15 的時間容差（fastCommands.ts／timelineCommands.ts 的 EPSILON）。 */
@@ -88,6 +89,8 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   // 只匯入素材不碰軌道；加片段走 Editkin 的快速路徑（手機只收沒有特效的片段，Editkin 對這種片段一定走快速路徑）。
   import_asset: "none",
   add_clip: "fast",
+  // Editkin 的快速路徑不處理 set_clip_creative：走完整路徑，整理時把轉場長度夾到片段長度以內。
+  set_clip_creative: "full",
   add_caption: "none",
   update_caption: "none",
   delete_caption: "none",
@@ -128,6 +131,8 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
       return { doc: importAsset(doc, command.asset), command };
     case "add_clip":
       return { doc: addClip(doc, command.clip), command };
+    case "set_clip_creative":
+      return { doc: setClipCreative(doc, command.clipId, command.patch), command };
     case "add_caption": {
       const caption = { ...command.caption, id: command.caption.id ?? idFactory("caption") };
       return { doc: addCaption(doc, caption), command: { type: "add_caption", caption } };
@@ -652,6 +657,52 @@ function addClip(doc: JsonObject, input: ClipInput): JsonObject {
     expressions: {},
   };
   return replaceTrackClips(doc, trackIndex, sortByStart([...asObjects(track.clips), clip]));
+}
+
+// ───────────── 轉場 ─────────────
+
+/** Editkin 0.15 的轉場長度規則（projectValidation.ts）：至少一格、最多 2 秒，而且不超過片段本身。 */
+export const MAX_TRANSITION_SECONDS = 2;
+
+/**
+ * Editkin 0.15 set_clip_creative（commands.ts）裡和轉場有關的部分，自己實作：
+ * 入場轉場要有「緊接在前面」的片段、離場轉場要有「緊接在後面」的片段（容差半格）；null 移除、沒寫的不動。
+ * 片段原本的濾鏡、特效樣式原封保留；沒有 creative 的片段照 Editkin 補上 { effectPresetIds: [] }。
+ * 長度比片段長時，完整整理（normalizeTransitionsFull）會夾到片段長度——和 Editkin 一樣，所以先用夾過的長度檢查範圍。
+ */
+function setClipCreative(doc: JsonObject, clipId: string, patch: CreativePatch): JsonObject {
+  const { trackIndex, track, clip, fps, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canMove);
+  const clipDuration = num(clip.duration);
+  const ordered = sortByStart(asObjects(track.clips));
+  const index = ordered.indexOf(clip);
+  const previous = ordered[index - 1];
+  const next = ordered[index + 1];
+  const tolerance = 0.5 / fps;
+  let creative: JsonObject = isObject(clip.creative) ? clip.creative : { effectPresetIds: [] };
+  for (const key of ["transitionIn", "transitionOut"] as const) {
+    const value = patch[key];
+    if (value === undefined) continue;
+    if (value === null) {
+      creative = withoutKeys(creative, [key]);
+      continue;
+    }
+    if (typeof value.presetId !== "string" || !value.presetId.trim()) throw new EditError("沒有選轉場樣式", "BAD_DATA");
+    if (!isFiniteNumber(value.duration)) throw new EditError("轉場長度不是數字", "BAD_DATA");
+    const effective = Math.min(value.duration, clipDuration);
+    if (effective < 1 / fps || effective > MAX_TRANSITION_SECONDS) {
+      throw new EditError(`轉場長度要在 1 格（約 ${Math.ceil(1000 / fps)} 毫秒）到 ${MAX_TRANSITION_SECONDS} 秒之間`, "OUT_OF_RANGE");
+    }
+    if (key === "transitionIn" && (!previous || Math.abs(endOf(previous) - startOf(clip)) > tolerance)) {
+      throw new EditError("這段前面沒有緊接著的片段，不能加入場轉場（中間有空隙或它是第一段）。", "NOT_ADJACENT");
+    }
+    if (key === "transitionOut" && (!next || Math.abs(endOf(clip) - startOf(next)) > tolerance)) {
+      throw new EditError("這段後面沒有緊接著的片段，不能加離場轉場（中間有空隙或它是最後一段）。", "NOT_ADJACENT");
+    }
+    creative = { ...creative, [key]: { presetId: value.presetId, duration: value.duration } };
+  }
+  const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? { ...clip, creative } : candidate));
+  return replaceTrackClips(doc, trackIndex, clips);
 }
 
 // ───────────── 字幕 ─────────────

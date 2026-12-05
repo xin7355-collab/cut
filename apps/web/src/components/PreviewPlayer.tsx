@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { JsonObject, ProjectView } from "@cut/project-adapter";
 import { activeCaptions, captionDrawStyle, drawCaptionLayout, layoutCaptions } from "../media/captions";
 import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
-import { musicSegments, segmentIndexAt, sourceTimeAt, visualSegments, type Segment } from "../media/plan";
+import { musicSegments, segmentIndexAt, sourceTimeAt, visualSegments, type Segment, type VisualSegment } from "../media/plan";
 import { PreviewMusic } from "../media/previewMusic";
+import { containRect, frameEffectAt, NO_EFFECT } from "../media/transitions";
 import { useCaptionFonts } from "../media/useCaptionFonts";
 import { toast } from "../lib/toast";
 import { Button } from "./ui";
@@ -44,14 +45,18 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   const musicElement = useRef<HTMLAudioElement>(null);
   const musicPlayer = useRef<PreviewMusic | null>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
+  /** 影片和照片外面那一層：轉場的淡出淡入、縮放、位移套在這層。 */
+  const layer = useRef<HTMLDivElement>(null);
+  const flash = useRef<HTMLDivElement>(null);
+  const photo = useRef<HTMLImageElement>(null);
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [playing, setPlaying] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
   /** 正在顯示的照片網址（不是照片時是 null）。 */
   const [still, setStill] = useState<string | null>(null);
   const state = useRef({ mode: null as Mode | null, frame: 0, lastReport: 0, reported: playhead, pendingSeek: null as number | null });
-  const latest = useRef({ segments, music, media, view, setPlayhead });
-  latest.current = { segments, music, media, view, setPlayhead };
+  const latest = useRef({ segments, music, media, view, setPlayhead, box });
+  latest.current = { segments, music, media, view, setPlayhead, box };
 
   const anyLinked = segments.some((segment) => media.has(segment.assetId));
   const current = segmentIndexAt(segments, playhead);
@@ -84,6 +89,34 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     }
     state.current.pendingSeek = null;
     if (Math.abs(element.currentTime - target) > 0.001) element.currentTime = target;
+  }, []);
+
+  /**
+   * 套上播放頭那一格的轉場效果（和輸出同一套公式：transitions.ts）。播放中每一格都直接改樣式，
+   * 不經過 React 重畫：轉場只有零點幾秒，跟著 66 毫秒一次的播放頭更新會一頓一頓的。
+   */
+  const paint = useCallback((time: number) => {
+    const target = layer.current;
+    const glow = flash.current;
+    if (!target || !glow) return;
+    const { segments: list, box: size } = latest.current;
+    const index = segmentIndexAt(list, time);
+    const segment: VisualSegment | null = index >= 0 ? list[index]! : null;
+    const effect = segment ? frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start) : NO_EFFECT;
+    target.style.opacity = effect.alpha === 1 ? "" : String(effect.alpha);
+    target.style.transform = effect.scale === 1 && effect.offsetX === 0 ? "" : `translateX(${effect.offsetX * 100}%) scale(${effect.scale})`;
+    target.dataset.alpha = effect.alpha.toFixed(3);
+    target.dataset.flash = effect.flash.toFixed(3);
+    if (effect.flash <= 0) {
+      glow.style.display = "none";
+      return;
+    }
+    // 閃白只加亮畫面內容、不含黑邊（和輸出一樣）：用影片或照片的原始比例算出內容範圍。
+    const element = segment?.kind === "image" ? photo.current : video.current;
+    const width = element instanceof HTMLVideoElement ? element.videoWidth : (element?.naturalWidth ?? 0);
+    const height = element instanceof HTMLVideoElement ? element.videoHeight : (element?.naturalHeight ?? 0);
+    const rect = containRect(width, height, size);
+    Object.assign(glow.style, { display: "block", left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`, opacity: String(effect.flash) });
   }, []);
 
   /** 把 <video> 換成某個片段、跳到對應位置。回傳 null 代表這段沒有可播的檔案。 */
@@ -191,9 +224,10 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     }
     const clamped = Math.max(0, Math.min(project.duration, time));
     musicPlayer.current?.sync(songs, library, clamped);
+    paint(clamped);
     report(clamped);
     state.current.frame = requestAnimationFrame(tick);
-  }, [enter, report, stop]);
+  }, [enter, paint, report, stop]);
 
   const toggle = () => {
     if (playing) {
@@ -229,6 +263,11 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     setStill(null);
     setShowVideo(segment !== null && load(segment, playhead) !== null);
   }, [playing, playhead, segments, media, load, photoUrl]);
+
+  // 停住時、片段或畫面大小改了：照播放頭那一格重新套轉場效果。
+  useEffect(() => {
+    if (!playing) paint(playhead);
+  }, [playing, playhead, segments, box, still, showVideo, paint]);
 
   // 播放中使用者自己拖了時間軸、按了 ±1 格：停下來。
   useEffect(() => {
@@ -283,15 +322,20 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       {/* 量寬度的元素不能有內距：clientWidth 會把內距算進去，畫面就會超出卡片。 */}
       <div ref={wrapper}>
       <div className="relative mx-auto overflow-hidden rounded-xl bg-black" style={{ width: box.width || "100%", height: box.height || undefined, aspectRatio: box.width ? undefined : `${view.width} / ${view.height}` }}>
-        <video
-          ref={video}
-          className={`absolute inset-0 h-full w-full object-contain ${showVideo ? "" : "invisible"}`}
-          playsInline
-          preload="auto"
-          disablePictureInPicture
-          data-testid="preview-video"
-        />
-        {still ? <img src={still} alt="" className="absolute inset-0 h-full w-full object-contain" data-testid="preview-photo" /> : null}
+        {/* isolation：閃白的「加亮」只和這一層的畫面混合，不會加到外面的黑底或字幕上。 */}
+        <div ref={layer} className="absolute inset-0 [isolation:isolate]" data-testid="preview-layer">
+          <video
+            ref={video}
+            className={`absolute inset-0 h-full w-full object-contain ${showVideo ? "" : "invisible"}`}
+            playsInline
+            preload="auto"
+            disablePictureInPicture
+            data-testid="preview-video"
+          />
+          {still ? <img ref={photo} src={still} alt="" className="absolute inset-0 h-full w-full object-contain" data-testid="preview-photo" /> : null}
+          {/* 閃白：plus-lighter 是把顏色加上去（和輸出一樣，不是蓋一層白）；Safari 9.1、Chrome 100 起支援（MDN 相容性資料）。 */}
+          <div ref={flash} className="pointer-events-none absolute hidden bg-white [mix-blend-mode:plus-lighter]" aria-hidden="true" />
+        </div>
         <canvas ref={overlay} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />
         {!anyLinked ? (
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>

@@ -4,7 +4,7 @@ import {
   type JsonObject,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { applyEdit, EditError, type AssetInput, type ClipInput, type EditCommand } from "./index";
+import { applyEdit, EditError, type AssetInput, type ClipInput, type CreativePatch, type EditCommand } from "./index";
 
 function load(name: string): JsonObject {
   const parsed = parseEditkinText(fixtureText(`${name}.editkin.json`));
@@ -56,6 +56,30 @@ function errorCode(run: () => unknown): string {
 
 function errorsOf(doc: JsonObject): string[] {
   return validateEditable(doc).filter((issue) => issue.level === "error").map((issue) => issue.key);
+}
+
+/** 手機建立的專案：兩支影片接在主軌，clip-n2 是 0～4 秒、clip-n4 是 4～11 秒（30 fps），聲音軌是空的。 */
+function phone(): JsonObject {
+  let next = 0;
+  return createPhoneProject([
+    { name: "a.MOV", duration: 4, width: 1080, height: 1920 },
+    { name: "b.MOV", duration: 7, width: 1080, height: 1920 },
+  ], { name: "測試", newId: () => `n${++next}` }).doc;
+}
+
+function creativeCommand(clipId: string, patch: CreativePatch): EditCommand {
+  return { type: "set_clip_creative", clipId, patch };
+}
+
+function withoutCreative(item: JsonObject): JsonObject {
+  const { creative: _creative, ...rest } = item;
+  return rest;
+}
+
+/** 模擬電腦版已經設好濾鏡、特效樣式的片段（手機的指令不會產生這些欄位）。 */
+function withCreative(doc: JsonObject, clipId: string, value: JsonObject): JsonObject {
+  const tracks = asObjects(doc.tracks).map((item) => ({ ...item, clips: asObjects(item.clips).map((candidate) => (candidate.id === clipId ? { ...candidate, creative: value } : candidate)) }));
+  return { ...doc, tracks };
 }
 
 describe("split_clip", () => {
@@ -371,14 +395,6 @@ describe("smart_cut_clip（自動剪掉空白）", () => {
 });
 
 describe("import_asset＋add_clip（建好後再加影片、照片、背景音樂）", () => {
-  /** 兩支影片接在主軌：0～4 秒、4～11 秒（30 fps），聲音軌是空的。 */
-  function phone(): JsonObject {
-    let next = 0;
-    return createPhoneProject([
-      { name: "a.MOV", duration: 4, width: 1080, height: 1920 },
-      { name: "b.MOV", duration: 7, width: 1080, height: 1920 },
-    ], { name: "測試", newId: () => `n${++next}` }).doc;
-  }
   const asset = (id: string, kind: AssetInput["kind"], duration: number, name = `${id}.file`) =>
     newMediaAsset({ id, name, kind, duration, width: kind === "audio" ? null : 1080, height: kind === "audio" ? null : 1920 }) as unknown as AssetInput;
   const clipOn = (id: string, assetId: string, trackId: string, timelineStart: number, duration: number, extra: JsonObject = {}) =>
@@ -441,6 +457,91 @@ describe("import_asset＋add_clip（建好後再加影片、照片、背景音�
     const advanced = load("advanced");
     const logo = { ...clipOn("x", "asset-main", "video-locked", 30, 1) };
     expect(errorCode(() => edit(advanced, { type: "add_clip", clip: logo }))).toBe("BLOCKED");
+  });
+});
+
+describe("set_clip_creative（轉場）", () => {
+  const fade = { presetId: "luma_fade", duration: 0.35 };
+  const between = (preset = fade): EditCommand => ({
+    type: "batch",
+    label: "轉場",
+    commands: [
+      { type: "set_clip_creative", clipId: "clip-n2", patch: { transitionOut: preset } },
+      { type: "set_clip_creative", clipId: "clip-n4", patch: { transitionIn: preset } },
+    ],
+  });
+
+  it("相鄰兩段之間加轉場：前一段的離場＋後一段的入場一起加；原文件不變、沒有 creative 的片段照 Editkin 補上 effectPresetIds", () => {
+    const doc = phone();
+    const before = JSON.stringify(doc);
+    const next = edit(doc, between());
+    expect(JSON.stringify(doc)).toBe(before);
+    expect(creative(next, "clip-n2")).toEqual({ effectPresetIds: [], transitionOut: fade });
+    expect(creative(next, "clip-n4")).toEqual({ effectPresetIds: [], transitionIn: fade });
+    // 只動 creative：時間、素材、其他欄位都不變，沒動到的軌道共用同一個物件。
+    expect(withoutCreative(clip(next, "clip-n2"))).toEqual(withoutCreative(clip(doc, "clip-n2")));
+    expect(track(next, "audio-main")).toBe(track(doc, "audio-main"));
+    expect(errorsOf(next)).toEqual([]);
+    expect(parseEditkinText(serializeEditkin(next)).ok).toBe(true);
+  });
+
+  it("null 移除、沒寫的不動；電腦版設的濾鏡與特效樣式原封保留", () => {
+    const doc = withCreative(phone(), "clip-n4", { lookPresetId: "film_warm", effectPresetIds: ["glow"] });
+    const added = edit(doc, between({ presetId: "chromatic_whip_cut", duration: 0.5 }));
+    const untouched = edit(added, { type: "set_clip_creative", clipId: "clip-n4", patch: {} });
+    expect(creative(untouched, "clip-n4")).toEqual({ lookPresetId: "film_warm", effectPresetIds: ["glow"], transitionIn: { presetId: "chromatic_whip_cut", duration: 0.5 } });
+    const removed = edit(added, { type: "set_clip_creative", clipId: "clip-n4", patch: { transitionIn: null } });
+    expect(creative(removed, "clip-n4")).toEqual({ lookPresetId: "film_warm", effectPresetIds: ["glow"] });
+    // 前一段的離場轉場不受影響：介面要成對移除（同一個批次）。
+    expect(creative(removed, "clip-n2")?.transitionOut).toEqual({ presetId: "chromatic_whip_cut", duration: 0.5 });
+    const both = edit(added, { type: "batch", label: "移除轉場", commands: [
+      { type: "set_clip_creative", clipId: "clip-n2", patch: { transitionOut: null } },
+      { type: "set_clip_creative", clipId: "clip-n4", patch: { transitionIn: null } },
+    ] });
+    expect(creative(both, "clip-n2")).toEqual({ effectPresetIds: [] });
+    expect(errorsOf(both)).toEqual([]);
+  });
+
+  it("長度剛好 1 格與 2 秒都可以；比片段長時夾到片段長度（和 Editkin 一樣）", () => {
+    const doc = phone();
+    expect(creative(edit(doc, between({ presetId: "luma_fade", duration: 1 / 30 })), "clip-n4")?.transitionIn).toEqual({ presetId: "luma_fade", duration: 1 / 30 });
+    expect(creative(edit(doc, between({ presetId: "luma_fade", duration: 2 })), "clip-n4")?.transitionIn).toEqual({ presetId: "luma_fade", duration: 2 });
+    // 第一段切成 0～1 秒＋1～4 秒，1 秒那段加 1.5 秒的入場轉場：存成 1 秒。
+    const split = edit(doc, { type: "split_clip", clipId: "clip-n2", at: 1, newClipId: "clip-short" });
+    const short = edit(split, { type: "split_clip", clipId: "clip-short", at: 2, newClipId: "clip-rest" });
+    const next = edit(short, { type: "set_clip_creative", clipId: "clip-short", patch: { transitionIn: { presetId: "luma_fade", duration: 1.5 } } });
+    expect(creative(next, "clip-short")?.transitionIn).toEqual({ presetId: "luma_fade", duration: 1 });
+    expect(errorsOf(next)).toEqual([]);
+  });
+
+  it("沒有緊接著的片段、長度不合理、沒選樣式、軌道鎖定：拒絕，整批不生效", () => {
+    const doc = phone();
+    const set = (clipId: string, patch: Parameters<typeof creativeCommand>[1], base = doc) => errorCode(() => edit(base, creativeCommand(clipId, patch)));
+    expect(set("clip-n2", { transitionIn: fade })).toBe("NOT_ADJACENT"); // 第一段沒有前一段
+    expect(set("clip-n4", { transitionOut: fade })).toBe("NOT_ADJACENT"); // 最後一段沒有下一段
+    const gap = edit(doc, { type: "move_clip", clipId: "clip-n4", timelineStart: 5 });
+    expect(set("clip-n2", { transitionOut: fade }, gap)).toBe("NOT_ADJACENT");
+    expect(set("clip-n4", { transitionIn: fade }, gap)).toBe("NOT_ADJACENT");
+    expect(set("clip-n4", { transitionIn: { presetId: "luma_fade", duration: 2.5 } })).toBe("OUT_OF_RANGE");
+    expect(set("clip-n4", { transitionIn: { presetId: "luma_fade", duration: 0.01 } })).toBe("OUT_OF_RANGE");
+    expect(set("clip-n4", { transitionIn: { presetId: "luma_fade", duration: Number.NaN } })).toBe("BAD_DATA");
+    expect(set("clip-n4", { transitionIn: { presetId: " ", duration: 0.35 } })).toBe("BAD_DATA");
+    expect(set("clip-missing", { transitionIn: fade })).toBe("NOT_FOUND");
+    expect(errorCode(() => edit(load("advanced"), creativeCommand("clip-locked", { transitionIn: null })))).toBe("BLOCKED");
+
+    const half: EditCommand = { type: "batch", label: "轉場", commands: [creativeCommand("clip-n2", { transitionOut: fade }), creativeCommand("clip-n4", { transitionOut: fade })] };
+    expect(errorCode(() => edit(doc, half))).toBe("NOT_ADJACENT");
+    expect(creative(doc, "clip-n2")).toBeUndefined();
+  });
+
+  it("刪掉或移開後面那段：前一段的離場轉場跟著拿掉，Editkin 才打得開", () => {
+    const withFade = edit(phone(), between());
+    const deleted = edit(withFade, { type: "delete_clip", clipId: "clip-n4" });
+    expect(creative(deleted, "clip-n2")).toEqual({ effectPresetIds: [] });
+    const moved = edit(withFade, { type: "move_clip", clipId: "clip-n4", timelineStart: 6 });
+    expect(creative(moved, "clip-n2")).toEqual({ effectPresetIds: [] });
+    expect(creative(moved, "clip-n4")).toEqual({ effectPresetIds: [] });
+    expect(errorsOf(moved)).toEqual([]);
   });
 });
 

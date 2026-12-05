@@ -133,11 +133,11 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
     expect(loose.removed).toBeCloseTo(0.6 + 1.2, 6);
   });
 
-  it("背景音樂疊在上面、靜音、有轉場、在電腦上加了動畫的片段不剪；全部都不能剪時沒有指令", () => {
+  it("背景音樂疊在上面、靜音、轉場資料不完整、在電腦上加了動畫的片段不剪；全部都不能剪時沒有指令", () => {
     const { doc, clipIds } = phoneProject();
     const tracks = asObjects(doc.tracks);
     const videoClips = asObjects(tracks[0]!.clips);
-    // a 上面疊一段背景音樂；b 靜音；c 有轉場；d 有關鍵影格。
+    // a 上面疊一段背景音樂；b 靜音；c 的轉場沒有樣式（剪完放不回去）；d 有關鍵影格。
     const music = { ...videoClips[0]!, id: "clip-music", trackId: "audio-main", timelineStart: 1, duration: 2 };
     const edited: JsonObject = {
       ...doc,
@@ -147,7 +147,7 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
           clips: [
             videoClips[0]!,
             { ...videoClips[1]!, volume: 0 },
-            { ...videoClips[2]!, creative: { transitionIn: { presetId: "luma_fade", duration: 0.5 } } },
+            { ...videoClips[2]!, creative: { transitionIn: { presetId: " ", duration: 0.5 } } },
             { ...videoClips[3]!, keyframes: [{ id: "k1", property: "opacity", time: 0, value: 1 }] },
           ],
         },
@@ -163,6 +163,46 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
     const plan = planSilenceCuts(targets, { fps: FPS, peaks: new Float32Array(16 * FPS + 1), unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS);
     expect(plan.command).toBeNull();
     expect(plan.skipped.map((item) => item.reason)).toEqual(["overlap", "transitions", "blocked", "muted"]);
+  });
+});
+
+describe("有轉場的片段（先拿掉、剪完放回頭尾）", () => {
+  it("入場轉場回到第一小段、離場轉場回到最後一小段，中間的刀口沒有轉場；前後鄰居的轉場不變", () => {
+    const { doc, clipIds } = phoneProject();
+    const [a, b, c] = clipIds as [string, string, string, string];
+    const fade = { presetId: "luma_fade", duration: 0.5 };
+    const flash = { presetId: "prism_flash_cut", duration: 1 };
+    const withTransitions = applyEdit(doc, {
+      type: "batch", label: "轉場", commands: [
+        { type: "set_clip_creative", clipId: a, patch: { transitionOut: fade } },
+        { type: "set_clip_creative", clipId: b, patch: { transitionIn: fade, transitionOut: flash } },
+        { type: "set_clip_creative", clipId: c, patch: { transitionIn: flash } },
+      ],
+    }).doc;
+    const view = buildView(withTransitions);
+    expect(silenceTargets(view).map((target) => target.skip)).toEqual([null, null, null, null]);
+    // 只有 b 要剪：前 1 秒安靜＋中間停 2 秒（和上面同一組資料）。
+    const peaks = Float32Array.from([...levels([4, true]), ...levels([1, false], [2, true], [2, false], [2, true]), ...levels([3, true]), ...levels([2, true]), 0]);
+    let next = 0;
+    const plan = planSilenceCuts(silenceTargets(view), { fps: FPS, peaks, unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS, () => `t${++next}`);
+    expect(plan.command).toEqual({
+      type: "batch", label: "自動剪掉空白", commands: [
+        { type: "set_clip_creative", clipId: b, patch: { transitionIn: null, transitionOut: null } },
+        { type: "smart_cut_clip", clipId: b, keepRanges: [{ start: 0.8, end: 3.2 }, { start: 4.8, end: 7 }], segmentIds: [b, "clip-t1"] },
+        { type: "set_clip_creative", clipId: b, patch: { transitionIn: fade } },
+        { type: "set_clip_creative", clipId: "clip-t1", patch: { transitionOut: flash } },
+      ],
+    });
+
+    const result = applyEdit(withTransitions, plan.command!).doc;
+    const main = asObjects(asObjects(result.tracks)[0]!.clips);
+    expect(main.map((clip) => [clip.id, clip.timelineStart, clip.duration, (clip.creative as JsonObject | undefined)?.transitionIn ?? null, (clip.creative as JsonObject | undefined)?.transitionOut ?? null])).toEqual([
+      [a, 0, 4, null, fade],
+      [b, 4, 2.4, fade, null],
+      ["clip-t1", 6.4, 2.2, null, flash],
+      [c, 8.6, 3, flash, null],
+      [clipIds[3], 11.6, 2, null, null],
+    ]);
   });
 });
 

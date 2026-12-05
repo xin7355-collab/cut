@@ -46,6 +46,11 @@
    - 用 Editkin 的 `import_asset`＋`add_clip`，一次加入算一筆（可以復原）；檔案和建立專案時一樣存一份副本；
    - 照片只讀尺寸；輸出時每段只畫一次到輸出尺寸的畫布（等比、黑邊），換段馬上釋放；
    - 預覽：照片用 `<img>`；背景音樂用另一個 `<audio>` 跟著播放頭走，音量經 Web Audio（iOS 不能用 JavaScript 設 `volume`）。
+11. 「時間軸」→ 選一段 →「和下一段之間的轉場」（0.7.0）：
+   - 淡出淡入、推近、甩鏡、閃白，0.2～1 秒；一次改兩邊（這段的 `transitionOut`＋下一段的 `transitionIn`，Editkin 的 `set_clip_creative`）；
+   - 和 Editkin 0.15 一樣，轉場在各自片段的時間裡（不重疊），總長度不變；預覽（CSS）和輸出（畫布）用同一套公式（`transitions.ts`）；
+   - 電腦版另外裝的轉場樣式手機畫不出來：原封保留，輸出前提醒那裡會直接切換；
+   - 自動剪空白遇到有轉場的片段：先拿掉轉場、剪完再放回第一段的開頭與最後一段的結尾（同一筆復原）。
 
 ### 接力模式（本機，不需要帳號）
 
@@ -76,9 +81,9 @@
 | 路徑 | 負責什麼 |
 |---|---|
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
-| `packages/editor-core` | 14 種剪輯動作（名稱對齊 Editkin，含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`）、復原／重做、準備存出 |
+| `packages/editor-core` | 15 種剪輯動作（名稱對齊 Editkin，含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |

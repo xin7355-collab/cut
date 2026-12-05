@@ -1,5 +1,5 @@
-import { asObjects, isObject, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
-import type { EditCommand, KeepRange } from "@cut/editor-core";
+import { asObjects, isObject, type ClipView, type JsonObject, type ProjectView, type TransitionView } from "@cut/project-adapter";
+import type { CreativePatch, EditCommand, KeepRange } from "@cut/editor-core";
 import { mainVideoTrack } from "./plan";
 
 /**
@@ -11,6 +11,8 @@ import { mainVideoTrack } from "./plan";
  * 3. 講話的前後各多留一點：剪得太貼，字的開頭、尾音會被吃掉。
  * 4. 扣掉保留的部分後，夠長的安靜才剪：剪得太碎畫面會一直跳，片段也會多到很難再改。
  * 剪的動作是 Editkin 的 smart_cut_clip（一個片段一個指令，包成一次可以復原的批次）。
+ * 有轉場的片段：先拿掉轉場、剪、再把入場轉場放回第一小段、離場轉場放回最後一小段
+ * （smart_cut_clip 會把轉場複製到每一小段，變成每一刀都有轉場，所以剪輯核心不讓有轉場的片段直接剪）。
  */
 
 export interface SilenceSettings {
@@ -118,7 +120,7 @@ export const SKIP_TEXT: Record<SkipReason, string> = {
   "no-audio": "沒有聲音（照片，或影片本身沒錄到聲音）",
   muted: "設成靜音或音量 0",
   blocked: "在電腦上加了動畫等效果或軌道鎖定，手機不能剪",
-  transitions: "有轉場（先拿掉轉場再剪）",
+  transitions: "轉場資料不完整，剪了沒辦法把轉場放回去（請在電腦上檢查轉場）",
   overlap: "同一段時間還有背景音樂或其他片段（剪了會對不上）",
   missing: "影片還沒連結",
   undecodable: "這個瀏覽器解不開它的聲音",
@@ -145,7 +147,7 @@ export function silenceTargets(view: ProjectView): SilenceTarget[] {
       if (!asset || asset.kind !== "video" || asset.isComposition) skip = "no-audio";
       else if (track.muted || clip.volume <= 0) skip = "muted";
       else if (!clip.analysis.canRetime) skip = "blocked";
-      else if (clip.transitionIn || clip.transitionOut) skip = "transitions";
+      else if (![clip.transitionIn, clip.transitionOut].every(restorable)) skip = "transitions";
       // 和 smart_cut_clip 同一條規則：任何軌道上有東西和它重疊（例如背景音樂）就不剪。
       else if (everything.some((other) => other.id !== clip.id && other.start < clip.end - EPSILON && clip.start < other.end - EPSILON)) skip = "overlap";
       return { clip, skip };
@@ -179,6 +181,33 @@ export interface SilencePlan {
   command: EditCommand | null;
 }
 
+/** 剪完放得回去的轉場：有樣式、長度是正數（不合法的轉場放回去會被拒絕，整批都剪不了）。 */
+function restorable(transition: TransitionView | null): boolean {
+  return transition === null || (transition.presetId.trim().length > 0 && Number.isFinite(transition.duration) && transition.duration > 0);
+}
+
+function defaultId(): string {
+  return globalThis.crypto.randomUUID();
+}
+
+/** 剪一個片段的指令。有轉場時新小段的 id 先決定好，才能在同一批裡把離場轉場放回最後一小段。 */
+function cutCommands(clip: ClipView, keepRanges: KeepRange[], newId: () => string): EditCommand[] {
+  const { transitionIn, transitionOut } = clip;
+  if (!transitionIn && !transitionOut) return [{ type: "smart_cut_clip", clipId: clip.id, keepRanges }];
+  const segmentIds = keepRanges.map((_, index) => (index === 0 ? clip.id : `clip-${newId()}`));
+  const removal: CreativePatch = {};
+  if (transitionIn) removal.transitionIn = null;
+  if (transitionOut) removal.transitionOut = null;
+  const commands: EditCommand[] = [
+    { type: "set_clip_creative", clipId: clip.id, patch: removal },
+    { type: "smart_cut_clip", clipId: clip.id, keepRanges, segmentIds },
+  ];
+  // 第一小段從原片段的開頭開始、最後一小段後面的東西會往前補上，所以兩頭還是和原本的鄰居緊接著。
+  if (transitionIn) commands.push({ type: "set_clip_creative", clipId: clip.id, patch: { transitionIn: { ...transitionIn } } });
+  if (transitionOut) commands.push({ type: "set_clip_creative", clipId: segmentIds.at(-1)!, patch: { transitionOut: { ...transitionOut } } });
+  return commands;
+}
+
 function cutsOf(clip: ClipView, keepRanges: readonly KeepRange[]): TimeRange[] {
   const removed: TimeRange[] = [];
   let cursor = 0;
@@ -189,10 +218,14 @@ function cutsOf(clip: ClipView, keepRanges: readonly KeepRange[]): TimeRange[] {
   return removed;
 }
 
-/** 依設定算出每個片段要剪哪裡。量聲音很慢、這裡很快：使用者改設定時不用重新量，畫面立刻更新。 */
-export function planSilenceCuts(targets: readonly SilenceTarget[], levels: SilenceLevels, settings: SilenceSettings): SilencePlan {
+/**
+ * 依設定算出每個片段要剪哪裡。量聲音很慢、這裡很快：使用者改設定時不用重新量，畫面立刻更新。
+ * newId：有轉場的片段剪開後新小段的 id（測試時給固定的）。
+ */
+export function planSilenceCuts(targets: readonly SilenceTarget[], levels: SilenceLevels, settings: SilenceSettings, newId: () => string = defaultId): SilencePlan {
   const { fps, peaks } = levels;
   const cuts: ClipCut[] = [];
+  const commands: EditCommand[] = [];
   const skipped = new Map<SkipReason, number>();
   const skip = (reason: SkipReason) => skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
   for (const { clip, skip: reason } of targets) {
@@ -212,6 +245,7 @@ export function planSilenceCuts(targets: readonly SilenceTarget[], levels: Silen
     if (!removedRanges.length) continue;
     const removed = removedRanges.reduce((sum, range) => sum + range.end - range.start, 0);
     cuts.push({ clipId: clip.id, keepRanges, removed, removedRanges });
+    commands.push(...cutCommands(clip, keepRanges, newId));
   }
   const order: SkipReason[] = ["silent", "overlap", "transitions", "blocked", "muted", "no-audio", "missing", "undecodable"];
   return {
@@ -219,9 +253,7 @@ export function planSilenceCuts(targets: readonly SilenceTarget[], levels: Silen
     removed: cuts.reduce((sum, cut) => sum + cut.removed, 0),
     gaps: cuts.reduce((sum, cut) => sum + cut.removedRanges.length, 0),
     skipped: order.filter((reason) => skipped.has(reason)).map((reason) => ({ reason, count: skipped.get(reason)! })),
-    command: cuts.length
-      ? { type: "batch", label: "自動剪掉空白", commands: cuts.map((cut) => ({ type: "smart_cut_clip", clipId: cut.clipId, keepRanges: cut.keepRanges })) }
-      : null,
+    command: commands.length ? { type: "batch", label: "自動剪掉空白", commands } : null,
   };
 }
 

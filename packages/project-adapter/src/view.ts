@@ -16,6 +16,12 @@ export interface AssetView {
   isComposition: boolean;
 }
 
+/** 轉場（Editkin 的 CreativeTransition）：樣式 id 與秒數。樣式手機不一定認得，輸出時由 transitions.ts 判斷。 */
+export interface TransitionView {
+  presetId: string;
+  duration: number;
+}
+
 export interface ClipView {
   id: string;
   assetId: string;
@@ -25,8 +31,10 @@ export interface ClipView {
   duration: number;
   end: number;
   volume: number;
-  transitionIn: boolean;
-  transitionOut: boolean;
+  /** 片段開頭的轉場（入場）；沒有是 null。 */
+  transitionIn: TransitionView | null;
+  /** 片段結尾的轉場（離場）；沒有是 null。 */
+  transitionOut: TransitionView | null;
   analysis: ClipAnalysis;
 }
 
@@ -129,6 +137,12 @@ export function editabilityOf(doc: JsonObject): Editability {
   };
 }
 
+/** 和剪輯核心同一個判斷（isObject）：不是物件的值不算轉場。 */
+function transitionOf(value: unknown): TransitionView | null {
+  if (!isObject(value)) return null;
+  return { presetId: str(value.presetId) ?? "", duration: num(value.duration) ?? 0 };
+}
+
 export function buildView(doc: JsonObject): ProjectView {
   const { schemaVersion, status } = schemaStatusOf(doc.schemaVersion);
   const fps = num(doc.fps) ?? 30;
@@ -170,8 +184,8 @@ export function buildView(doc: JsonObject): ProjectView {
         duration,
         end: start + duration,
         volume: num(clip.volume) ?? 1,
-        transitionIn: Boolean(creative?.transitionIn),
-        transitionOut: Boolean(creative?.transitionOut),
+        transitionIn: transitionOf(creative?.transitionIn),
+        transitionOut: transitionOf(creative?.transitionOut),
         analysis: analyzeClip(doc, trackIndex, clipIndex),
       };
     }),

@@ -84,6 +84,7 @@
   - `apps/web/src/media/silence.ts`（判斷規則，Node 可測）＋`silenceLevels.ts`（量聲音）：自動剪掉空白，剪的動作是 `smart_cut_clip`（和 Editkin 對照過）。
   - `apps/web/src/media/addMedia.ts`（規則，Node 可測）＋`components/AddMedia.tsx`：建好後再加影片、照片、背景音樂（`import_asset`＋`add_clip`，接在最後面）。
     照片輸出走 `image.ts`（一段只畫一次、用完釋放）；預覽音樂走 `previewMusic.ts`（iOS 不能設 `volume`，音量經 Web Audio）。
+  - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測，預覽與輸出共用）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`，照 Editkin 0.15 的公式自己實作）。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。
