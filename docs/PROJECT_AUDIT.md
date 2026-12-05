@@ -209,9 +209,9 @@
 |---|---|---|
 | `packages/project-adapter` 讀檔、保留未知欄位、格式報告 | 完成 | 單元測試 |
 | `packages/editor-core` 11 種剪輯動作、100 步復原 | 完成 | 單元測試 |
-| `apps/web` 手機網頁（本機模式） | 完成 | Playwright 模擬 iPhone 13（Chromium）E2E |
+| `apps/web` 手機網頁（本機模式） | 完成、已上線 | Playwright 模擬 iPhone 13（Chromium）E2E；每次部署完對正式網址再跑一次 |
 | `supabase/` 資料表、權限、編輯鎖、版本衝突 | 完成（未部署） | 真的 PostgreSQL 16、12 台同時搶鎖與存檔 |
-| `tools/editkin-oracle` 和 Editkin 0.15 對照 | 寫好、**還沒跑** | 要你同意才執行 |
+| `tools/editkin-oracle` 和 Editkin 0.15 對照 | 完成：24 個固定情境＋24,000 步隨機，不一致 0 | GitHub Actions 手動工作流程 |
 | 雲端素材（R2）、登入、同步、電腦端 | 未開始 | — |
 
 測試數量與結果見 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §1。

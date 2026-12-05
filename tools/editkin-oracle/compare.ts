@@ -16,7 +16,11 @@ async function load<T>(relative: string): Promise<T> {
 }
 const { applyCommand } = await load<{ applyCommand: (project: unknown, command: unknown) => unknown }>("src/domain/commands.ts");
 const { migrateProject, validateProject } = await load<{ migrateProject: (raw: unknown) => unknown; validateProject: (project: unknown) => unknown }>("src/domain/editGraph.ts");
-const { projectSchema } = await load<{ projectSchema: { parse: (raw: unknown) => unknown } }>("src/domain/schema.ts");
+type SafeParse = { success: true; data: unknown } | { success: false; error: { issues: { path: (string | number)[]; message: string }[] } };
+const { projectSchema, editorCommandSchema } = await load<{
+  projectSchema: { parse: (raw: unknown) => unknown };
+  editorCommandSchema: { safeParse: (raw: unknown) => SafeParse };
+}>("src/domain/schema.ts");
 const { parseProject } = await load<{ parseProject: (raw: unknown) => unknown }>("src/application/projectFiles.ts");
 
 const args = new Map(process.argv.slice(2).map((arg) => arg.replace(/^--/, "").split("=") as [string, string]));
@@ -123,13 +127,52 @@ interface State {
   ours: JsonObject;
 }
 
+/** Editkin 在哪一關拒絕：只用來統計，讓報告看得出「兩邊都拒絕」裡 Editkin 是被哪道檢查擋下。 */
+type EditkinStage = "command-schema" | "edit-rule" | "save-check";
+const editkinRefusals: Record<EditkinStage, number> = { "command-schema": 0, "edit-rule": 0, "save-check": 0 };
+
+class EditkinRefusal extends Error {
+  constructor(readonly stage: EditkinStage, message: string) {
+    super(message);
+  }
+}
+
+/**
+ * 照 Editkin 對外的真實入口執行（MCP apply_edit_commands：src/mcp/server.ts 先用 editorCommandSchema 檢查指令，
+ * src/mcp/storage.ts 再逐一 applyCommand，存檔時 projectFiles.ts 的 writeProjectFileAtomic 會 parseProject 再驗一次）。
+ * 為什麼不能直接呼叫 applyCommand：它假設指令已經檢查過。第一次對照時直接呼叫，「字幕對齊 10」被 Editkin
+ * 照單全收（42 個不一致全是這種），但 Editkin 的指令檢查只收 1–9，存出來的檔它自己也打不開。
+ * 將來 Phase 6 用 MCP 重播手機的剪輯，走的正是這條路，所以以它為準。
+ */
+function editkinApply(project: unknown, command: EditCommand): unknown {
+  const parsed = editorCommandSchema.safeParse(command);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new EditkinRefusal("command-schema", `指令檢查不收（${issue?.path.join(".") || "(根)"}：${issue?.message ?? "未知原因"}）`);
+  }
+  let result: unknown;
+  try {
+    result = applyCommand(project, parsed.data);
+  } catch (error) {
+    throw new EditkinRefusal("edit-rule", (error as Error).message);
+  }
+  try {
+    parseProject(JSON.parse(JSON.stringify(result)));
+  } catch (error) {
+    throw new EditkinRefusal("save-check", `存檔前檢查不收：${(error as Error).message}`);
+  }
+  return result;
+}
+
 function step(state: State, command: EditCommand): { outcome: Outcome; next: State } {
   let editkinResult: unknown;
   let editkinError: unknown;
   try {
-    editkinResult = applyCommand(state.editkin, command);
+    editkinResult = editkinApply(state.editkin, command);
   } catch (error) {
+    if (!(error instanceof EditkinRefusal)) throw error;
     editkinError = error;
+    editkinRefusals[error.stage] += 1;
   }
   let oursResult: JsonObject | undefined;
   let oursError: unknown;
@@ -220,6 +263,8 @@ const SCENARIOS: Scenario[] = [
   { name: "移動造成重疊", base: "penghu-trip", commands: [{ type: "move_clip", clipId: "clip-sunset", timelineStart: 10 }], expect: "both-refuse" },
   { name: "在片段邊界分割", base: "penghu-trip", commands: [{ type: "split_clip", clipId: "clip-boat", at: 5, newClipId: "s-1" }], expect: "both-refuse" },
   { name: "空白字幕", base: "penghu-trip", commands: [{ type: "update_caption", captionId: "caption-1", patch: { text: " " } }], expect: "both-refuse" },
+  // Editkin 的 applyCommand 本身不檢查樣式值，是入口的指令檢查只收 1–9；這條確保對照一直走真實入口。
+  { name: "字幕對齊值超出 1–9", base: "penghu-trip", commands: [{ type: "set_caption_style", patch: { alignment: 10 } }], expect: "both-refuse" },
 ];
 
 // ───────────── 隨機情境 ─────────────
@@ -355,11 +400,31 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
 const counts = { same: 0, "both-refuse": 0, "ours-stricter": 0, mismatch: 0 };
 const stricterReasons = new Map<string, number>();
 const mismatches: string[] = [];
+const categories = new Map<string, { count: number; example: string }>();
+
+/**
+ * 不一致歸類（拿掉數字與陣列位置），每類只印一個例子。
+ * 為什麼：只印前 10 個時，第一次跑的前 10 個全是同一種，其他種類完全看不到。
+ */
+function mismatchCategory(command: EditCommand, detail: string): string {
+  const type = command.type === "batch" ? `batch(${command.commands.map((inner) => inner.type).join("+")})` : command.type;
+  const shape = detail.replace(/Editkin=.*$/, "").replace(/\[\d+\]/g, "[]").replace(/-?\d+(\.\d+)?(e-?\d+)?/g, "#").slice(0, 120);
+  return `${type}｜${shape}`;
+}
+
+function noteMismatch(where: string, command: EditCommand, detail: string): void {
+  const text = `${where}\n    指令：${JSON.stringify(command)}\n    ${detail}`;
+  mismatches.push(text);
+  const key = mismatchCategory(command, detail);
+  const entry = categories.get(key);
+  if (entry) entry.count += 1;
+  else categories.set(key, { count: 1, example: text });
+}
 
 function record(outcome: Outcome, where: string, command: EditCommand): void {
   counts[outcome.kind] += 1;
   if (outcome.kind === "ours-stricter") stricterReasons.set(outcome.reason, (stricterReasons.get(outcome.reason) ?? 0) + 1);
-  if (outcome.kind === "mismatch") mismatches.push(`${where}\n    指令：${JSON.stringify(command)}\n    ${outcome.detail}`);
+  if (outcome.kind === "mismatch") noteMismatch(where, command, outcome.detail);
 }
 
 let scenarioFailures = 0;
@@ -369,7 +434,7 @@ for (const scenario of SCENARIOS) {
   for (const command of scenario.commands) {
     const { outcome, next } = step(state, command);
     kinds.push(outcome.kind);
-    if (outcome.kind === "mismatch") mismatches.push(`固定情境「${scenario.name}」\n    指令：${JSON.stringify(command)}\n    ${outcome.detail}`);
+    if (outcome.kind === "mismatch") noteMismatch(`固定情境「${scenario.name}」`, command, outcome.detail);
     state = next;
   }
   const ok = kinds.every((kind) => kind === scenario.expect);
@@ -402,16 +467,23 @@ const lines = [
   `隨機情境：${total} 步（${Object.keys(BASES).length} 份專案 × ${SEEDS} 組 × ${STEPS} 步，${seconds} 秒）`,
   `  兩邊結果相同、且 Editkin 打得開：${counts.same}`,
   `  兩邊都拒絕：${counts["both-refuse"]}`,
+  `  （Editkin 拒絕的關卡：指令檢查 ${editkinRefusals["command-schema"]}、剪輯規則 ${editkinRefusals["edit-rule"]}、存檔前檢查 ${editkinRefusals["save-check"]}；含固定情境）`,
   `  手機刻意更保守（Editkin 允許、手機拒絕）：${counts["ours-stricter"]}（${reasonText}）`,
   `  不一致：${mismatches.length}`,
 ];
+const sortedCategories = [...categories.entries()].sort((a, b) => b[1].count - a[1].count);
+const categoryLines = sortedCategories.map(([key, { count }]) => `【${count} 次】${key}`);
 console.log(lines.join("\n"));
-if (mismatches.length) {
-  console.log("\n前 10 個不一致：");
-  for (const item of mismatches.slice(0, 10)) console.log(`  ${item}`);
+if (sortedCategories.length) {
+  console.log(`\n不一致分 ${sortedCategories.length} 類（每類一個例子）：`);
+  for (const [index, [key, { count, example }]] of sortedCategories.slice(0, 30).entries()) {
+    console.log(`  ${index + 1}.【${count} 次】${key}\n    例：${example}`);
+  }
+  if (sortedCategories.length > 30) console.log(`  …另外 ${sortedCategories.length - 30} 類沒列出`);
 }
 if (process.env.GITHUB_STEP_SUMMARY) {
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Editkin 對照測試\n\n${lines.map((line) => `- ${line.trim()}`).join("\n")}\n`);
+  const categoryText = categoryLines.length ? `\n**不一致分類**\n\n${categoryLines.map((line) => `- ${line}`).join("\n")}\n` : "";
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Editkin 對照測試\n\n${lines.map((line) => `- ${line.trim()}`).join("\n")}\n${categoryText}`);
 }
 // 刻意保守的比例過高代表隨機情境大多被擋下、沒測到東西，也算失敗。
 const meaningful = counts.same >= total * 0.3;
