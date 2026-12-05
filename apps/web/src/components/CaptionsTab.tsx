@@ -134,11 +134,11 @@ function CaptionEditor({ controller, caption, fps, playhead, onDeleted }: { cont
       <div className="grid grid-cols-[1fr_auto] gap-2">
         <label className="block">
           <span className="block text-xs text-slate-400">第二行翻譯（可留空）</span>
-          <input value={translation} onChange={(event) => setTranslation(event.target.value)} onBlur={commitText} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-base" aria-label="翻譯" />
+          <input value={translation} onChange={(event) => setTranslation(event.target.value)} onBlur={commitText} className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-base" aria-label="翻譯" />
         </label>
         <label className="block">
           <span className="block text-xs text-slate-400">語言</span>
-          <select value={language} onChange={(event) => setLanguage(event.target.value)} onBlur={commitText} className="mt-1 h-[42px] rounded-xl border border-slate-700 bg-slate-950 px-2 text-base">
+          <select value={language} onChange={(event) => setLanguage(event.target.value)} onBlur={commitText} className="mt-1 h-11 rounded-xl border border-slate-700 bg-slate-950 px-2 text-base">
             {LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
             {!languageKnown ? <option value={language}>{language}</option> : null}
           </select>
@@ -198,10 +198,10 @@ function StyleEditor({ controller, style, disabled }: { controller: SessionContr
 
   return (
     <details className="rounded-xl bg-slate-800/50 px-3 py-2">
-      <summary className="cursor-pointer py-1 font-medium">字幕樣式（整部片共用）</summary>
+      <summary className="cursor-pointer py-3 font-medium">字幕樣式（整部片共用）</summary>
       <fieldset disabled={disabled} className="space-y-3 pt-2 text-sm">
         <label className="flex items-center justify-between gap-2">字型
-          <select value={style.fontFamily} onChange={(event) => set({ fontFamily: event.target.value })} className="h-10 rounded-lg border border-slate-700 bg-slate-950 px-2 text-base">
+          <select value={style.fontFamily} onChange={(event) => set({ fontFamily: event.target.value })} className="h-11 rounded-lg border border-slate-700 bg-slate-950 px-2 text-base">
             {fonts.map((font) => <option key={font} value={font}>{font}</option>)}
           </select>
         </label>
@@ -211,10 +211,10 @@ function StyleEditor({ controller, style, disabled }: { controller: SessionContr
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="flex items-center justify-between gap-2">文字顏色
-            <input ref={colorRef} type="color" value={color} onChange={(event) => setColor(event.target.value)} className="h-10 w-14 rounded" aria-label="文字顏色" />
+            <input ref={colorRef} type="color" value={color} onChange={(event) => setColor(event.target.value)} className="h-11 w-14 rounded" aria-label="文字顏色" />
           </label>
           <label className="flex items-center justify-between gap-2">外框顏色
-            <input ref={outlineColorRef} type="color" value={outlineColor} onChange={(event) => setOutlineColor(event.target.value)} className="h-10 w-14 rounded" aria-label="外框顏色" />
+            <input ref={outlineColorRef} type="color" value={outlineColor} onChange={(event) => setOutlineColor(event.target.value)} className="h-11 w-14 rounded" aria-label="外框顏色" />
           </label>
         </div>
         <label className="block">
@@ -222,7 +222,7 @@ function StyleEditor({ controller, style, disabled }: { controller: SessionContr
           <input ref={outlineRef} type="range" min={0} max={16} step={1} value={outline} onChange={(event) => setOutline(Number(event.target.value))} className="w-full accent-amber-400" aria-label="外框粗細" />
         </label>
         <label className="flex items-center justify-between gap-2">位置
-          <select value={style.alignment} onChange={(event) => set({ alignment: Number(event.target.value) })} className="h-10 rounded-lg border border-slate-700 bg-slate-950 px-2 text-base">
+          <select value={style.alignment} onChange={(event) => set({ alignment: Number(event.target.value) })} className="h-11 rounded-lg border border-slate-700 bg-slate-950 px-2 text-base">
             {ALIGNMENTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
@@ -231,14 +231,14 @@ function StyleEditor({ controller, style, disabled }: { controller: SessionContr
           <input ref={marginRef} type="range" min={0} max={600} step={4} value={margin} onChange={(event) => setMargin(Number(event.target.value))} className="w-full accent-amber-400" aria-label="與上下邊緣距離" />
         </label>
         <label className="flex items-center justify-between gap-2">背景
-          <select value={background} onChange={(event) => set({ backgroundColor: event.target.value })} className="h-10 rounded-lg border border-slate-700 bg-slate-950 px-2 text-base">
+          <select value={background} onChange={(event) => set({ backgroundColor: event.target.value })} className="h-11 rounded-lg border border-slate-700 bg-slate-950 px-2 text-base">
             {BACKGROUNDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             {!BACKGROUNDS.some(([value]) => value === background) ? <option value={background}>目前設定（{background}）</option> : null}
           </select>
         </label>
         <div className="flex gap-4">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={style.bold} onChange={(event) => set({ bold: event.target.checked })} className="h-5 w-5 accent-amber-400" />粗體</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={style.italic} onChange={(event) => set({ italic: event.target.checked })} className="h-5 w-5 accent-amber-400" />斜體</label>
+          <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={style.bold} onChange={(event) => set({ bold: event.target.checked })} className="h-5 w-5 accent-amber-400" />粗體</label>
+          <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={style.italic} onChange={(event) => set({ italic: event.target.checked })} className="h-5 w-5 accent-amber-400" />斜體</label>
         </div>
         <Help summary="為什麼只能整部片一起改？">
           <p>Editkin 的字幕樣式是整個專案共用一組，沒有「單句不同樣式」，所以這裡改的是全部字幕。</p>
@@ -248,7 +248,10 @@ function StyleEditor({ controller, style, disabled }: { controller: SessionContr
   );
 }
 
-/** 近似預覽：手機上沒有影片，只顯示字幕在畫面中的位置、大小與樣式。實際效果以 Editkin 匯出為準。 */
+/**
+ * 示意預覽：只畫字幕在畫面中的位置、大小與樣式，不放影片。
+ * 字幕疊在影片上的樣子看「時間軸」分頁的預覽（和手機輸出共用同一套字幕排版）；電腦專案的實際效果以 Editkin 匯出為準。
+ */
 function CaptionPreview({ view, caption }: { view: ProjectView; caption: CaptionView | undefined }) {
   const frame = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -304,7 +307,7 @@ function CaptionPreview({ view, caption }: { view: ProjectView; caption: Caption
             {caption.translation ? <span className="whitespace-pre-wrap break-words px-1" style={{ ...textStyle, fontSize: Math.max(5, Number(textStyle.fontSize ?? 12) * 0.66), color: "#DCE8FF" }}>{caption.translation.text}</span> : null}
           </div>
         ) : (
-          <span className="pb-2 text-xs text-slate-500">（播放頭位置沒有字幕）</span>
+          <span className="pb-2 text-xs text-slate-400">（播放頭位置沒有字幕）</span>
         )}
       </div>
     </div>

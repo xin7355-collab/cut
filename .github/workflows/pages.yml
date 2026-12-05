@@ -122,6 +122,10 @@ jobs:
       - name: Install Chromium (version pinned by package-lock.json)
         run: npx playwright install --with-deps chromium
 
+      # 手機剪輯的 E2E 用 ffmpeg 現場產生測試影片、檢查輸出的 MP4（runner 映像檔通常已內建，沒有才安裝）。
+      - name: Ensure ffmpeg
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg)
+
       # CDN 可能還回舊頁面幾十秒：等 index.html 的版本號變成這次的，才開始測（帶不同參數避開快取）。
       - name: Wait until the new version is live
         env:

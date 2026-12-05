@@ -8,6 +8,10 @@
 html {
   -webkit-text-size-adjust: 100%;
   color-scheme: dark;
+  /* 用鍵盤、切換控制或螢幕閱讀器移動焦點時，瀏覽器會把按鈕捲進畫面：要扣掉上方固定標題列和下方分頁列，
+     否則捲過去的按鈕剛好被它們蓋住、看不到自己按到哪（WCAG 2.4.11）。 */
+  scroll-padding-top: calc(4.5rem + env(safe-area-inset-top));
+  scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
 }
 
 body {
@@ -19,6 +23,11 @@ body {
 button {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+}
+
+/* 滑桿預設只有 16px 高，手指很難一次按到：整條 44px 高都可以拖（Apple 建議的最小觸控範圍），軌道外觀不變。 */
+input[type="range"] {
+  height: 2.75rem;
 }
 
 .no-scrollbar {

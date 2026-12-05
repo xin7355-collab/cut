@@ -1,0 +1,50 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { expect, test as base, type Page } from "@playwright/test";
+
+export { expect };
+
+const FIXTURES = fileURLToPath(new URL("../../../tests/fixtures/", import.meta.url));
+
+/** 每個測試都順便檢查：頁面沒有未處理的錯誤、主控台沒有紅字。 */
+export const test = base.extend<{ errors: string[] }>({
+  errors: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(`console: ${message.text()}`);
+      });
+      await use(errors);
+      expect(errors, "頁面不應有錯誤").toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+export async function fixture(name: string): Promise<string> {
+  return readFile(`${FIXTURES}${name}`, "utf8");
+}
+
+export function nav(page: Page, name: string) {
+  return page.getByRole("navigation", { name: "分頁" }).getByRole("button", { name, exact: true });
+}
+
+export const clipButtons = (page: Page) => page.getByRole("button", { name: /^片段：/ });
+
+export async function expectNoHorizontalOverflow(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, "畫面不應左右溢出").toBeLessThanOrEqual(0);
+}
+
+export async function openSample(page: Page) {
+  await page.goto("./");
+  await page.getByRole("button", { name: "用範例專案試試看" }).click();
+  await expect(page.getByTestId("timecode")).toHaveText("00:00:00");
+}
+
+/** 播放頭移到第 N 秒（用按鈕，不用拖曳：點片段前先定位，免得自動捲動改到播放頭）。 */
+export async function seekSeconds(page: Page, seconds: number) {
+  for (let index = 0; index < seconds; index += 1) await page.getByRole("button", { name: "往後 1 秒" }).click();
+  await expect(page.getByTestId("timecode")).toHaveText(`00:${String(seconds).padStart(2, "0")}:00`);
+}

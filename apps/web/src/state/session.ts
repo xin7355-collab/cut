@@ -13,9 +13,13 @@ export interface LoggedEdit {
   command: EditCommand | null;
 }
 
+/** file：開電腦存的專案檔；phone：在手機上用影片建立（沒有「原始檔」可以另存，沒改過也能存出）。 */
+export type SessionOrigin = "file" | "phone";
+
 export interface Session {
   key: string;
   fileName: string;
+  origin: SessionOrigin;
   originalText: string;
   original: ParsedEditkin;
   history: History;
@@ -46,12 +50,13 @@ export function newKey(): string {
   return globalThis.crypto.randomUUID();
 }
 
-export function openSession(fileName: string, text: string, key = newKey(), now = Date.now()): Session | ParseFailure {
+export function openSession(fileName: string, text: string, key = newKey(), now = Date.now(), origin: SessionOrigin = "file"): Session | ParseFailure {
   const parsed = parseEditkinText(text);
   if (!parsed.ok) return parsed;
   return {
     key,
     fileName,
+    origin,
     originalText: text,
     original: parsed,
     history: createHistory(parsed.doc),
@@ -135,14 +140,21 @@ function replay(original: ParsedEditkin, from: JsonObject, entry: LoggedEdit): J
  * 從 IndexedDB 還原工作階段。先用修改紀錄從原始檔重播，結果要和存下來的內容一字不差才採用，
  * 否則（程式改版、紀錄太長）退回「只載入目前內容」：修改不會遺失，只是不能再復原到更早。
  */
-export function restoreSession(meta: { key: string; fileName: string; createdAt: number }, originalText: string, state: StoredState): Session | ParseFailure {
+interface RestoreMeta {
+  key: string;
+  fileName: string;
+  createdAt: number;
+  origin?: SessionOrigin;
+}
+
+export function restoreSession(meta: RestoreMeta, originalText: string, state: StoredState): Session | ParseFailure {
   const restored = rebuild(meta, originalText, state);
   if (!("history" in restored) || !state.exportedFileName) return restored;
   return markExported(restored, restored.history.present, state.exportedFileName);
 }
 
-function rebuild(meta: { key: string; fileName: string; createdAt: number }, originalText: string, state: StoredState): Session | ParseFailure {
-  const opened = openSession(meta.fileName, originalText, meta.key, meta.createdAt);
+function rebuild(meta: RestoreMeta, originalText: string, state: StoredState): Session | ParseFailure {
+  const opened = openSession(meta.fileName, originalText, meta.key, meta.createdAt, meta.origin ?? "file");
   if (!("history" in opened)) return opened;
   const { original } = opened;
   if (state.log.length <= MAX_REPLAY && state.redo.length <= MAX_REPLAY) {

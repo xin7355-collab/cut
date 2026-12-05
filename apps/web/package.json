@@ -1,9 +1,9 @@
 {
   "name": "@cut/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "接力剪手機網頁（PWA）：本機模式，打開 Editkin 專案檔、改字幕與片段、存回新檔",
+  "description": "接力剪手機網頁（PWA）：本機模式，在手機上剪影片、輸出 MP4，也能接著改 Editkin 專案檔",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -15,6 +15,7 @@
     "@cut/project-adapter": "0.1.0",
     "dexie": "4.4.7",
     "dexie-react-hooks": "4.4.0",
+    "mediabunny": "1.66.5",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

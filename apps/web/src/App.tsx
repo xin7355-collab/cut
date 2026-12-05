@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useSessionController } from "./state/useSession";
 import { needsExport } from "./state/session";
 import { dismissToast, useToast } from "./lib/toast";
@@ -41,6 +41,13 @@ function Editor() {
     if (!sessionKey) setTab("project");
   }, [sessionKey]);
 
+  // 各分頁共用整頁的捲動位置：從「專案」清單下方點開專案時，時間軸會停在捲到一半，上方的預覽與「選擇手機裡的影片」
+  // 被捲出畫面，使用者不知道要重選影片。換分頁就回到頂端。用 layout effect 才會比子元件的 effect
+  // （例如字幕清單捲到選中的那一句）先跑，不會把它們的捲動蓋掉。
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [tab]);
+
   // 片段被刪掉、或刪除後總長變短時，播放頭與選取要跟著修正，不能指向不存在的東西。
   useEffect(() => {
     if (!view) return;
@@ -58,7 +65,7 @@ function Editor() {
         <div className="mx-auto flex max-w-xl items-center gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold tracking-wide text-amber-400">接力剪</div>
-            <div className="truncate text-sm text-slate-300">{view ? view.name : "Editkin 專案的手機剪輯台"}</div>
+            <div className="truncate text-sm text-slate-300">{view ? view.name : "手機剪輯台"}</div>
           </div>
           {session ? (
             <>
@@ -101,7 +108,8 @@ function Editor() {
           {TABS.map((item) => {
             const disabled = item.id !== "project" && !session;
             const active = tab === item.id || (item.id === "project" && !session);
-            const badge = item.id === "export" && session !== null && needsExport(session);
+            // 手機建立的專案主要成果是影片，專案檔只是選用：不用紅點催使用者存。
+            const badge = item.id === "export" && session !== null && session.origin === "file" && needsExport(session);
             return (
               <button
                 key={item.id}
@@ -127,6 +135,16 @@ function Editor() {
 
 function ToastHost() {
   const message = useToast();
+  const visible = message !== null;
+  // 訊息條浮在畫面下方，可能蓋住正在用鍵盤或切換控制選到的按鈕：按 Esc 就收掉，不必把焦點移過去按 ×（WCAG 2.4.11）。
+  useEffect(() => {
+    if (!visible) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dismissToast();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [visible]);
   if (!message) return null;
   const tone = message.kind === "error" ? "bg-rose-950 text-rose-100 border-rose-800" : message.kind === "success" ? "bg-emerald-950 text-emerald-100 border-emerald-800" : "bg-slate-800 text-slate-100 border-slate-700";
   return (
@@ -134,9 +152,10 @@ function ToastHost() {
       <div className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-sm shadow-xl ${tone}`}>
         <span className="flex-1">{message.text}</span>
         {message.action ? (
-          <button type="button" className="min-h-9 rounded-lg bg-white/10 px-2 font-medium" onClick={() => { message.action?.run(); dismissToast(); }}>{message.action.label}</button>
+          <button type="button" className="min-h-11 rounded-lg bg-white/10 px-3 font-medium" onClick={() => { message.action?.run(); dismissToast(); }}>{message.action.label}</button>
         ) : null}
-        <button type="button" aria-label="關閉訊息" className="min-h-9 px-1 text-lg leading-none opacity-70" onClick={dismissToast}>×</button>
+        {/* 關閉鈕至少 44×44（Apple 建議的最小觸控範圍）：原本只有 20 寬，手指常按到旁邊的文字。 */}
+        <button type="button" aria-label="關閉訊息" className="-my-1 -mr-2 flex min-h-11 min-w-11 items-center justify-center rounded-lg text-xl leading-none opacity-80" onClick={dismissToast}>×</button>
       </div>
     </div>
   );

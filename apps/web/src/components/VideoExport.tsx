@@ -1,0 +1,172 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatClock, safeFileStem, type JsonObject, type ProjectView } from "@cut/project-adapter";
+import { useMedia } from "../media/library";
+import { buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
+import type { RenderResult } from "../media/render";
+import { shareFile } from "../lib/share";
+import { toast } from "../lib/toast";
+import { MediaNotice } from "./media";
+import { Button } from "./ui";
+
+type Status =
+  | { kind: "idle" }
+  | { kind: "rendering"; done: number; total: number; elapsedMs: number }
+  | { kind: "done"; result: RenderResult; url: string }
+  | { kind: "error"; message: string };
+
+function formatBytes(bytes: number): string {
+  return bytes >= 1024 * 1024 * 1024 ? `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function remaining(status: Extract<Status, { kind: "rendering" }>): string {
+  if (status.done < 1 || status.elapsedMs < 2000) return "估算剩餘時間中…";
+  const seconds = Math.ceil(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
+  return seconds >= 60 ? `約剩 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `約剩 ${seconds} 秒`;
+}
+
+/** 輸出時不讓螢幕自動變暗鎖定：iPhone 鎖定後網頁的影片編碼會被停掉，整個輸出就白做了。 */
+async function keepScreenOn(): Promise<(() => void) | null> {
+  try {
+    const lock = await navigator.wakeLock?.request("screen");
+    return lock ? () => void lock.release().catch(() => undefined) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; view: ProjectView; doc: JsonObject }) {
+  const media = useMedia(sessionKey);
+  const plan = useMemo(() => buildRenderPlan(doc, view, new Set(media.keys())), [doc, view, media]);
+  const [quality, setQuality] = useState<QualityId>("1080p");
+  const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const abort = useRef<AbortController | null>(null);
+  const announce = useRef<HTMLParagraphElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const previousKind = useRef(status.kind);
+  const resultUrl = status.kind === "done" ? status.url : null;
+
+  // 開始、完成、取消時按下的那顆按鈕會被換掉，焦點會掉回頁首：移到現在的狀態訊息（VoiceOver 會唸出進度或「完成」），
+  // 回到待命時移回「開始輸出影片」，鍵盤與切換控制的使用者不用從頭找。
+  useEffect(() => {
+    const from = previousKind.current;
+    previousKind.current = status.kind;
+    if (from === status.kind) return;
+    if (status.kind === "rendering" || status.kind === "done") announce.current?.focus();
+    else if (from === "rendering" || from === "done") startButton.current?.focus();
+  }, [status.kind]);
+
+  useEffect(() => () => {
+    if (resultUrl) URL.revokeObjectURL(resultUrl);
+  }, [resultUrl]);
+  // 離開匯出頁（或關掉專案）時取消進行中的輸出，不在背景偷偷跑。
+  useEffect(() => () => abort.current?.abort(), []);
+
+  useEffect(() => {
+    if (status.kind !== "rendering") return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [status.kind]);
+
+  const ready = plan.frameCount > 0 && plan.video.length > 0 && plan.missingVideo.length === 0;
+  const fileName = `${safeFileStem(view.name)}.mp4`;
+
+  const start = async () => {
+    setStatus({ kind: "rendering", done: 0, total: plan.frameCount, elapsedMs: 0 });
+    const controller = new AbortController();
+    abort.current = controller;
+    const release = await keepScreenOn();
+    try {
+      const { renderVideo } = await import("../media/render");
+      const result = await renderVideo({
+        plan,
+        media,
+        quality,
+        fileName,
+        signal: controller.signal,
+        onProgress: (progress) => setStatus({ kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs }),
+      });
+      setStatus({ kind: "done", result, url: URL.createObjectURL(result.file) });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        setStatus({ kind: "idle" });
+        toast("已取消輸出。");
+      } else {
+        setStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+      }
+    } finally {
+      release?.();
+      if (abort.current === controller) abort.current = null;
+    }
+  };
+
+  // 分享必須在點擊當下同步呼叫（中間不能 await），Safari 才承認是使用者操作。
+  const save = (result: RenderResult) => {
+    void shareFile(result.file).then((outcome) => {
+      if (outcome === "shared") toast("已交給分享選單：選「儲存影片」就會存進相簿。", "success");
+      else if (outcome === "downloaded") toast(`已下載「${result.file.name}」。`, "success");
+    });
+  };
+
+  const discard = async () => {
+    setStatus({ kind: "idle" });
+    const { clearExportCache } = await import("../media/render");
+    await clearExportCache();
+  };
+
+  const estimate = estimateBytes(plan, quality, true);
+  return (
+    <section className="space-y-3" aria-labelledby="video-export-title" data-testid="video-export">
+      <div>
+        <h2 id="video-export-title" className="text-lg font-semibold">輸出影片（MP4）</h2>
+        <p className="text-sm text-slate-400">直接在這支手機上做成影片，可以存進相簿。影片不會上傳到任何地方。</p>
+      </div>
+      {plan.video.length === 0 ? (
+        <p className="rounded-xl bg-slate-800/50 p-3 text-sm text-slate-300">主畫面軌上沒有影片片段，沒有東西可以輸出。</p>
+      ) : (
+        <MediaNotice sessionKey={sessionKey} view={view} compact />
+      )}
+      {plan.warnings.length ? (
+        <ul className="list-disc space-y-1 rounded-xl bg-amber-950/40 py-2 pl-8 pr-3 text-sm text-amber-100" aria-label="手機輸出做不到的效果">
+          {plan.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+        </ul>
+      ) : null}
+
+      {status.kind === "rendering" ? (
+        <div className="space-y-2 rounded-xl bg-slate-800/60 p-3" data-testid="render-progress">
+          <div className="flex justify-between text-sm">
+            <p ref={announce} tabIndex={-1}>輸出中 {Math.floor((status.done / Math.max(1, status.total)) * 100)}%</p>
+            <span className="text-slate-400">{remaining(status)}</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="輸出進度" aria-valuemin={0} aria-valuemax={status.total} aria-valuenow={status.done}>
+            <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${(status.done / Math.max(1, status.total)) * 100}%` }} />
+          </div>
+          <p className="text-xs text-amber-200">請留在這個畫面、不要鎖定螢幕或切到別的 App，否則 iPhone 會停掉輸出。</p>
+          <Button tone="ghost" className="w-full" onClick={() => abort.current?.abort()}>取消輸出</Button>
+        </div>
+      ) : status.kind === "done" ? (
+        <div className="space-y-2 rounded-xl bg-emerald-950/40 p-3" data-testid="render-done">
+          <p ref={announce} tabIndex={-1} className="text-sm text-emerald-100">✅ 完成：{status.result.file.name}・{formatClock(status.result.duration)}・{status.result.width}×{status.result.height}・{formatBytes(status.result.file.size)}{status.result.audioCodec ? "" : "・沒有聲音"}</p>
+          {/* 沒聲音、少了背景音樂這類說明留在畫面上（不用會消失的通知），使用者存檔前一定看得到。 */}
+          {status.result.notes.map((note) => <p key={note} className="text-sm text-amber-200">⚠️ {note}</p>)}
+          <video src={status.url} controls playsInline preload="metadata" className="max-h-[40vh] w-full rounded-lg bg-black" data-testid="render-preview" />
+          <Button tone="primary" className="w-full" onClick={() => save(status.result)}>存到相簿／分享</Button>
+          <Button tone="ghost" className="w-full" onClick={() => void discard()}>重新輸出</Button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <label className="block text-sm">
+            <span className="mb-1 block text-slate-300">畫質</span>
+            <select value={quality} onChange={(event) => setQuality(event.target.value as QualityId)} className="min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px]" aria-label="輸出畫質">
+              <option value="1080p">1080p（畫質好，輸出比較久）</option>
+              <option value="720p">720p（比較快、檔案比較小）</option>
+            </select>
+          </label>
+          <Button ref={startButton} tone="primary" className="w-full" disabled={!ready} onClick={() => void start()}>開始輸出影片</Button>
+          <p className="text-xs text-slate-400">長度 {formatClock(plan.duration)}，檔案約 {formatBytes(estimate)}。手機會發熱、比較耗電，建議接上充電器。</p>
+          {status.kind === "error" ? <p className="rounded-xl bg-rose-950/60 p-3 text-sm text-rose-100" role="alert">{status.message}</p> : null}
+        </div>
+      )}
+    </section>
+  );
+}

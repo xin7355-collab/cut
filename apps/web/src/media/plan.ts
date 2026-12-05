@@ -1,0 +1,169 @@
+import { asObjects, isObject, type AssetView, type CaptionView, type JsonObject, type ProjectView, type TrackView } from "@cut/project-adapter";
+import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
+
+/** 時間軸上一段要畫出來（或要出聲）的片段，時間單位是秒。 */
+export interface Segment {
+  clipId: string;
+  assetId: string;
+  start: number;
+  end: number;
+  sourceStart: number;
+}
+
+export interface AudioSegment extends Segment {
+  volume: number;
+}
+
+export interface RenderPlan {
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  frameCount: number;
+  /** 主畫面軌的片段，依時間排序。 */
+  video: Segment[];
+  /** 要混進輸出的聲音：主畫面軌片段自己的聲音＋聲音軌（靜音的軌道不算）。 */
+  audio: AudioSegment[];
+  captions: CaptionView[];
+  captionStyle: CaptionDrawStyle | null;
+  /** 輸出需要、但還沒連結手機檔案的影片：缺一支就不能輸出（畫面會黑掉一段）。 */
+  missingVideo: AssetView[];
+  /** 沒連結的聲音素材（例如背景音樂）：照樣能輸出，只是少了那段聲音，所以只提醒。 */
+  missingAudio: AssetView[];
+  /** 手機輸出做不到、會被略過的電腦版效果。 */
+  warnings: string[];
+}
+
+const EPSILON = 1e-6;
+
+/** 主畫面軌：Editkin 預設的 video-main；沒有就用第一條畫面軌。 */
+export function mainVideoTrack(view: ProjectView): TrackView | null {
+  return view.tracks.find((track) => track.kind === "video" && track.id === "video-main") ?? view.tracks.find((track) => track.kind === "video") ?? null;
+}
+
+function segmentOf(clip: TrackView["clips"][number]): Segment {
+  return { clipId: clip.id, assetId: clip.assetId, start: clip.start, end: clip.end, sourceStart: clip.sourceStart };
+}
+
+/** 主畫面軌上「播得出來」的片段（影片素材、長度大於 0），依時間排序。預覽與輸出共用。 */
+export function videoSegments(view: ProjectView): Segment[] {
+  const track = mainVideoTrack(view);
+  if (!track) return [];
+  return track.clips
+    .filter((clip) => clip.duration > EPSILON && view.assetById.get(clip.assetId)?.kind === "video" && !view.assetById.get(clip.assetId)?.isComposition)
+    .map(segmentOf)
+    .sort((a, b) => a.start - b.start);
+}
+
+/**
+ * 播放頭在哪個片段：從 hint 開始往後找（逐格輸出時位置只會往前走，不必每格從頭找）。
+ * 片段開頭算、結尾不算：剛好在接點上的那一格屬於下一段。
+ */
+export function segmentIndexAt(segments: readonly Segment[], time: number, hint = 0): number {
+  const from = hint > 0 && hint < segments.length && segments[hint]!.start - EPSILON <= time ? hint : 0;
+  for (let index = from; index < segments.length; index += 1) {
+    const segment = segments[index]!;
+    if (time < segment.start - EPSILON) return -1;
+    if (time < segment.end - EPSILON) return index;
+  }
+  return -1;
+}
+
+/** 片段裡對應的素材時間。 */
+export function sourceTimeAt(segment: Segment, time: number): number {
+  return segment.sourceStart + (time - segment.start);
+}
+
+function isDefault(value: unknown, defaults: Record<string, number>): boolean {
+  if (value === undefined) return true;
+  if (!isObject(value)) return false;
+  return Object.entries(defaults).every(([key, expected]) => value[key] === undefined || value[key] === expected);
+}
+
+const NEUTRAL_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
+const NEUTRAL_COLOR = { brightness: 0, contrast: 1, saturation: 1, hue: 0, exposure: 0, temperature: 0, tint: 0 };
+
+/** 電腦版才有、手機輸出做不到的效果：列出來讓使用者知道輸出的影片會少什麼，而不是默默不見。 */
+function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView | null): string[] {
+  const warnings: string[] = [];
+  const extraVideo = view.tracks.filter((track) => track.kind === "video" && track !== main && track.clips.length).length;
+  if (extraVideo) warnings.push(`另外 ${extraVideo} 條畫面軌（疊在主畫面上的畫面）不會輸出。`);
+  const rawMain = asObjects(doc.tracks).find((track) => track.id === main?.id);
+  const effects = asObjects(rawMain?.clips).filter((clip) => {
+    const creative = isObject(clip.creative) ? clip.creative : null;
+    const creativeUsed = creative !== null && Object.entries(creative).some(([key, value]) => (key === "effectPresetIds" ? Array.isArray(value) && value.length > 0 : value !== undefined && value !== null));
+    // 欄位依 Editkin 0.15 的片段格式：這些有設定時畫面會跟原片不同。
+    return creativeUsed || !isDefault(clip.transform, NEUTRAL_TRANSFORM) || !isDefault(clip.color, NEUTRAL_COLOR) || asObjects(clip.keyframes).length > 0
+      || asObjects(clip.masks).length > 0 || ["transform3d", "floatingFrame", "layout", "chromaKey"].some((key) => clip[key] !== undefined && clip[key] !== null);
+  }).length;
+  if (effects) warnings.push(`${effects} 個片段有調色、特效、轉場、遮罩或動畫，手機輸出時這些效果不會出現。`);
+  if (asObjects(doc.motionGraphics).length) warnings.push("動態圖卡（標題動畫）不會輸出。");
+  const unplayable = main?.clips.filter((clip) => {
+    const asset = view.assetById.get(clip.assetId);
+    return !asset || asset.kind !== "video" || asset.isComposition;
+  }).length ?? 0;
+  if (unplayable) warnings.push(`主畫面軌有 ${unplayable} 個片段是圖片或巢狀合成，手機輸出時那段會是黑畫面。`);
+  return warnings;
+}
+
+/** 把專案整理成「輸出要做的事」。linked：已經連結手機檔案的素材 id。 */
+export function buildRenderPlan(doc: JsonObject, view: ProjectView, linked: ReadonlySet<string>): RenderPlan {
+  const main = mainVideoTrack(view);
+  const video = videoSegments(view);
+  const audio: AudioSegment[] = [];
+  for (const track of view.tracks) {
+    if (track.muted || (track.kind !== "audio" && track !== main)) continue;
+    for (const clip of track.clips) {
+      const asset = view.assetById.get(clip.assetId);
+      if (!asset || clip.duration <= EPSILON || clip.volume <= 0 || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) continue;
+      audio.push({ ...segmentOf(clip), volume: clip.volume });
+    }
+  }
+  audio.sort((a, b) => a.start - b.start);
+
+  const unique = (ids: string[]) => [...new Set(ids)].map((id) => view.assetById.get(id)).filter((asset): asset is AssetView => Boolean(asset));
+  const missingVideo = unique(video.map((segment) => segment.assetId).filter((id) => !linked.has(id)));
+  const videoIds = new Set(video.map((segment) => segment.assetId));
+  const missingAudio = unique(audio.map((segment) => segment.assetId).filter((id) => !linked.has(id) && !videoIds.has(id)));
+
+  const duration = view.duration;
+  return {
+    width: view.width,
+    height: view.height,
+    fps: view.fps,
+    duration,
+    frameCount: Math.max(0, Math.round(duration * view.fps)),
+    video,
+    audio,
+    captions: view.captions.filter((caption) => caption.text.trim() && caption.duration > EPSILON),
+    captionStyle: captionDrawStyle(doc),
+    missingVideo,
+    missingAudio,
+    warnings: unsupportedEffects(doc, view, main),
+  };
+}
+
+export type QualityId = "1080p" | "720p";
+
+/** 輸出尺寸：短邊縮到 1080 或 720（不放大），寬高取偶數（H.264 編碼器的要求）。 */
+export function outputSize(width: number, height: number, quality: QualityId): { width: number; height: number } {
+  const target = quality === "720p" ? 720 : 1080;
+  const scale = Math.min(1, target / Math.max(1, Math.min(width, height)));
+  const even = (value: number) => Math.max(2, Math.round((value * scale) / 2) * 2);
+  return { width: even(width), height: even(height) };
+}
+
+/** 位元率：1080p 約 10 Mbps、720p 約 5 Mbps（手機錄影的一半左右，畫質夠、檔案不會太大）。 */
+export function videoBitrate(size: { width: number; height: number }, fps: number): number {
+  const pixelsPerSecond = size.width * size.height * Math.min(60, Math.max(1, fps));
+  return Math.round(Math.min(20_000_000, Math.max(1_000_000, pixelsPerSecond * 0.16)));
+}
+
+export const AUDIO_BITRATE = 160_000;
+
+/** 估計輸出檔大小（位元組），給「要不要整個放在記憶體」的判斷與畫面提示用。 */
+export function estimateBytes(plan: Pick<RenderPlan, "duration" | "width" | "height" | "fps">, quality: QualityId, withAudio: boolean): number {
+  const size = outputSize(plan.width, plan.height, quality);
+  const bits = (videoBitrate(size, plan.fps) + (withAudio ? AUDIO_BITRATE : 0)) * plan.duration;
+  return Math.round((bits / 8) * 1.05);
+}

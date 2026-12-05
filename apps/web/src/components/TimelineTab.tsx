@@ -1,6 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { alignTime, formatClock, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
+import { useMedia } from "../media/library";
+import { videoSegments } from "../media/plan";
+import { MediaNotice } from "./media";
+import { PreviewPlayer } from "./PreviewPlayer";
 import { Button, Card, Help, useNativeChange } from "./ui";
 
 const RULER_HEIGHT = 22;
@@ -60,9 +64,19 @@ export function TimelineTab(props: TimelineProps) {
     if (target !== undefined) setPlayhead(target);
   };
   const zoomIndex = ZOOM_LEVELS.indexOf(zoom);
+  const session = controller.session!;
+  const media = useMedia(session.key);
+  const segments = useMemo(() => videoSegments(view), [view]);
+  const linkedAny = segments.some((segment) => media.has(segment.assetId));
 
   return (
     <Card className="space-y-3 px-0 pb-3">
+      {/* 有連結影片才顯示預覽；電腦專案沒有影片時不佔版面。手機專案重新整理後提示重新選影片。 */}
+      {linkedAny ? (
+        <PreviewPlayer sessionKey={session.key} view={view} doc={session.history.present} playhead={playhead} setPlayhead={setPlayhead} />
+      ) : session.origin === "phone" && segments.length ? (
+        <div className="px-4"><MediaNotice sessionKey={session.key} view={view} /></div>
+      ) : null}
       <div className="px-4">
         <div className="flex items-baseline justify-between">
           <div className="font-mono text-3xl tabular-nums" data-testid="timecode">{formatTimecode(alignTime(playhead, fps), fps)}</div>
@@ -189,7 +203,7 @@ function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelecte
           <div className="relative" style={{ width: content }}>
             <div className="relative border-b border-slate-800" style={{ height: RULER_HEIGHT }}>
               {ticks.map((tick) => (
-                <span key={tick} className="absolute top-0 h-full border-l border-slate-700 pl-1 text-[10px] text-slate-500" style={{ left: tick * pps }}>{formatClock(tick)}</span>
+                <span key={tick} className="absolute top-0 h-full border-l border-slate-700 pl-1 text-[10px] text-slate-400" style={{ left: tick * pps }}>{formatClock(tick)}</span>
               ))}
             </div>
             {tracks.map((track) => (

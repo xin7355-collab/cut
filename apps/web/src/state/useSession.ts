@@ -5,7 +5,7 @@ import { describeError, toast } from "../lib/toast";
 import { copyText } from "../lib/share";
 import { setFlushBeforeReload } from "../lib/pwa";
 import {
-  applyToSession, markExported as markSessionExported, openSession, redoSession, resetSession, undoSession, type Session,
+  applyToSession, markExported as markSessionExported, openSession, redoSession, resetSession, undoSession, type Session, type SessionOrigin,
 } from "./session";
 import { createProject, deleteProject, findByHash, loadProject, requestPersistence, saveState, sha256 } from "./storage";
 
@@ -15,7 +15,7 @@ export interface SessionController {
   /** 這台手機能不能存資料；false 時提醒使用者盡快匯出。 */
   storageOk: boolean;
   persisted: boolean | null;
-  openText: (fileName: string, text: string) => Promise<Session | null>;
+  openText: (fileName: string, text: string, origin?: SessionOrigin) => Promise<Session | null>;
   resume: (key: string) => Promise<Session | null>;
   close: () => void;
   edit: (command: EditCommand) => ApplyResult["command"] | null;
@@ -96,8 +96,8 @@ export function useSessionController(): SessionController {
     setPersisted(await requestPersistence());
   }, [activate, flush]);
 
-  const openText = useCallback(async (fileName: string, text: string) => {
-    const opened = openSession(fileName, text);
+  const openText = useCallback(async (fileName: string, text: string, origin: SessionOrigin = "file") => {
+    const opened = openSession(fileName, text, undefined, undefined, origin);
     if (!("history" in opened)) {
       toast(opened.message, "error", opened.code === "NOT_EDITKIN" ? reportAction(text) : undefined);
       return null;

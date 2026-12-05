@@ -95,6 +95,10 @@ jobs:
       - name: Install Chromium (version pinned by package-lock.json)
         run: npx playwright install --with-deps chromium
 
+      # 手機剪輯的 E2E 用 ffmpeg 現場產生測試影片、檢查輸出的 MP4（runner 映像檔通常已內建，沒有才安裝）。
+      - name: Ensure ffmpeg
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg)
+
       # 預設不錄 trace（很吃 CPU）；要除錯時在本機用 --trace on 重跑那一個測試。
       - name: Run E2E tests
         run: npx playwright test --trace off

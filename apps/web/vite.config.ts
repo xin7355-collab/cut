@@ -23,7 +23,13 @@ const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", '"': "&quot;", "<":
 export default defineConfig({
   base,
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
-  build: { target: ["es2022", "safari16"], sourcemap: false },
+  build: {
+    target: ["es2022", "safari16"],
+    sourcemap: false,
+    // 打包進網頁的套件授權全文（Mediabunny 是 MPL-2.0、Dexie 是 Apache-2.0，散布時都要附上）。
+    // 用 .txt：iPhone 的 Safari 會直接顯示，.md 可能變成下載。
+    license: { fileName: "third-party-licenses.txt" },
+  },
   plugins: [
     {
       // 版本號也寫進 index.html：部署後的檢查用 curl 就能確認正式網址已經換成新版，
@@ -41,7 +47,7 @@ export default defineConfig({
       manifest: {
         name: "接力剪",
         short_name: "接力剪",
-        description: "在手機上接著改 Editkin 專案的字幕與片段",
+        description: "在手機上剪影片、輸出 MP4，也能接著改 Editkin 專案",
         lang: "zh-Hant-TW",
         start_url: base,
         scope: base,

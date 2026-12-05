@@ -1,51 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { expect, test as base, type Page } from "@playwright/test";
-
-const FIXTURES = fileURLToPath(new URL("../../../tests/fixtures/", import.meta.url));
-
-/** 每個測試都順便檢查：頁面沒有未處理的錯誤、主控台沒有紅字。 */
-const test = base.extend<{ errors: string[] }>({
-  errors: [
-    async ({ page }, use) => {
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
-      page.on("console", (message) => {
-        if (message.type() === "error") errors.push(`console: ${message.text()}`);
-      });
-      await use(errors);
-      expect(errors, "頁面不應有錯誤").toEqual([]);
-    },
-    { auto: true },
-  ],
-});
-
-async function fixture(name: string): Promise<string> {
-  return readFile(`${FIXTURES}${name}`, "utf8");
-}
-
-function nav(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "分頁" }).getByRole("button", { name, exact: true });
-}
-
-const clipButtons = (page: Page) => page.getByRole("button", { name: /^片段：/ });
-
-async function expectNoHorizontalOverflow(page: Page) {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow, "畫面不應左右溢出").toBeLessThanOrEqual(0);
-}
-
-async function openSample(page: Page) {
-  await page.goto("./");
-  await page.getByRole("button", { name: "用範例專案試試看" }).click();
-  await expect(page.getByTestId("timecode")).toHaveText("00:00:00");
-}
-
-/** 播放頭移到第 N 秒（用按鈕，不用拖曳：點片段前先定位，免得自動捲動改到播放頭）。 */
-async function seekSeconds(page: Page, seconds: number) {
-  for (let index = 0; index < seconds; index += 1) await page.getByRole("button", { name: "往後 1 秒" }).click();
-  await expect(page.getByTestId("timecode")).toHaveText(`00:${String(seconds).padStart(2, "0")}:00`);
-}
+import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openSample, seekSeconds, test } from "./helpers";
 
 test("首頁：不被搜尋引擎收錄、有 PWA 設定、手機畫面不溢出", async ({ page }) => {
   await page.goto("./");
@@ -55,6 +9,12 @@ test("首頁：不被搜尋引擎收錄、有 PWA 設定、手機畫面不溢出
   const version = await page.locator('meta[name="app-version"]').getAttribute("content");
   expect(version, "index.html 要帶版本號").toMatch(/^\d+\.\d+\.\d+\+\S+$/);
   await expect(page.getByText(`版本 ${version}`)).toBeVisible();
+  // 打包進來的套件授權要附上（Mediabunny 是 MPL-2.0，散布時必須告知授權與原始碼）。
+  const licenses = await page.request.get(new URL((await page.getByRole("link", { name: "第三方授權" }).getAttribute("href"))!, page.url()).href);
+  expect(licenses.ok(), "第三方授權檔要能打開").toBe(true);
+  const licenseText = await licenses.text();
+  expect(licenseText).toContain("mediabunny");
+  expect(licenseText).toContain("MPL-2.0");
   await expect(page.getByRole("heading", { name: "開啟 Editkin 專案" })).toBeVisible();
   await expect(nav(page, "時間軸")).toBeDisabled();
   await expectNoHorizontalOverflow(page);
@@ -173,6 +133,27 @@ test("重新整理後接續修改，復原紀錄也還在；再開同一個檔�
   await expect(clipButtons(page)).toHaveCount(4);
   await nav(page, "專案").click();
   await expect(recent, "舊的修改保留在清單裡，另開一筆從頭開始").toHaveCount(2);
+});
+
+test("用鍵盤或切換控制移動焦點時，選到的按鈕不會被上方標題列或下方分頁列蓋住", async ({ page }) => {
+  await openSample(page);
+  await nav(page, "字幕").click();
+  // 打開一句字幕的編輯區：按鈕多、頁面比螢幕長，下方的按鈕捲進畫面時最容易停在分頁列底下。
+  await page.getByTestId("caption-list").getByRole("button", { name: /搭船出海去/ }).click();
+  const covered: string[] = [];
+  for (let index = 0; index < 30; index += 1) {
+    await page.keyboard.press("Tab");
+    const hidden = await page.evaluate(() => {
+      const element = document.activeElement as HTMLElement | null;
+      // 標題列、分頁列本身固定在畫面上，不會被自己蓋住。
+      if (!element || element === document.body || element.closest("header, nav")) return null;
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return hit && (hit === element || element.contains(hit)) ? null : (element.getAttribute("aria-label") ?? element.textContent ?? element.tagName).trim().slice(0, 30);
+    });
+    if (hidden) covered.push(hidden);
+  }
+  expect(covered, "這些按鈕選到時被蓋住了").toEqual([]);
 });
 
 test("同一個檔案沒改過就重開，不會多存一份", async ({ page }) => {

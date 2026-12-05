@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable } from "dexie";
 import type { ParseFailure } from "@cut/project-adapter";
-import { restoreSession, snapshot, type Session, type StoredState } from "./session";
+import { restoreSession, snapshot, type Session, type SessionOrigin, type StoredState } from "./session";
 
 /** 最近專案清單只讀這張小表；大字串（原檔、目前內容）分開放，列清單時不會整批載進記憶體。 */
 export interface ProjectMeta {
@@ -13,6 +13,8 @@ export interface ProjectMeta {
   schemaVersion: number | null;
   bytes: number;
   originalHash: string | null;
+  /** 舊資料沒有這個欄位，一律當成開檔來的（不需要升級資料庫版本：沒有建索引）。 */
+  origin?: SessionOrigin;
 }
 
 interface OriginalRecord {
@@ -43,6 +45,7 @@ function metaOf(session: Session, previous?: ProjectMeta): ProjectMeta {
     schemaVersion: session.original.schemaVersion,
     bytes: session.original.byteLength,
     originalHash: previous?.originalHash ?? null,
+    origin: session.origin,
   };
 }
 

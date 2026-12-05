@@ -1,13 +1,16 @@
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
-  buildInventory, entityLabel, formatClock, PROJECT_MAX_BYTES, shapeReport, type ProjectView,
+  buildInventory, createPhoneProject, defaultPhoneProjectName, entityLabel, formatClock, PROJECT_MAX_BYTES, safeFileStem, shapeReport, usableFrames,
+  type ProjectView,
 } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { needsReview, type Session } from "../state/session";
 import { db, deleteProject, type ProjectMeta } from "../state/storage";
+import { forgetMedia, linkMedia, type MediaInfo } from "../media/library";
 import { copyText } from "../lib/share";
 import { toast } from "../lib/toast";
+import { FilePickButton, MediaNotice } from "./media";
 import { Button, Card, Help, Stat } from "./ui";
 
 const STATUS_TEXT = {
@@ -78,14 +81,17 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
   };
 
   const remove = async (meta: ProjectMeta) => {
-    if (!window.confirm(`從這台手機移除「${meta.name}」的修改紀錄？\n（不影響電腦或雲端上的原始檔案）`)) return;
+    const detail = meta.origin === "phone" ? "（相簿裡的影片不會被刪掉）" : "（不影響電腦或雲端上的原始檔案）";
+    if (!window.confirm(`從這台手機移除「${meta.name}」的修改紀錄？\n${detail}`)) return;
     if (session?.key === meta.key) controller.close();
+    forgetMedia(meta.key);
     await deleteProject(meta.key);
   };
 
   return (
     <div className="space-y-4">
       {session && view ? <CurrentProject controller={controller} view={view} onStart={onStart} /> : null}
+      <NewPhoneProject controller={controller} onStart={onStart} />
       <Card>
         <h2 className="mb-1 text-lg font-semibold">{session ? "開啟其他專案" : "開啟 Editkin 專案"}</h2>
         <p className="mb-3 text-sm text-slate-400">選電腦上 Editkin 存的 <code className="text-slate-300">.editkin.json</code> 專案檔（先存到 iCloud 雲碟或傳到手機）。</p>
@@ -112,7 +118,7 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
         ) : null}
         <Help summary="手機改完怎麼回到電腦？">
           <p>在「匯出」存成新檔（檔名會加上「接力」字樣，不會蓋掉原檔），到電腦上用 Editkin 的「開啟專案」打開它，再匯出 MP4。</p>
-          <p>手機上沒有影片畫面（素材都在電腦裡），所以這裡是改字幕、切片段、排順序的「剪輯台」，不是播放器。</p>
+          <p>影片素材在電腦裡，所以手機上預設沒有畫面；如果同樣的影片也在這支手機上，打開專案後可以連結它們，就能預覽、直接在手機輸出 MP4。</p>
           <p>目前只對照 Editkin 0.15 公開原始碼的格式驗證過；0.34 能不能直接打開還沒實測，電腦上的原檔請先留著。</p>
         </Help>
         <StorageNote controller={controller} />
@@ -146,6 +152,12 @@ function CurrentProject({ controller, view, onStart }: { controller: SessionCont
         <Stat label="字幕" value={view.captions.length} />
         <Stat label="已修改" value={session.log.length} />
       </div>
+      {session.origin === "phone" ? (
+        <div className="mb-3 space-y-2 text-sm">
+          <p className="text-slate-300">📱 在這支手機上用影片建立（Editkin 0.15 格式）</p>
+          <MediaNotice sessionKey={session.key} view={view} />
+        </div>
+      ) : (
       <div className="mb-3 space-y-1 text-sm" data-testid="compat">
         <p>{original.schemaStatus === "unknown" ? "⛔" : original.schemaStatus === "known" ? "✅" : "⚠️"} 格式：{STATUS_TEXT[original.schemaStatus]}（schemaVersion {original.schemaVersion ?? "無"}）</p>
         <p>{original.roundTripExact ? "✅ 原檔可以一字不差地還原" : `⚠️ 原檔排版和 Editkin 標準寫法不同（第 ${original.roundTripDifference?.line ?? "?"} 行起）；存檔後內容相同，空白換行可能不同`}</p>
@@ -154,6 +166,7 @@ function CurrentProject({ controller, view, onStart }: { controller: SessionCont
         {view.editable.reasons.map((reason) => <p key={reason}>⛔ {reason}</p>)}
         {original.warnings.map((warning) => <p key={warning}>⚠️ {warning}</p>)}
       </div>
+      )}
       <div className="grid grid-cols-1 gap-2">
         <Button tone="primary" onClick={onStart}>開始剪輯</Button>
         <Button tone="ghost" onClick={controller.close}>關閉這個專案</Button>
@@ -167,10 +180,85 @@ function CurrentProject({ controller, view, onStart }: { controller: SessionCont
           </Help>
         </div>
       ) : null}
+      {session.origin === "file" && clips.length ? (
+        <div className="mt-3">
+          <Help summary="影片也在這支手機上？">
+            <p>選同樣的影片（照檔名自動配對）就能預覽畫面、直接在手機輸出 MP4。影片只在這支手機上處理，不會上傳。</p>
+            <MediaNotice sessionKey={session.key} view={view} />
+          </Help>
+        </div>
+      ) : null}
+      {session.origin === "file" ? (
       <div className="mt-3">
         <Help summary="幫忙確認 Editkin 新版格式">
           <p>格式報告只有欄位名稱、型別和數量，<strong>沒有</strong>字幕文字、檔名、路徑或任何數值，可以放心傳給開發者，用來確認 Editkin 新版（0.31 以後）的檔案結構。</p>
           <Button onClick={() => void copyReport()}>複製格式報告</Button>
+        </Help>
+      </div>
+      ) : null}
+    </Card>
+  );
+}
+
+interface Problem {
+  name: string;
+  reason: string;
+}
+
+/** 從相簿選影片 → 逐支讀取 → 建立 Editkin 格式的新專案 → 直接進時間軸。不能用的影片講清楚是哪幾支、為什麼。 */
+function NewPhoneProject({ controller, onStart }: { controller: SessionController; onStart: () => void }) {
+  const [progress, setProgress] = useState<string | null>(null);
+
+  const create = async (files: File[]) => {
+    setProgress("準備讀取影片…");
+    try {
+      const { probeFiles, undecodableHint } = await import("../media/probe");
+      const outcomes = await probeFiles(files, (done, total) => setProgress(`讀取影片 ${Math.min(done + 1, total)}／${total}…`));
+      const usable: Array<{ file: File; info: MediaInfo }> = [];
+      const problems: Problem[] = [];
+      for (const outcome of outcomes) {
+        const name = outcome.file.name;
+        if ("error" in outcome) problems.push({ name, reason: outcome.error });
+        else if (outcome.info.kind !== "video") problems.push({ name, reason: "這是聲音檔，不是影片。" });
+        else if (!outcome.info.videoDecodable) problems.push({ name, reason: undecodableHint(outcome.info.videoCodec) });
+        else if (usableFrames(outcome.info.duration) < 1) problems.push({ name, reason: "影片太短（不到 1/30 秒）。" });
+        else usable.push(outcome);
+      }
+      const describe = (list: Problem[]) => list.length === 1
+        ? `「${list[0]!.name}」不能用：${list[0]!.reason}`
+        : `${list.length} 支不能用：${list.map((problem) => problem.name).join("、")}。第一支的原因：${list[0]!.reason}`;
+      if (!usable.length) {
+        toast(`沒有可以用的影片。${describe(problems)}`, "error");
+        return;
+      }
+      const now = new Date();
+      const name = defaultPhoneProjectName(now);
+      const project = createPhoneProject(usable.map(({ file, info }) => ({ name: file.name, duration: info.duration, width: info.width, height: info.height })), { name, now });
+      const opened = await controller.openText(`${safeFileStem(name)}.editkin.json`, project.text, "phone");
+      if (!opened) return;
+      linkMedia(opened.key, project.assetIds.map((assetId, index) => [assetId, usable[index]!] as const));
+      onStart();
+      if (problems.length) toast(`已加入 ${usable.length} 支影片。${describe(problems)}`, "error");
+      else toast(`已加入 ${usable.length} 支影片，照選的順序排好了。`, "success");
+    } catch (error) {
+      toast(`建立專案失敗：${error instanceof Error ? error.message : String(error)}。請重新整理後再試一次。`, "error");
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  return (
+    <Card>
+      <h2 className="mb-1 text-lg font-semibold">用手機裡的影片剪輯</h2>
+      <p className="mb-3 text-sm text-slate-400">從相簿選影片（可以一次選好幾支，照選的順序排），剪好直接在手機輸出 MP4、存回相簿。不用電腦，影片也不會上傳。</p>
+      <FilePickButton accept="video/*" tone="primary" className="w-full" disabled={progress !== null} onFiles={(files) => void create(files)} testId="video-input">
+        {progress ?? "選擇影片"}
+      </FilePickButton>
+      <div className="mt-3">
+        <Help summary="需要什麼手機？要多久？">
+          <p>iPhone 的 Safari，iOS 26 以上可以輸出有聲音的影片；iOS 16.4～18 只能輸出沒有聲音的影片（那些版本的瀏覽器還不能編碼聲音）。</p>
+          <p>影片是在手機上一格一格處理的，長度越長、畫質越高越久；還沒有在實機量過速度，輸出時畫面會顯示預估剩餘時間。</p>
+          <p>重新整理或關掉 App 後，剪輯內容都還在，但要重新選一次影片（會照檔名自動配對）。</p>
         </Help>
       </div>
     </Card>
@@ -179,10 +267,11 @@ function CurrentProject({ controller, view, onStart }: { controller: SessionCont
 
 function StorageNote({ controller }: { controller: SessionController }) {
   return (
-    <p className="mt-3 text-xs leading-relaxed text-slate-500">
+    <p className="mt-3 text-xs leading-relaxed text-slate-400">
       {controller.storageOk ? "修改會自動存在這台手機上" : "⚠️ 這台手機目前存不了資料，請盡快匯出"}
       {controller.persisted === false ? "（瀏覽器可能在空間不足時清掉；加入主畫面可降低機率）" : ""}
-      ・版本 {__APP_VERSION__}
+      ・版本 {__APP_VERSION__}・
+      <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`} target="_blank" rel="noopener" className="inline-block py-2 underline underline-offset-2">第三方授權</a>
     </p>
   );
 }

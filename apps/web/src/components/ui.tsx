@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
 type Tone = "primary" | "neutral" | "danger" | "ghost";
 
@@ -9,7 +9,8 @@ const TONES: Record<Tone, string> = {
   ghost: "bg-transparent text-slate-300 active:bg-slate-800 disabled:text-slate-600",
 };
 
-export function Button({ tone = "neutral", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone }) {
+// ComponentProps 含 ref（React 19 的 ref 是一般 prop）：需要把焦點移回某顆按鈕時才拿得到它。
+export function Button({ tone = "neutral", className = "", ...props }: ComponentProps<"button"> & { tone?: Tone }) {
   return (
     <button
       type="button"
@@ -25,12 +26,13 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 
 export function Help({ summary, children }: { summary: string; children: ReactNode }) {
   return (
-    <details className="group rounded-xl bg-slate-800/50 px-3 py-2 text-sm text-slate-300">
-      <summary className="cursor-pointer list-none py-1 font-medium text-slate-200 marker:hidden">
+    <details className="group rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300">
+      {/* 整列 44px 高都按得到（Apple 建議的最小觸控範圍）；不用 flex，舊版 Safari 的 summary 不能當 flex 容器。 */}
+      <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
         <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
         {summary}
       </summary>
-      <div className="space-y-2 pt-2 leading-relaxed">{children}</div>
+      <div className="space-y-2 pb-3 leading-relaxed">{children}</div>
     </details>
   );
 }
