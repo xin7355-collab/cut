@@ -84,13 +84,17 @@ describe("checkModels", () => {
     expect(result.rows[0]!.bytes).toBe(4 * MB + 500);
   });
 
-  it("small 在支援 fp16 的手機用 fp16 編碼器：多列一個組合，不比較大小", async () => {
+  it("small 在支援 fp16 的手機用 fp16 編碼器：多列一個組合；有寫 webgpuFp16 才比較大小", async () => {
     const { deps } = fakeHub((url) => (url.endsWith(".onnx") ? lfs(MB) : small(1)));
     const result = await checkModels(deps, [smallModel]);
     const fp16 = result.rows.find((row) => row.variant.fp16)!;
     expect(fp16.files).toContain("onnx/encoder_model_fp16.onnx");
     expect(fp16.approxMB).toBeNull();
     expect(sizeAdvice(fp16)).toBe("");
+    const withFp16 = await checkModels(deps, [{ ...smallModel, approxMB: { ...smallModel.approxMB, webgpuFp16: 9 } }]);
+    const row = withFp16.rows.find((item) => item.variant.fp16)!;
+    expect(row.approxMB).toBe(9);
+    expect(sizeAdvice(row)).toBe("⚠️ 差超過三成：把 approxMB.webgpuFp16 改成 2");
   });
 
   it("缺檔：列出哪個 repo 的哪個檔、報告說怎麼修", async () => {

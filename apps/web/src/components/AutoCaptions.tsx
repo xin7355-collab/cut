@@ -5,7 +5,7 @@ import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
 import { buildRenderPlan } from "../media/plan";
 import {
-  ASR_MODELS, MAX_SPEECH_SECONDS, SPEECH_LANGUAGES, chunksToCaptions, formatMB, realTimeFactor, speechReport,
+  ASR_MODELS, MAX_SPEECH_SECONDS, SPEECH_LANGUAGES, approxDownload, chunksToCaptions, formatMB, realTimeFactor, speechReport,
   type AsrDevice, type AsrModelId, type CaptionDraft, type SpeechLanguage, type SpeechMetrics,
 } from "../media/speech";
 import type { RecognizeProgress } from "../media/speechRecognizer";
@@ -232,7 +232,7 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
         <p>用手機把影片裡的對白轉成字幕。聲音只在這支手機上處理、不會上傳；第一次要下載辨識模型，建議用 Wi-Fi。</p>
         <Help summary="這是什麼、要注意什麼">
           <p>這是給你在 iPhone 上試「速度和準確度」的實驗版。試完請按「複製測試結果」貼給開發者，決定要不要正式做、用哪個模型。</p>
-          <p>辨識用開源的 Whisper 模型，從 Hugging Face 下載（tiny 約 50～90 MB、base 約 80～160 MB、small 約 250～350 MB），下載過就存在手機裡，下次不用再下載。只有下載模型會連網路，影片和聲音都不會離開手機。</p>
+          <p>辨識用開源的 Whisper 模型，從 Hugging Face 下載（tiny 約 40～120 MB、base 約 80～200 MB、small 約 240～560 MB，用顯示晶片時比較大），下載過就存在手機裡，下次不用再下載。只有下載模型會連網路，影片和聲音都不會離開手機。</p>
           <p>需要 iOS 26 以上的 Safari（網頁要能處理聲音）。有顯示晶片（WebGPU）會快很多；不行時自動改用 CPU，比較慢。</p>
           <p>辨識時請留在這個畫面、不要鎖定螢幕；切到別的分頁會取消。一次最多 {MAX_SPEECH_SECONDS / 60} 分鐘。</p>
         </Help>
@@ -246,19 +246,20 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
           <label className="block">
             <span className="mb-1 block text-xs text-slate-400">模型</span>
             <select value={model} disabled={running} onChange={(event) => setModel(event.target.value as AsrModelId)} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="辨識模型">
-              {ASR_MODELS.map((item) => <option key={item.id} value={item.id}>{item.label}（約 {item.approxMB[device === "wasm" ? "wasm" : "webgpu"]} MB）</option>)}
+              {ASR_MODELS.map((item) => <option key={item.id} value={item.id}>{item.label}（{approxDownload(item, device)}）</option>)}
             </select>
           </label>
-          <div className="grid grid-cols-2 gap-2">
+          {/* 一行一個：iPhone 寬度放兩個會把「中文（轉成台灣繁體）」「自動（先用顯示晶片）」切掉一半。 */}
+          <div className="grid gap-2">
             <label className="block">
               <span className="mb-1 block text-xs text-slate-400">語言</span>
-              <select value={language} disabled={running} onChange={(event) => setLanguage(event.target.value as SpeechLanguage)} className="min-h-11 w-full rounded-xl bg-slate-900 px-2 text-[15px]" aria-label="辨識語言">
+              <select value={language} disabled={running} onChange={(event) => setLanguage(event.target.value as SpeechLanguage)} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="辨識語言">
                 {SPEECH_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </select>
             </label>
             <label className="block">
               <span className="mb-1 block text-xs text-slate-400">運算方式</span>
-              <select value={device} disabled={running} onChange={(event) => setDevice(event.target.value as DeviceChoice)} className="min-h-11 w-full rounded-xl bg-slate-900 px-2 text-[15px]" aria-label="運算方式">
+              <select value={device} disabled={running} onChange={(event) => setDevice(event.target.value as DeviceChoice)} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="運算方式">
                 <option value="auto">自動（先用顯示晶片）</option>
                 <option value="wasm">只用 CPU（比較用）</option>
               </select>

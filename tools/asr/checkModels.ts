@@ -97,8 +97,9 @@ export interface VariantRow {
   bytes: number;
   /** 有些檔案伺服器沒給大小：總量會偏小。 */
   unknownSize: boolean;
-  /** 程式裡寫的大約下載量（MB）；fp16 那列和 WebGPU 共用同一個數字，不比較。 */
+  /** 程式裡寫的大約下載量（MB）與它在 approxMB 裡的欄位名；沒寫的（例如 tiny 沒有 fp16 專用的數字）不比較。 */
   approxMB: number | null;
+  approxKey: keyof AsrModel["approxMB"];
 }
 
 export interface MissingFile {
@@ -111,6 +112,11 @@ export interface CheckResult {
   rows: VariantRow[];
   missing: MissingFile[];
   requests: number;
+}
+
+function approxOf(model: AsrModel, variant: Variant): Pick<VariantRow, "approxMB" | "approxKey"> {
+  const approxKey = variant.fp16 ? "webgpuFp16" : variant.device;
+  return { approxKey, approxMB: model.approxMB[approxKey] ?? null };
 }
 
 /** 照手機實際會下載的組合逐一檢查；同一個檔案只問一次，檔案一樣的組合（tiny、base 的 fp16）只列一次。 */
@@ -148,7 +154,7 @@ export async function checkModels(deps: CheckDeps, models: readonly AsrModel[] =
         files,
         bytes,
         unknownSize,
-        approxMB: variant.fp16 ? null : model.approxMB[variant.device],
+        ...approxOf(model, variant),
       });
     }
   }
@@ -162,7 +168,7 @@ export function sizeAdvice(row: VariantRow): string {
   if (row.approxMB === null || row.unknownSize) return "";
   const actual = row.bytes / MB;
   const ratio = actual / row.approxMB;
-  return ratio < 0.75 || ratio > 1.33 ? `⚠️ 差超過三成：把 approxMB.${row.variant.device} 改成 ${Math.round(actual)}` : "✅";
+  return ratio < 0.75 || ratio > 1.33 ? `⚠️ 差超過三成：把 approxMB.${row.approxKey} 改成 ${Math.round(actual)}` : "✅";
 }
 
 export function report(result: CheckResult): string {

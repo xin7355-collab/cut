@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { alignTime } from "@cut/project-adapter";
 import {
-  ASR_MODELS, CAPTION_MAX_UNITS, SpeechDownsampler, asrDtypes, asrModel, asrModelFiles, chunksToCaptions, realTimeFactor, rms, speechReport,
+  ASR_MODELS, CAPTION_MAX_UNITS, SpeechDownsampler, approxDownload, asrDtypes, asrModel, asrModelFiles, chunksToCaptions, realTimeFactor, rms, speechReport,
   speechWindowCount, splitCaptionText, textUnits, type SpeechChunk, type SpeechMetrics,
 } from "./speech";
 import { toTaiwanTraditional } from "./zhConvert";
@@ -118,6 +118,11 @@ describe("模型與精度", () => {
     for (const model of ASR_MODELS) expect(model.repo).toMatch(/^onnx-community\/whisper-[a-z]+$/);
     expect(asrModel("nope").id).toBe("base");
     expect(asrModel("small").repo).toBe("onnx-community/whisper-small");
+    // 選單上的下載量：只用 CPU 顯示 CPU 版；自動（先用顯示晶片）時 small 依支不支援 fp16 顯示範圍。
+    expect(approxDownload(asrModel("base"), "wasm")).toBe(`約 ${asrModel("base").approxMB.wasm} MB`);
+    expect(approxDownload(asrModel("base"), "auto")).toBe(`約 ${asrModel("base").approxMB.webgpu} MB`);
+    expect(approxDownload(asrModel("small"), "auto")).toMatch(/^約 \d+～\d+ MB$/);
+    for (const model of ASR_MODELS) expect(model.approxMB.wasm).toBeLessThan(model.approxMB.webgpu);
   });
 });
 

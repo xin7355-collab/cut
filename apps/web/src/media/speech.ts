@@ -103,15 +103,28 @@ export interface AsrModel {
   label: string;
   /** Hugging Face 上的模型（transformers.js 官方轉好的 ONNX 版）。下架或改名時只改這裡。 */
   repo: string;
-  /** 大約下載量（MB），只用來事先提醒；實際大小以下載時顯示的為準。 */
-  approxMB: Record<AsrDevice, number>;
+  /**
+   * 下載量（MB），只用來事先提醒。數字照 CI 的模型檢查（npm run asr:check）實際查到的大小；
+   * 和實際差超過三成，檢查結果會提醒改。webgpuFp16：顯示晶片支援 fp16 時的下載量（只有 small 會換檔，見 asrDtypes）。
+   */
+  approxMB: { webgpu: number; wasm: number; webgpuFp16?: number };
 }
 
 export const ASR_MODELS: readonly AsrModel[] = [
-  { id: "tiny", label: "tiny：最快、最不準", repo: "onnx-community/whisper-tiny", approxMB: { webgpu: 90, wasm: 45 } },
-  { id: "base", label: "base：先試這個", repo: "onnx-community/whisper-base", approxMB: { webgpu: 160, wasm: 80 } },
-  { id: "small", label: "small：比較準，檔案很大", repo: "onnx-community/whisper-small", approxMB: { webgpu: 350, wasm: 250 } },
+  { id: "tiny", label: "tiny：最快、最不準", repo: "onnx-community/whisper-tiny", approxMB: { webgpu: 117, wasm: 42 } },
+  { id: "base", label: "base：先試這個", repo: "onnx-community/whisper-base", approxMB: { webgpu: 199, wasm: 76 } },
+  { id: "small", label: "small：比較準，檔案很大", repo: "onnx-community/whisper-small", approxMB: { webgpu: 561, webgpuFp16: 393, wasm: 240 } },
 ];
+
+/**
+ * 選單上顯示的大約下載量。「自動」先用顯示晶片，small 依支不支援 fp16 下載不同的檔，所以顯示範圍；
+ * 背景執行緒用不了顯示晶片時會改下載比較小的 CPU 版，寧可說多不說少。
+ */
+export function approxDownload(model: AsrModel, device: "auto" | "wasm"): string {
+  if (device === "wasm") return `約 ${model.approxMB.wasm} MB`;
+  const { webgpu, webgpuFp16 } = model.approxMB;
+  return webgpuFp16 ? `約 ${webgpuFp16}～${webgpu} MB` : `約 ${webgpu} MB`;
+}
 
 export function asrModel(id: string): AsrModel {
   return ASR_MODELS.find((model) => model.id === id) ?? ASR_MODELS[1]!;
