@@ -146,9 +146,14 @@ function tooLarge(maxBytes: number): ParseFailure {
   };
 }
 
+/** 檔名主幹：拿掉 Windows／macOS 不允許的字元（專案名稱常有「12/5」這種斜線），太長截斷，空的給預設名。 */
+export function safeFileStem(name: string): string {
+  return name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim().slice(0, 80) || "未命名影片";
+}
+
 /** 匯出檔名：沿用 Editkin 0.33「名稱（找回的舊版 年月日-時分）.editkin.json」的命名習慣，避免蓋掉電腦上的原檔。 */
 export function relayFileName(projectName: string, at: Date): string {
-  const safe = projectName.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim().slice(0, 80) || "未命名影片";
+  const safe = safeFileStem(projectName);
   const pad = (value: number) => String(value).padStart(2, "0");
   const stamp = `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}`;
   return `${safe}（接力 ${stamp}）${EDITKIN_FILE_SUFFIX}`;

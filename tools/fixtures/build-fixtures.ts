@@ -7,22 +7,16 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  EDITKIN_COLOR_MANAGEMENT, EDITKIN_DEFAULT_CAPTION_STYLE as DEFAULT_CAPTION_STYLE, EDITKIN_DEFAULT_COLOR as DEFAULT_COLOR,
+  EDITKIN_DEFAULT_TRANSFORM as DEFAULT_TRANSFORM, EDITKIN_DIRECTOR_SCHEMA,
+} from "@cut/project-adapter";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "tests", "fixtures");
 mkdirSync(root, { recursive: true });
 
-const DEFAULT_COLOR = {
-  brightness: 0, contrast: 1, saturation: 1, hue: 0, exposure: 0, temperature: 0, tint: 0,
-  whiteBalanceRed: 0, whiteBalanceGreen: 0, whiteBalanceBlue: 0, pivot: 0.5, shadows: 0, highlights: 0, blacks: 0, whites: 0,
-};
-const DEFAULT_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
-const DEFAULT_CAPTION_STYLE = {
-  presetId: "clean_caption", fontFamily: "Noto Sans TC", fontSize: 54, color: "#FFFFFF", outlineColor: "#000000", outlineWidth: 4,
-  alignment: 2, marginV: 72, bold: true, italic: false, shadow: 1, backgroundColor: "#00000000", letterSpacing: 0,
-  translationFontFamily: "Noto Sans TC", translationFontSize: 36, translationColor: "#DCE8FF", translationBold: true, translationItalic: false,
-};
 const UPDATED_AT = "2026-12-04T09:30:00.000Z";
 
 function clip(fps: number, id: string, assetId: string, trackId: string, startFrame: number, sourceFrame: number, durationFrames: number, extra: Record<string, Json> = {}) {
@@ -55,7 +49,7 @@ function baseProject(name: string, fps: number, width: number, height: number) {
     height,
     fps,
     editorialProfile: "travel",
-    colorManagement: { mode: "rec709", workingSpace: "ACEScct", outputTransform: "rec709_sdr", configId: "studio-config-v4.0.0_aces-v2.0_ocio-v2.5" },
+    colorManagement: { ...EDITKIN_COLOR_MANAGEMENT },
     assets: [] as Json[],
     compositions: [] as Json[],
     tracks: [] as Json[],
@@ -63,7 +57,7 @@ function baseProject(name: string, fps: number, width: number, height: number) {
     captionStyle: { ...DEFAULT_CAPTION_STYLE },
     motionTracks: [] as Json[],
     motionGraphics: [] as Json[],
-    director: { schema: "editkin.director-console/v1", reviewState: "draft", markers: [] as Json[], updatedAt: UPDATED_AT },
+    director: { schema: EDITKIN_DIRECTOR_SCHEMA, reviewState: "draft", markers: [] as Json[], updatedAt: UPDATED_AT },
     updatedAt: UPDATED_AT,
   };
 }

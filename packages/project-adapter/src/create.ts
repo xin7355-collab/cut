@@ -1,0 +1,138 @@
+import { EDITKIN_FORMATTING, LATEST_KNOWN_SCHEMA, serializeEditkin } from "./format";
+import type { JsonObject } from "./json";
+
+// Editkin 0.15 新專案、新片段的預設值。這些是「檔案格式的事實」（欄位名稱與預設數值），
+// 依公開原始碼的型別定義整理，不是它的程式碼；測試樣本（tools/fixtures）也用同一份，
+// 對照測試會用 Editkin 自己的 parseProject 確認手機建立的專案打得開。
+export const EDITKIN_DEFAULT_COLOR: JsonObject = {
+  brightness: 0, contrast: 1, saturation: 1, hue: 0, exposure: 0, temperature: 0, tint: 0,
+  whiteBalanceRed: 0, whiteBalanceGreen: 0, whiteBalanceBlue: 0, pivot: 0.5, shadows: 0, highlights: 0, blacks: 0, whites: 0,
+};
+export const EDITKIN_DEFAULT_TRANSFORM: JsonObject = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
+export const EDITKIN_DEFAULT_CAPTION_STYLE: JsonObject = {
+  presetId: "clean_caption", fontFamily: "Noto Sans TC", fontSize: 54, color: "#FFFFFF", outlineColor: "#000000", outlineWidth: 4,
+  alignment: 2, marginV: 72, bold: true, italic: false, shadow: 1, backgroundColor: "#00000000", letterSpacing: 0,
+  translationFontFamily: "Noto Sans TC", translationFontSize: 36, translationColor: "#DCE8FF", translationBold: true, translationItalic: false,
+};
+export const EDITKIN_COLOR_MANAGEMENT: JsonObject = {
+  mode: "rec709", workingSpace: "ACEScct", outputTransform: "rec709_sdr", configId: "studio-config-v4.0.0_aces-v2.0_ocio-v2.5",
+};
+export const EDITKIN_DIRECTOR_SCHEMA = "editkin.director-console/v1";
+
+/** 手機專案固定 30 fps：iPhone 60 fps 的影片也照樣能用，輸出時手機的編碼量少一半，比較不會熱到降速。 */
+export const PHONE_PROJECT_FPS = 30;
+
+/** 手機選進來的一支影片。寬高是轉正後畫面上看到的大小（直拍影片是 1080×1920，不是檔案裡的 1920×1080）。 */
+export interface PhoneMediaInfo {
+  name: string;
+  duration: number;
+  width: number | null;
+  height: number | null;
+}
+
+export interface PhoneProjectOptions {
+  name: string;
+  now?: Date;
+  /** 測試用：固定 id，產生的檔案才能逐字比對。 */
+  newId?: () => string;
+}
+
+export interface PhoneProject {
+  doc: JsonObject;
+  text: string;
+  /** 和輸入影片一一對應：第 i 支影片在專案裡的素材 id。 */
+  assetIds: string[];
+}
+
+/** 畫布跟第一支影片的方向走：直拍就做直式影片，不讓使用者先懂「解析度」才能開始。 */
+export function phoneCanvas(width: number | null, height: number | null): { width: number; height: number } {
+  if (!width || !height) return { width: 1920, height: 1080 };
+  if (Math.abs(width - height) / Math.max(width, height) < 0.02) return { width: 1080, height: 1080 };
+  return width > height ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 };
+}
+
+/** 一支影片在 30 fps 時間軸上能放幾格：無條件捨去，片段才不會比素材長（Editkin 會判定超出素材而拒收）。 */
+export function usableFrames(duration: number, fps = PHONE_PROJECT_FPS): number {
+  if (!Number.isFinite(duration) || duration <= 0) return 0;
+  return Math.floor(duration * fps + 1e-6);
+}
+
+/**
+ * 用手機裡的影片建立一份 Editkin 0.15（schemaVersion 8）專案：影片依選取順序接在主畫面軌，
+ * 聲音軌、字幕軌先留空。素材的 uri 只放檔名：手機拿不到完整路徑，之後在電腦上用 Editkin 開時再重新連結素材。
+ */
+export function createPhoneProject(media: readonly PhoneMediaInfo[], options: PhoneProjectOptions): PhoneProject {
+  const name = options.name.trim();
+  if (!name) throw new Error("專案名稱不能是空的。");
+  if (!media.length) throw new Error("至少要選一支影片。");
+  const fps = PHONE_PROJECT_FPS;
+  const newId = options.newId ?? (() => globalThis.crypto.randomUUID());
+  const updatedAt = (options.now ?? new Date()).toISOString();
+  const first = media[0]!;
+  const canvas = phoneCanvas(first.width, first.height);
+
+  const assets: JsonObject[] = [];
+  const clips: JsonObject[] = [];
+  const assetIds: string[] = [];
+  // 用整數格數累加位置：直接加秒數，加幾十段後浮點誤差會讓相鄰片段差 1e-15 秒而被判定重疊。
+  let startFrame = 0;
+  media.forEach((item, index) => {
+    const frames = usableFrames(item.duration, fps);
+    if (frames < 1) throw new Error(`第 ${index + 1} 支影片（${item.name}）太短，不到 1 格（1/${fps} 秒）。`);
+    const assetId = `asset-${newId()}`;
+    assetIds.push(assetId);
+    const asset: JsonObject = { id: assetId, name: item.name, kind: "video", uri: item.name, duration: item.duration };
+    if (item.width && item.height) {
+      asset.width = item.width;
+      asset.height = item.height;
+    }
+    assets.push(asset);
+    clips.push({
+      id: `clip-${newId()}`,
+      assetId,
+      trackId: "video-main",
+      timelineStart: startFrame / fps,
+      sourceStart: 0,
+      duration: frames / fps,
+      volume: 1,
+      transform: { ...EDITKIN_DEFAULT_TRANSFORM },
+      color: { ...EDITKIN_DEFAULT_COLOR },
+      keyframes: [],
+      layer: { enabled: true, blendMode: "normal", role: "content" },
+      expressions: {},
+    });
+    startFrame += frames;
+  });
+
+  const doc: JsonObject = {
+    schemaVersion: LATEST_KNOWN_SCHEMA,
+    revision: 0,
+    id: `project-${newId()}`,
+    name,
+    width: canvas.width,
+    height: canvas.height,
+    fps,
+    editorialProfile: "auto",
+    colorManagement: { ...EDITKIN_COLOR_MANAGEMENT },
+    assets,
+    compositions: [],
+    tracks: [
+      { id: "video-main", name: "主畫面", kind: "video", locked: false, muted: false, clips },
+      { id: "audio-main", name: "聲音", kind: "audio", locked: false, muted: false, clips: [] },
+      { id: "caption-main", name: "字幕", kind: "caption", locked: false, muted: false, clips: [] },
+    ],
+    captions: [],
+    captionStyle: { ...EDITKIN_DEFAULT_CAPTION_STYLE },
+    motionTracks: [],
+    motionGraphics: [],
+    director: { schema: EDITKIN_DIRECTOR_SCHEMA, reviewState: "draft", markers: [], updatedAt },
+    updatedAt,
+  };
+  return { doc, text: serializeEditkin(doc, EDITKIN_FORMATTING), assetIds };
+}
+
+/** 預設專案名稱：「手機剪輯 12/5 14:30」。用本地時間，使用者在清單裡才認得出是哪一次。 */
+export function defaultPhoneProjectName(now: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `手機剪輯 ${now.getMonth() + 1}/${now.getDate()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}

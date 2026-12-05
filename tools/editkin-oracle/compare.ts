@@ -3,7 +3,7 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { asObjects, EDITKIN_FORMATTING, isObject, parseEditkinText, serializeEditkin, type JsonObject } from "@cut/project-adapter";
+import { asObjects, createPhoneProject, EDITKIN_FORMATTING, isObject, parseEditkinText, serializeEditkin, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import { applyEdit, EditError, type EditCommand } from "@cut/editor-core";
 
@@ -107,11 +107,22 @@ function busyPenghu(): JsonObject {
   };
 }
 
+/** 手機「用影片建立」的專案：確認 Editkin 打得開，而且之後的剪輯兩邊結果相同。id 與時間固定，報告才能重現。 */
+function phoneMade(): JsonObject {
+  let next = 0;
+  return createPhoneProject([
+    { name: "IMG_0201.MOV", duration: 4.27, width: 1080, height: 1920 },
+    { name: "IMG_0202.MOV", duration: 7.5, width: 1080, height: 1920 },
+    { name: "IMG_0203.MP4", duration: 3.03, width: 1920, height: 1080 },
+  ], { name: "手機剪輯 12/5 14:30", now: new Date("2026-12-05T06:30:00.000Z"), newId: () => `p${++next}` }).doc;
+}
+
 const BASES: Record<string, () => JsonObject> = {
   "penghu-trip": () => fixture("penghu-trip"),
   "penghu-busy": busyPenghu,
   "vertical-23976": () => fixture("vertical-23976"),
   advanced: () => fixture("advanced"),
+  "phone-made": phoneMade,
 };
 
 // ───────────── 執行一步 ─────────────
