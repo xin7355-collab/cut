@@ -27,6 +27,23 @@ describe("buildView", () => {
     expect(toFrame(project.tracks[0]!.clips[1]!.start, project.fps)).toBe(241);
     expect(project.assetById.get("asset-b")?.fileName).toBe("B 002.mp4");
   });
+
+  it("片段位置：照原值；缺的、不是數字、縮放不大於 0、不透明度超出 0～1 的用 Editkin 預設（畫面不會整個不見）", () => {
+    const result = parseEditkinText(fixtureText("penghu-trip.editkin.json"));
+    if (!result.ok) throw new Error(result.message);
+    const transforms = [{ x: 12.5, y: -40, scale: 1.78, rotation: 90, opacity: 0.5 }, { x: "1", scale: 0, opacity: 1.5 }, null];
+    const doc = {
+      ...result.doc,
+      tracks: (result.doc.tracks as Record<string, unknown>[]).map((track, index) => index ? track : {
+        ...track, clips: (track.clips as Record<string, unknown>[]).map((clip, at) => ({ ...clip, transform: transforms[at] })),
+      }),
+    } as typeof result.doc;
+    expect(buildView(doc).tracks[0]!.clips.map((clip) => clip.transform)).toEqual([
+      { x: 12.5, y: -40, scale: 1.78, rotation: 90, opacity: 0.5 },
+      { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 },
+      { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 },
+    ]);
+  });
 });
 
 describe("time", () => {

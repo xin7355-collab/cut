@@ -22,6 +22,18 @@ export interface TransitionView {
   duration: number;
 }
 
+/**
+ * 片段的平面位置（Editkin 的 Transform2D）：x、y 是專案畫布的像素（0 = 置中），scale 以畫布中心縮放，
+ * rotation 是順時針的度數，opacity 是不透明度。缺的或不合法的值用 Editkin 的預設（置中、原大小、不旋轉、不透明），畫面才不會整個不見。
+ */
+export interface TransformView {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  opacity: number;
+}
+
 export interface ClipView {
   id: string;
   assetId: string;
@@ -37,6 +49,7 @@ export interface ClipView {
   transitionOut: TransitionView | null;
   /** 調色值（Editkin 的 ColorAdjustments，只收數字）；片段沒有調色資料是 null。缺的值由使用的一方照 Editkin 補預設。 */
   color: Readonly<Record<string, number>> | null;
+  transform: TransformView;
   analysis: ClipAnalysis;
 }
 
@@ -145,6 +158,17 @@ function colorOf(value: unknown): Readonly<Record<string, number>> | null {
   return Object.fromEntries(entries);
 }
 
+const NEUTRAL_TRANSFORM: Readonly<TransformView> = Object.freeze({ x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 });
+
+function transformOf(value: unknown): TransformView {
+  const source = isObject(value) ? value : {};
+  const pick = (key: keyof TransformView, valid: (value: number) => boolean = () => true) => {
+    const item = source[key];
+    return isFiniteNumber(item) && valid(item) ? item : NEUTRAL_TRANSFORM[key];
+  };
+  return { x: pick("x"), y: pick("y"), scale: pick("scale", (value) => value > 0), rotation: pick("rotation"), opacity: pick("opacity", (value) => value >= 0 && value <= 1) };
+}
+
 /** 和剪輯核心同一個判斷（isObject）：不是物件的值不算轉場。 */
 function transitionOf(value: unknown): TransitionView | null {
   if (!isObject(value)) return null;
@@ -195,6 +219,7 @@ export function buildView(doc: JsonObject): ProjectView {
         transitionIn: transitionOf(creative?.transitionIn),
         transitionOut: transitionOf(creative?.transitionOut),
         color: colorOf(clip.color),
+        transform: transformOf(clip.transform),
         analysis: analyzeClip(doc, trackIndex, clipIndex),
       };
     }),

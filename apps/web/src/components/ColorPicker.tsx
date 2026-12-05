@@ -1,11 +1,10 @@
-import { useLayoutEffect, useState } from "react";
 import { NEUTRAL_COLOR, type ColorKey, type ColorPatch } from "@cut/editor-core";
 import type { ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { FILTER_KEYS, FILTER_PRESETS, filterOf, filterPatch } from "../media/color";
-import { mainVideoTrack } from "../media/plan";
+import { isAnimated, mainVideoTrack } from "../media/plan";
 import { toast } from "../lib/toast";
-import { Button, Help, panelSelectClass, useNativeChange } from "./ui";
+import { Button, Help, panelSelectClass, RangeSlider } from "./ui";
 
 interface Slider {
   key: ColorKey;
@@ -31,46 +30,14 @@ const SLIDERS: readonly Slider[] = [
 
 const WHITE_BALANCE: readonly ColorKey[] = ["whiteBalanceRed", "whiteBalanceGreen", "whiteBalanceBlue"];
 
-/** 有關鍵影格或表達式動畫的片段：Editkin 的調色跟著動畫走，手機改了會和電腦版不一致。 */
-function animated(clip: ClipView): boolean {
-  return clip.analysis.blockers.some((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
-}
-
 function colorable(clip: ClipView): boolean {
-  return clip.analysis.canMove && !animated(clip);
+  return clip.analysis.canMove && !isAnimated(clip);
 }
 
 function display(value: number, slider: Slider): string {
   if (slider.ratio) return `×${value.toFixed(2)}`;
   const text = value.toFixed(2);
   return value > 0 ? `+${text}` : text === "-0.00" ? "0.00" : text;
-}
-
-function ColorSlider({ slider, value, disabled, onCommit }: { slider: Slider; value: number; disabled: boolean; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState(value);
-  useLayoutEffect(() => setDraft(value), [value]);
-  // 放開手指才送出（change），拖動中只更新數字：每動一下就存一次，復原紀錄會塞滿。
-  const ref = useNativeChange<HTMLInputElement>((text) => onCommit(Number(Number(text).toFixed(4))));
-  // 範圍從 step 的整數倍開始，才調得回剛好 0（或 1）；電腦版的值超出手機範圍時把範圍放寬到包含它。
-  const min = Math.min(slider.min, Math.floor(value / slider.step) * slider.step);
-  const max = Math.max(slider.max, Math.ceil(value / slider.step) * slider.step);
-  return (
-    <label className="block text-sm">
-      <span className="flex justify-between text-slate-300"><span>{slider.label}</span><span className="tabular-nums">{display(draft, slider)}</span></span>
-      <input
-        ref={ref}
-        type="range"
-        min={Number(min.toFixed(4))}
-        max={Number(max.toFixed(4))}
-        step={slider.step}
-        value={draft}
-        disabled={disabled}
-        onChange={(event) => setDraft(Number(event.target.value))}
-        className="w-full accent-amber-400"
-        aria-label={slider.label}
-      />
-    </label>
-  );
 }
 
 /**
@@ -119,7 +86,7 @@ export function ColorPicker({ controller, view, clip }: { controller: SessionCon
         {current === "custom" ? <option value="custom" disabled>自訂（微調過）</option> : null}
       </select>
       {disabled ? (
-        <p className="text-xs text-slate-400">{animated(clip) ? "這段有動畫，調色會跟著動畫變：請在電腦上用 Editkin 調。" : "這段鎖住了，不能調色。"}</p>
+        <p className="text-xs text-slate-400">{isAnimated(clip) ? "這段有動畫，調色會跟著動畫變：請在電腦上用 Editkin 調。" : "這段鎖住了，不能調色。"}</p>
       ) : null}
       {whiteBalance ? <p className="text-xs text-slate-400">這段有電腦版的白平衡校色：手機上不能改，換濾鏡也會保留。</p> : null}
       <details className="group rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="color-adjust">
@@ -130,10 +97,14 @@ export function ColorPicker({ controller, view, clip }: { controller: SessionCon
         </summary>
         <div className="space-y-3 pb-3">
           {SLIDERS.map((slider) => (
-            <ColorSlider
+            <RangeSlider
               key={slider.key}
-              slider={slider}
+              label={slider.label}
               value={value(slider.key)}
+              min={slider.min}
+              max={slider.max}
+              step={slider.step}
+              format={(item) => display(item, slider)}
               disabled={disabled}
               onCommit={(next) => {
                 if (Math.abs(next - value(slider.key)) > 1e-9) setColor(`調色：${slider.label.replace(/（.*）/, "")}`, { [slider.key]: next });

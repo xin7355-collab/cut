@@ -12,6 +12,7 @@ import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } fro
 import { ImageError, rasterizeImage, releaseCanvas } from "./image";
 import type { LinkedMedia } from "./library";
 import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment, type VisualSegment } from "./plan";
+import { placementOf, type Size } from "./placement";
 import { containRect, frameEffectAt, NO_EFFECT, type FrameEffect, type Rect } from "./transitions";
 
 /** 給使用者看的輸出錯誤（訊息裡有可以怎麼做）。 */
@@ -264,23 +265,24 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
         ctx.fillRect(0, 0, size.width, size.height);
         const segment = current >= 0 ? plan.video[current]! : null;
         const effect = segment ? frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start) : NO_EFFECT;
+        const look: Look = { effect, transform: segment?.transform, size, project: plan };
         if (still) {
           const image = still;
-          drawWithEffect(ctx, size, effect, image.content, () => ctx.drawImage(image.canvas, 0, 0));
+          drawPlaced(ctx, look, image.content, () => ctx.drawImage(image.canvas, 0, 0));
         } else if (frames) {
           // 全黑的那幾格（淡出淡入的轉場點）也要把這一格取出來關掉，下一格才對得上。
           const { value } = await frames.next();
           if (value) {
             // 依影片的旋轉資訊轉正、等比例縮放置中；比例不同時上下或左右留黑邊。
             const content = containRect(value.displayWidth, value.displayHeight, size);
-            if (segment?.grade && effect.alpha > 0) {
-              // 濾鏡只套在畫面內容上（和 Editkin 一樣先調色再放進畫面），黑邊維持全黑；轉場效果套在調好色的畫面上。
+            if (segment?.grade && effect.alpha > 0 && (segment.transform?.opacity ?? 1) > 0) {
+              // 濾鏡只套在畫面內容上（和 Editkin 一樣先調色再放進畫面），黑邊維持全黑；位置與轉場效果套在調好色的畫面上。
               const layer = graderFor().begin(Math.max(1, Math.round(content.width)), Math.max(1, Math.round(content.height)));
               value.drawWithFit(layer, { fit: "fill" });
               const graded = graderFor().finish(segment.grade);
-              drawWithEffect(ctx, size, effect, content, () => ctx.drawImage(graded, content.x, content.y, content.width, content.height));
+              drawPlaced(ctx, look, content, () => ctx.drawImage(graded, content.x, content.y, content.width, content.height));
             } else {
-              drawWithEffect(ctx, size, effect, content, () => value.drawWithFit(ctx, { fit: "contain" }));
+              drawPlaced(ctx, look, content, () => value.drawWithFit(ctx, { fit: "contain" }));
             }
             value.close();
           }
@@ -359,22 +361,30 @@ function gradeStill(canvas: HTMLCanvasElement, content: Rect, grade: ColorValues
   canvas.getContext("2d")!.drawImage(graded, 0, 0, width, height, left, top, width, height);
 }
 
+/** 這一格的畫法：轉場效果、片段的位置（專案像素）、輸出畫布大小，以及專案畫布大小（換算位置用）。 */
+interface Look {
+  effect: FrameEffect;
+  transform: VisualSegment["transform"];
+  size: Size;
+  project: Size;
+}
+
 /**
- * 套著轉場效果畫一格（底下已經塗黑）。照 Editkin 的做法：片段畫面以輸出畫面中心縮放、水平位移，
- * 不透明度讓它在黑底上淡出淡入；閃白是把畫面內容（不含黑邊）的 RGB 加亮，再跟著不透明度一起變淡。
+ * 照片段的位置與轉場效果畫一格（底下已經塗黑）。照 Editkin 的做法（placement.ts）：片段畫面以輸出畫面中心縮放、
+ * 順時針旋轉、位移，不透明度讓它在黑底上淡出淡入；閃白是把畫面內容（不含黑邊）的 RGB 加亮，再跟著不透明度一起變淡。
  */
-function drawWithEffect(ctx: CanvasRenderingContext2D, size: { width: number; height: number }, effect: FrameEffect, content: Rect, draw: () => void): void {
-  if (effect === NO_EFFECT) {
+function drawPlaced(ctx: CanvasRenderingContext2D, look: Look, content: Rect, draw: () => void): void {
+  const placement = placementOf(look.effect, look.transform, look.size, look.project);
+  if (!placement) {
     draw();
     return;
   }
-  if (effect.alpha <= 0) return;
+  if (placement.alpha <= 0) return;
+  const { effect } = look;
   ctx.save();
   try {
-    ctx.globalAlpha = effect.alpha;
-    const cx = size.width / 2;
-    const cy = size.height / 2;
-    ctx.setTransform(effect.scale, 0, 0, effect.scale, cx - cx * effect.scale + effect.offsetX * size.width, cy - cy * effect.scale);
+    ctx.globalAlpha = placement.alpha;
+    ctx.setTransform(placement.a, placement.b, placement.c, placement.d, placement.e, placement.f);
     draw();
     if (effect.flash > 0) {
       // lighter = 把顏色加上去（不是蓋上一層白）：暗的地方也會變亮，和 Editkin 的加亮一樣。

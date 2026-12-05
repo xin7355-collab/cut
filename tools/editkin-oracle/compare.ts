@@ -9,8 +9,8 @@ import {
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import {
-  applyEdit, COLOR_KEYS, COLOR_RANGES, EditError, NEUTRAL_COLOR, type AssetInput, type ClipInput, type ColorPatch, type CreativePatch, type EditCommand,
-  type TransitionInput,
+  applyEdit, COLOR_KEYS, COLOR_RANGES, EditError, NEUTRAL_COLOR, TRANSFORM_KEYS, type AssetInput, type ClipInput, type ColorPatch, type CreativePatch,
+  type EditCommand, type TransformPatch, type TransitionInput,
 } from "@cut/editor-core";
 
 const editkinDir = process.env.ORACLE_EDITKIN_DIR;
@@ -263,6 +263,8 @@ function transitionBetween(left: string, right: string, transition: TransitionIn
 
 const creativeOf = (clipId: string, patch: CreativePatch): EditCommand => ({ type: "set_clip_creative", clipId, patch });
 const colorOf = (clipId: string, patch: ColorPatch): EditCommand => ({ type: "set_clip_color", clipId, patch });
+const placeOf = (clipId: string, patch: TransformPatch): EditCommand => ({ type: "update_clip_transform", clipId, patch });
+const resolution = (width: number, height: number): EditCommand => ({ type: "set_project_resolution", width, height });
 
 interface Scenario {
   name: string;
@@ -428,6 +430,33 @@ const SCENARIOS: Scenario[] = [
   { name: "調色：批次裡有一個超出範圍，整批不生效", base: "phone-made", commands: [{ type: "batch", label: "套用到全部片段", commands: [colorOf("clip-p2", { saturation: 0 }), colorOf("clip-p4", { hue: 200 })] }], expect: "both-refuse" },
   { name: "鎖定軌不在手機調色", base: "advanced", commands: [colorOf("clip-locked", { saturation: 0 })], expect: "ours-stricter" },
   { name: "有關鍵影格的片段不在手機調色", base: "advanced", commands: [colorOf("clip-animated", { saturation: 0 })], expect: "ours-stricter" },
+  // 位置與大小（update_clip_transform）、畫面比例（set_project_resolution）。手機專案是 1080×1920，三支影片接在主軌。
+  { name: "位置：放大 1.78 倍、往左移", base: "phone-made", commands: [placeOf("clip-p4", { scale: 1.78, x: -120.5 })], expect: "same" },
+  { name: "位置：轉 90 度、半透明，再改回原樣", base: "phone-made", commands: [placeOf("clip-p2", { rotation: 90, opacity: 0.5 }), placeOf("clip-p2", { rotation: 0, opacity: 1 })], expect: "same" },
+  {
+    name: "位置：套用到全部片段（一次復原）", base: "phone-made", expect: "same", commands: [{
+      type: "batch", label: "全部填滿畫面", commands: ["clip-p2", "clip-p4", "clip-p6"].map((clipId) => placeOf(clipId, { scale: 3.160494, x: 0, y: 0 })),
+    }],
+  },
+  { name: "位置：有轉場的片段，轉場不動", base: "penghu-busy", commands: [placeOf("clip-boat", { y: -48, scale: 1.2 })], expect: "same" },
+  { name: "位置：聲音片段（Editkin 也收，只是看不到）", base: "penghu-trip", commands: [placeOf("clip-music", { x: 10 })], expect: "same" },
+  { name: "位置：子圖層（Editkin 輸出時會疊上父圖層的位置）", base: "advanced", commands: [placeOf("clip-logo", { scale: 0.5 })], expect: "same" },
+  { name: "位置：縮放 0", base: "phone-made", commands: [placeOf("clip-p2", { scale: 0 })], expect: "both-refuse" },
+  { name: "位置：不透明度超過 1", base: "phone-made", commands: [placeOf("clip-p2", { opacity: 1.2 })], expect: "both-refuse" },
+  { name: "位置：不是數字", base: "phone-made", commands: [placeOf("clip-p2", { rotation: Number.NaN })], expect: "both-refuse" },
+  { name: "鎖定軌不在手機改位置", base: "advanced", commands: [placeOf("clip-locked", { scale: 2 })], expect: "ours-stricter" },
+  { name: "有關鍵影格的片段不在手機改位置", base: "advanced", commands: [placeOf("clip-animated", { x: 20 })], expect: "ours-stricter" },
+  { name: "畫面比例：直式改橫式 16:9", base: "phone-made", commands: [resolution(1920, 1080)], expect: "same" },
+  { name: "畫面比例：改方形，再改回直式", base: "phone-made", commands: [resolution(1080, 1080), resolution(1080, 1920)], expect: "same" },
+  { name: "畫面比例：動態圖卡跟著放大（橫式改直式）", base: "penghu-busy", commands: [resolution(1080, 1920)], expect: "same" },
+  { name: "畫面比例：動態圖卡跟著縮小（1080p 改 720p）", base: "penghu-busy", commands: [resolution(1280, 720)], expect: "same" },
+  {
+    name: "畫面比例：改直式後全部填滿（一次復原）", base: "penghu-trip", expect: "same", commands: [{
+      type: "batch", label: "畫面比例", commands: [resolution(1080, 1920), placeOf("clip-beach", { scale: 3.160494 }), placeOf("clip-boat", { scale: 3.160494 })],
+    }],
+  },
+  { name: "畫面比例：寬高不是整數", base: "phone-made", commands: [resolution(1080.5, 1920)], expect: "both-refuse" },
+  { name: "畫面比例：寬度 0", base: "phone-made", commands: [resolution(0, 1080)], expect: "both-refuse" },
 ];
 
 // ───────────── 隨機情境 ─────────────
@@ -483,7 +512,7 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
   ])();
 
   const roll = random();
-  if (clips.length && roll < 0.66) {
+  if (clips.length && roll < 0.62) {
     const { clip, siblings } = pick(clips);
     const clipId = clip.id as string;
     const startTime = clip.timelineStart as number;
@@ -526,7 +555,7 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
     };
   }
 
-  if (clips.length && roll < 0.74) {
+  if (clips.length && roll < 0.69) {
     // 自動剪掉空白：1～3 段要保留的範圍，偶爾故意給超出片段、負數、重複點或錯的 id，確認兩邊拒絕的情況一致。
     const { clip } = pick(clips);
     const clipId = clip.id as string;
@@ -539,7 +568,7 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
     return { type: "smart_cut_clip", clipId, keepRanges, segmentIds };
   }
 
-  if (roll < 0.80) {
+  if (roll < 0.75) {
     // 加影片／照片／音樂：多半接在某一軌最後（介面的做法），偶爾故意重疊、超過素材、放錯軌、用不存在的素材或軌道。
     const tracks = asObjects(doc.tracks);
     const trackId = random() < 0.95 && tracks.length ? (pick(tracks).id as string) : "track-missing";
@@ -559,7 +588,7 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
     return importAndAdd(kind, assetDuration, trackId, timelineStart, duration, extra, id);
   }
 
-  if (clips.length && roll < 0.86) {
+  if (clips.length && roll < 0.81) {
     // 轉場：多半是介面的做法（相鄰兩段一起加或一起拿掉），偶爾故意給不相鄰、太長、不到 1 格、空白樣式或不存在的片段。
     const { clip, siblings } = pick(clips);
     const clipId = random() < 0.97 ? (clip.id as string) : "clip-missing";
@@ -580,7 +609,32 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
     return creativeOf(clipId, patch);
   }
 
-  if (clips.length && roll < 0.91) {
+  if (clips.length && roll < 0.86) {
+    // 位置與大小：多半是介面的值（填滿畫面的倍數、轉 90 度、半透明），偶爾給 0、負數、超過 1 的不透明度、不是數字，或不存在的片段。
+    const { clip } = pick(clips);
+    const clipId = random() < 0.97 ? (clip.id as string) : "clip-missing";
+    const patch: TransformPatch = {};
+    for (let count = int(1, 3); count > 0; count -= 1) {
+      const key = pick(TRANSFORM_KEYS);
+      if (key === "scale") patch.scale = pick([() => 0.1 + random() * 3, () => 1, () => 1.78, () => 3.160494, () => 0, () => -0.5, () => Number.NaN])();
+      else if (key === "opacity") patch.opacity = pick([() => random(), () => 0, () => 1, () => 1.2, () => -0.1])();
+      else if (key === "rotation") patch.rotation = pick([() => random() * 720 - 360, () => 90, () => -90, () => 0, () => Number.POSITIVE_INFINITY])();
+      else patch[key] = pick([() => random() * 2000 - 1000, () => 0, () => int(-540, 540), () => Number.NaN])();
+    }
+    if (random() < 0.4) {
+      const siblings = asObjects(asObjects(doc.tracks).find((item) => asObjects(item.clips).includes(clip))?.clips);
+      return { type: "batch", label: "套用到全部片段", commands: siblings.map((item) => placeOf(item.id as string, patch)) };
+    }
+    return placeOf(clipId, patch);
+  }
+
+  if (roll < 0.88) {
+    // 畫面比例：介面的五種＋720p、4K，偶爾故意給不是整數、0 或負數。
+    const [width, height] = pick<readonly [number, number]>([[1920, 1080], [1080, 1920], [1080, 1080], [1080, 1350], [1440, 1080], [1280, 720], [3840, 2160], [1080.5, 1920], [0, 1080], [1080, -1920]]);
+    return resolution(width, height);
+  }
+
+  if (clips.length && roll < 0.93) {
     // 濾鏡／調色：多半是範圍內的值（介面的做法），偶爾給剛好在邊界、超出一點、不是數字，或不存在的片段。
     const { clip } = pick(clips);
     const clipId = random() < 0.97 ? (clip.id as string) : "clip-missing";

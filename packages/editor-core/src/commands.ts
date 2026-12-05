@@ -64,6 +64,17 @@ export type ColorValues = Record<ColorKey, number>;
 /** set_clip_color 的修改：只寫要改的值，沒寫的不動（和 Editkin 一樣是合併，不是整組換掉）。 */
 export type ColorPatch = Partial<ColorValues>;
 
+/**
+ * Editkin 0.15 片段的平面位置（Transform2D）。輸出時片段先等比例縮放、置中放進畫布（比例不同時留黑邊），
+ * 再以畫布中心縮放 scale 倍、順時針轉 rotation 度，最後移動 x、y（專案畫布的像素，往右、往下是正）；opacity 是不透明度 0～1。
+ */
+export const TRANSFORM_KEYS = ["x", "y", "scale", "rotation", "opacity"] as const;
+export type TransformKey = (typeof TRANSFORM_KEYS)[number];
+export type TransformValues = Record<TransformKey, number>;
+
+/** update_clip_transform 的修改：只寫要改的值，沒寫的不動（和 Editkin 一樣是合併）。 */
+export type TransformPatch = Partial<TransformValues>;
+
 export interface CaptionStylePatch {
   fontFamily?: string;
   fontSize?: number;
@@ -95,6 +106,8 @@ export type EditCommand =
   | { type: "add_clip"; clip: ClipInput }
   | { type: "set_clip_creative"; clipId: string; patch: CreativePatch }
   | { type: "set_clip_color"; clipId: string; patch: ColorPatch }
+  | { type: "update_clip_transform"; clipId: string; patch: TransformPatch }
+  | { type: "set_project_resolution"; width: number; height: number }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
   | { type: "delete_caption"; captionId: string }
@@ -114,6 +127,8 @@ const LABELS: Record<EditCommand["type"], string> = {
   add_clip: "加入片段",
   set_clip_creative: "轉場",
   set_clip_color: "調色",
+  update_clip_transform: "位置與大小",
+  set_project_resolution: "畫面比例",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
   delete_caption: "刪除字幕",

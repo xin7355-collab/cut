@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { NEUTRAL_COLOR, type ColorValues } from "@cut/editor-core";
 import { createGrade, filterPatch, FILTER_PRESETS } from "../src/media/color";
 import { clipButtons, expect, expectNoHorizontalOverflow, seekSeconds } from "./helpers";
-import { cropRgb, downloadVideo, exportVideo, makePhoto, makeVideo, probe, test, type Area } from "./media";
+import { areaColor, downloadVideo, exportVideo, makePhoto, makeVideo, probe, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
 
@@ -11,19 +11,6 @@ const gradeWith = (patch: Partial<ColorValues>): ColorValues => ({ ...NEUTRAL_CO
 /** 手機的調色公式算出來的顏色（四捨五入到整數色階）。 */
 const expected = (grade: ColorValues, [red, green, blue]: Rgb): Rgb => createGrade(grade)(red, green, blue).map(Math.round) as Rgb;
 const distance = (a: Rgb, b: Rgb) => Math.max(...a.map((value, index) => Math.abs(value - b[index]!)));
-
-/** 輸出影片某一秒、某個區域的平均顏色。 */
-function areaColor(file: string, seconds: number, area: Area): Rgb {
-  const raw = cropRgb(file, seconds, area);
-  const sum: Rgb = [0, 0, 0];
-  for (let index = 0; index + 2 < raw.length; index += 3) {
-    sum[0] += raw[index]!;
-    sum[1] += raw[index + 1]!;
-    sum[2] += raw[index + 2]!;
-  }
-  const pixels = Math.max(1, raw.length / 3);
-  return sum.map((value) => Math.round(value / pixels)) as Rgb;
-}
 
 /** 預覽：套了濾鏡的畫布中間那一點，和底下（已經透明的）影片或照片原本的顏色。純色素材，哪一點都一樣。 */
 async function previewColors(page: Page): Promise<{ graded: Rgb; raw: Rgb }> {

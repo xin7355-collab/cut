@@ -6,6 +6,7 @@ import { FrameGrader } from "../media/colorGl";
 import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
 import { musicSegments, segmentIndexAt, sourceTimeAt, visualSegments, type Segment, type VisualSegment } from "../media/plan";
 import { PreviewMusic } from "../media/previewMusic";
+import { cssPlacementOf } from "../media/placement";
 import { containRect, frameEffectAt, NO_EFFECT } from "../media/transitions";
 import { useCaptionFonts } from "../media/useCaptionFonts";
 import { toast } from "../lib/toast";
@@ -52,7 +53,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   const musicElement = useRef<HTMLAudioElement>(null);
   const musicPlayer = useRef<PreviewMusic | null>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  /** 影片和照片外面那一層：轉場的淡出淡入、縮放、位移套在這層。 */
+  /** 影片和照片外面那一層：片段的位置（縮放、旋轉、位移、不透明度）與轉場效果套在這層。 */
   const layer = useRef<HTMLDivElement>(null);
   const flash = useRef<HTMLDivElement>(null);
   const photo = useRef<HTMLImageElement>(null);
@@ -175,21 +176,22 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   }, []);
 
   /**
-   * 套上播放頭那一格的轉場效果（和輸出同一套公式：transitions.ts）。播放中每一格都直接改樣式，
-   * 不經過 React 重畫：轉場只有零點幾秒，跟著 66 毫秒一次的播放頭更新會一頓一頓的。
+   * 套上播放頭那一格的位置（縮放、旋轉、位移、不透明度）與轉場效果（和輸出同一套公式：placement.ts、transitions.ts）。
+   * 播放中每一格都直接改樣式，不經過 React 重畫：轉場只有零點幾秒，跟著 66 毫秒一次的播放頭更新會一頓一頓的。
    */
   const paint = useCallback((time: number) => {
     paintGrade(time);
     const target = layer.current;
     const glow = flash.current;
     if (!target || !glow) return;
-    const { segments: list, box: size } = latest.current;
+    const { segments: list, box: size, view: project } = latest.current;
     const index = segmentIndexAt(list, time);
     const segment: VisualSegment | null = index >= 0 ? list[index]! : null;
     const effect = segment ? frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start) : NO_EFFECT;
-    target.style.opacity = effect.alpha === 1 ? "" : String(effect.alpha);
-    target.style.transform = effect.scale === 1 && effect.offsetX === 0 ? "" : `translateX(${effect.offsetX * 100}%) scale(${effect.scale})`;
-    target.dataset.alpha = effect.alpha.toFixed(3);
+    const placed = cssPlacementOf(effect, segment?.transform, project);
+    target.style.opacity = placed.opacity === 1 ? "" : String(placed.opacity);
+    target.style.transform = placed.transform;
+    target.dataset.alpha = placed.opacity.toFixed(3);
     target.dataset.flash = effect.flash.toFixed(3);
     if (effect.flash <= 0) {
       glow.style.display = "none";
@@ -417,7 +419,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       {/* 量寬度的元素不能有內距：clientWidth 會把內距算進去，畫面就會超出卡片。 */}
       <div ref={wrapper}>
       <div className="relative mx-auto overflow-hidden rounded-xl bg-black" style={{ width: box.width || "100%", height: box.height || undefined, aspectRatio: box.width ? undefined : `${view.width} / ${view.height}` }}>
-        {/* isolation：閃白的「加亮」只和這一層的畫面混合，不會加到外面的黑底或字幕上。 */}
+        {/* isolation：閃白的「加亮」只和這一層的畫面混合，不會加到外面的黑底或字幕上。片段的位置與轉場效果套在這一層（paint）。 */}
         <div ref={layer} className="absolute inset-0 [isolation:isolate]" data-testid="preview-layer">
           <video
             ref={video}

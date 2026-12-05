@@ -3,8 +3,8 @@ import {
   validateEditable, type ClipAnalysis, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import {
-  COLOR_KEYS, EditError, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type ColorKey, type ColorPatch,
-  type ColorValues, type CreativePatch, type EditCommand, type KeepRange,
+  COLOR_KEYS, EditError, TRANSFORM_KEYS, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type ColorKey,
+  type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
 } from "./commands";
 
 /** Editkin 0.15 的時間容差（fastCommands.ts／timelineCommands.ts 的 EPSILON）。 */
@@ -93,6 +93,10 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   set_clip_creative: "full",
   // Editkin 的快速路徑（applyFastClipProperty）：只換片段的調色值，不整理轉場。
   set_clip_color: "none",
+  // 和調色同一條快速路徑：只換片段的位置值。
+  update_clip_transform: "none",
+  // Editkin 沒有快速路徑：走完整路徑整理轉場（軌道沒有被換掉，實際上不會改到轉場）。
+  set_project_resolution: "full",
   add_caption: "none",
   update_caption: "none",
   delete_caption: "none",
@@ -137,6 +141,10 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
       return { doc: setClipCreative(doc, command.clipId, command.patch), command };
     case "set_clip_color":
       return { doc: setClipColor(doc, command.clipId, command.patch), command };
+    case "update_clip_transform":
+      return { doc: updateClipTransform(doc, command.clipId, command.patch), command };
+    case "set_project_resolution":
+      return { doc: setProjectResolution(doc, command.width, command.height), command };
     case "add_caption": {
       const caption = { ...command.caption, id: command.caption.id ?? idFactory("caption") };
       return { doc: addCaption(doc, caption), command: { type: "add_caption", caption } };
@@ -571,7 +579,6 @@ function importAsset(doc: JsonObject, input: AssetInput): JsonObject {
 const PLAIN_CLIP_KEYS: ReadonlySet<string> = new Set([
   "id", "assetId", "trackId", "timelineStart", "sourceStart", "duration", "volume", "transform", "color", "keyframes", "layer", "expressions",
 ]);
-const TRANSFORM_KEYS = ["x", "y", "scale", "rotation", "opacity"] as const;
 
 /**
  * Editkin 0.15 片段調色值的合法範圍（projectValidation.ts validateClipForTrack）。
@@ -646,6 +653,108 @@ export function colorProblem(color: JsonValue | undefined): string | null {
   return unknown ? `不認識的調色欄位：${unknown}` : null;
 }
 
+// ───────────── 位置與畫面比例 ─────────────
+
+/** Editkin 0.15 的預設位置（types.ts DEFAULT_TRANSFORM）：置中、原大小、不旋轉、不透明。 */
+export const NEUTRAL_TRANSFORM: Readonly<TransformValues> = Object.freeze({ x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 });
+
+const TRANSFORM_LABELS: Readonly<Record<TransformKey, string>> = { x: "左右位置", y: "上下位置", scale: "縮放", rotation: "旋轉", opacity: "不透明度" };
+const isTransformKey = (key: string): key is TransformKey => (TRANSFORM_KEYS as readonly string[]).includes(key);
+
+/**
+ * 位置值哪裡不合法（null = 合法），照 Editkin 0.15 validateClipForTrack：x、y、旋轉是有限的數字，縮放大於 0，不透明度 0～1。
+ * （Editkin 那邊縮放只檢查「大於 0」，無限大是在指令檢查就被擋掉；專案檔是 JSON，存不了無限大。）
+ */
+export function transformProblem(transform: JsonValue | undefined): string | null {
+  if (!isObject(transform)) return "缺少位置資料";
+  for (const key of TRANSFORM_KEYS) if (!isFiniteNumber(transform[key])) return `「${TRANSFORM_LABELS[key]}」不是數字`;
+  if ((transform.scale as number) <= 0) return "縮放必須大於 0";
+  if ((transform.opacity as number) < 0 || (transform.opacity as number) > 1) return "不透明度必須介於 0 與 1";
+  return null;
+}
+
+/**
+ * Editkin 0.15 update_clip_transform（fastCommands.ts applyFastClipProperty＋validateClipForTrack），自己實作：
+ * patch 合併進原本的位置值（沒寫的不動），合併後照 transformProblem 檢查。
+ * 手機另外擋（和調色一樣）：鎖定的軌道；有關鍵影格或表達式動畫的片段（Editkin 輸出時位置跟著動畫走，改了看不出效果）；
+ * 不認得的欄位（Editkin 的指令檢查會默默濾掉，手機寧可說清楚）。
+ */
+function updateClipTransform(doc: JsonObject, clipId: string, patch: TransformPatch): JsonObject {
+  const { trackIndex, track, clip, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canMove);
+  const animated = analysis.blockers.find((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
+  if (animated) throw new EditError("這段有關鍵影格或表達式動畫，位置與大小會跟著動畫變：請在電腦上用 Editkin 調。", "BLOCKED", animated.code);
+  if (!isObject(patch as JsonValue)) throw new EditError("位置資料不完整", "BAD_DATA");
+  for (const [key, value] of Object.entries(patch)) {
+    if (!isTransformKey(key)) throw new EditError(`不認識的位置欄位：${key}`, "BAD_DATA");
+    if (!isFiniteNumber(value)) throw new EditError(`「${TRANSFORM_LABELS[key]}」不是數字`, "BAD_DATA");
+  }
+  // 沒有位置資料（或缺欄位）的舊片段照 Editkin 開檔時的預設補上；原本就有的欄位與順序不動。
+  const transform: JsonObject = { ...(isObject(clip.transform) ? clip.transform : {}), ...(patch as JsonObject) };
+  for (const key of TRANSFORM_KEYS) if (transform[key] === undefined) transform[key] = NEUTRAL_TRANSFORM[key];
+  const problem = transformProblem(transform);
+  if (problem) throw new EditError(problem, "OUT_OF_RANGE");
+  const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? { ...clip, transform } : candidate));
+  return replaceTrackClips(doc, trackIndex, clips);
+}
+
+/** 動態圖卡縮放後還要符合的 Editkin 0.15 範圍（projectValidation.ts、schema.ts、motionCompositionV2Contract.ts）；超出就是存不了檔。 */
+function graphicOutOfRange(graphic: JsonObject): boolean {
+  const over = (value: JsonValue | undefined, max: number) => isFiniteNumber(value) && value > max;
+  if (over(graphic.outlineWidth, 30) || over(graphic.shadowDepth, 40)) return true;
+  const layout = graphic.layoutV2;
+  if (!isObject(layout)) return false;
+  return over(layout.minFontSize, 384) || over(layout.lineGap, 128)
+    || (isFiniteNumber(layout.minFontSize) && isFiniteNumber(graphic.fontSize) && layout.minFontSize > graphic.fontSize);
+}
+
+/** Editkin 0.15 set_project_resolution 對一張動態圖卡做的縮放：四捨五入到小數 6 位，字級最小 1、自動縮字下限最小 8，其他最小 0（字距可以是負的）。 */
+function scaleGraphic(graphic: JsonObject, scale: number): JsonObject {
+  const round = (value: number) => Math.round(value * scale * 1_000_000) / 1_000_000;
+  const scaled = (value: JsonValue | undefined, minimum = 0): JsonValue | undefined => (isFiniteNumber(value) ? Math.max(minimum, round(value)) : value);
+  const next: JsonObject = { ...graphic };
+  const assign = (target: JsonObject, key: string, value: JsonValue | undefined) => {
+    if (value !== undefined) target[key] = value;
+  };
+  assign(next, "fontSize", scaled(graphic.fontSize, 1));
+  if (graphic.letterSpacing !== undefined) assign(next, "letterSpacing", isFiniteNumber(graphic.letterSpacing) ? round(graphic.letterSpacing) : graphic.letterSpacing);
+  for (const key of ["outlineWidth", "shadowDepth", "cornerRadius"] as const) if (graphic[key] !== undefined) assign(next, key, scaled(graphic[key]));
+  if (isObject(graphic.layoutV2)) {
+    const layout: JsonObject = { ...graphic.layoutV2 };
+    assign(layout, "minFontSize", scaled(graphic.layoutV2.minFontSize, 8));
+    assign(layout, "lineGap", scaled(graphic.layoutV2.lineGap));
+    next.layoutV2 = layout;
+  }
+  return next;
+}
+
+/**
+ * Editkin 0.15 set_project_resolution（commands.ts），自己實作：寬高要是正整數；高度改變時，動態圖卡的字級、字距、外框、陰影、圓角、
+ * 自動縮字下限與行距跟著「新高度 ÷ 舊高度」等比例縮放（字幕樣式不縮放，Editkin 也不縮）。片段的位置值不動：
+ * 素材本來就是等比例放進新的畫布（比例不同時留黑邊），要填滿畫面由使用者另外調整位置與大小。
+ * 手機另外擋：
+ * - 有浮動畫框（floatingFrame）的片段：它的版面跟畫布比例綁在一起（例如直式畫框只能放在直式畫布），請在電腦上改；
+ * - 縮放後超出範圍的動態圖卡：Editkin 也會拒絕，先說清楚是哪一張。
+ */
+function setProjectResolution(doc: JsonObject, width: number, height: number): JsonObject {
+  requireTimeline(doc);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new EditError("畫布寬高必須是正整數", "OUT_OF_RANGE");
+  if (asObjects(doc.tracks).some((track) => asObjects(track.clips).some((clip) => clip.floatingFrame !== undefined && clip.floatingFrame !== null))) {
+    throw new EditError("有片段用了浮動畫框，它的版面跟著畫布比例：改畫面比例請在電腦上用 Editkin 做。", "BLOCKED", "floating-frame");
+  }
+  const oldHeight = doc.height;
+  const scale = isFiniteNumber(oldHeight) && oldHeight > 0 ? height / oldHeight : 1;
+  let motionGraphics = doc.motionGraphics;
+  if (scale !== 1 && Array.isArray(motionGraphics)) {
+    motionGraphics = motionGraphics.map((graphic) => (isObject(graphic) ? scaleGraphic(graphic, scale) : graphic));
+    const broken = asObjects(motionGraphics).find(graphicOutOfRange);
+    if (broken) {
+      throw new EditError(`畫面改成 ${width}×${height} 後，動態圖卡「${String(broken.name ?? broken.id)}」的字級、外框或陰影會超出 Editkin 的範圍：請在電腦上改。`, "OUT_OF_RANGE");
+    }
+  }
+  return { ...doc, width, height, ...(motionGraphics !== doc.motionGraphics ? { motionGraphics } : {}) };
+}
+
 function isPlainClip(clip: ClipInput): boolean {
   const layer = { ...EDITKIN_DEFAULT_LAYER, ...(isObject(clip.layer) ? clip.layer : {}) };
   return Object.keys(clip).every((key) => PLAIN_CLIP_KEYS.has(key))
@@ -684,9 +793,7 @@ function addClip(doc: JsonObject, input: ClipInput): JsonObject {
   if (start < 0 || (sourceStart as number) < 0 || length <= 0) throw new EditError("片段的時間範圍不合法", "OUT_OF_RANGE");
   if ((volume as number) < 0 || (volume as number) > 2) throw new EditError("音量必須介於 0% 與 200%", "OUT_OF_RANGE");
   const transform = input.transform;
-  if (!isObject(transform) || Object.keys(transform).some((key) => !(TRANSFORM_KEYS as readonly string[]).includes(key))
-    || !TRANSFORM_KEYS.every((key) => isFiniteNumber(transform[key]))
-    || (transform.scale as number) <= 0 || (transform.opacity as number) < 0 || (transform.opacity as number) > 1) {
+  if (!isObject(transform) || Object.keys(transform).some((key) => !isTransformKey(key)) || transformProblem(transform)) {
     throw new EditError("片段的位置、縮放或透明度不合法", "OUT_OF_RANGE");
   }
   const badColor = colorProblem(input.color);

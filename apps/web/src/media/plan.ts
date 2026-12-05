@@ -1,7 +1,8 @@
 import type { ColorValues } from "@cut/editor-core";
-import { asObjects, isObject, type AssetView, type CaptionView, type JsonObject, type ProjectView, type TrackView } from "@cut/project-adapter";
+import { asObjects, isObject, type AssetView, type CaptionView, type JsonObject, type ProjectView, type TrackView, type TransformView } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
+import { isNeutralTransform } from "./placement";
 import { segmentTransitions, transitionKind, type SegmentTransitions } from "./transitions";
 
 /** 時間軸上一段要畫出來（或要出聲）的片段，時間單位是秒。 */
@@ -20,6 +21,8 @@ export interface VisualSegment extends Segment {
   transitions?: SegmentTransitions;
   /** 濾鏡／調色（不是原色才有）。 */
   grade?: ColorValues;
+  /** 位置、縮放、旋轉、不透明度（不是 Editkin 預設擺法才有）。 */
+  transform?: TransformView;
 }
 
 export interface AudioSegment extends Segment {
@@ -53,6 +56,11 @@ export function mainVideoTrack(view: ProjectView): TrackView | null {
   return view.tracks.find((track) => track.kind === "video" && track.id === "video-main") ?? view.tracks.find((track) => track.kind === "video") ?? null;
 }
 
+/** 有關鍵影格或表達式動畫的片段：Editkin 的調色與位置跟著動畫走，手機不畫、也不讓改（改了和電腦版不一致）。 */
+export function isAnimated(clip: TrackView["clips"][number]): boolean {
+  return clip.analysis.blockers.some((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
+}
+
 function segmentOf(clip: TrackView["clips"][number]): Segment {
   return { clipId: clip.id, assetId: clip.assetId, start: clip.start, end: clip.end, sourceStart: clip.sourceStart };
 }
@@ -65,10 +73,11 @@ export function visualSegments(view: ProjectView): VisualSegment[] {
     const asset = view.assetById.get(clip.assetId);
     if (clip.duration <= EPSILON || !asset || asset.isComposition || (asset.kind !== "video" && asset.kind !== "image")) return [];
     const transitions = segmentTransitions(clip);
-    // 有關鍵影格或表達式動畫的片段，Editkin 的調色跟著動畫走：手機不畫（輸出前會提醒動畫不會出現）。
-    const animated = clip.analysis.blockers.some((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
+    // 有動畫的片段不畫調色與位置（輸出前會提醒動畫不會出現）。
+    const animated = isAnimated(clip);
     const grade = animated ? null : gradeOf(clip.color);
-    return [{ ...segmentOf(clip), kind: asset.kind, ...(transitions ? { transitions } : {}), ...(grade ? { grade } : {}) }];
+    const transform = animated || isNeutralTransform(clip.transform) ? null : clip.transform;
+    return [{ ...segmentOf(clip), kind: asset.kind, ...(transitions ? { transitions } : {}), ...(grade ? { grade } : {}), ...(transform ? { transform } : {}) }];
   }).sort((a, b) => a.start - b.start);
 }
 
@@ -116,14 +125,6 @@ export function sourceTimeAt(segment: Segment, time: number): number {
   return segment.sourceStart + (time - segment.start);
 }
 
-function isDefault(value: unknown, defaults: Record<string, number>): boolean {
-  if (value === undefined) return true;
-  if (!isObject(value)) return false;
-  return Object.entries(defaults).every(([key, expected]) => value[key] === undefined || value[key] === expected);
-}
-
-const NEUTRAL_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
-
 /** 電腦版才有、手機輸出做不到的效果：列出來讓使用者知道輸出的影片會少什麼，而不是默默不見。 */
 function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView | null): string[] {
   const warnings: string[] = [];
@@ -138,13 +139,15 @@ function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView 
       if (Array.isArray(value)) return value.length > 0;
       return value !== undefined && value !== null;
     });
-    // 欄位依 Editkin 0.15 的片段格式：這些有設定時畫面會跟原片不同。調色（color）手機會畫，不算。
-    // 表達式動畫也算：手機畫不出來，有調色的話也照原色輸出（visualSegments），要讓使用者知道。
-    return creativeUsed || !isDefault(clip.transform, NEUTRAL_TRANSFORM) || asObjects(clip.keyframes).length > 0
+    // 欄位依 Editkin 0.15 的片段格式：這些有設定時畫面會跟原片不同。調色（color）與位置（transform）手機會畫，不算。
+    // 表達式動畫也算：手機畫不出來，有調色或位置的話也照原樣輸出（visualSegments），要讓使用者知道。
+    // 父子圖層（layer.parentClipId）：Editkin 輸出時會疊上父圖層的位置縮放，手機只畫片段自己的。
+    const parented = isObject(clip.layer) && typeof clip.layer.parentClipId === "string" && clip.layer.parentClipId !== "";
+    return creativeUsed || parented || asObjects(clip.keyframes).length > 0
       || (isObject(clip.expressions) && Object.keys(clip.expressions).length > 0)
       || asObjects(clip.masks).length > 0 || ["transform3d", "floatingFrame", "layout", "chromaKey"].some((key) => clip[key] !== undefined && clip[key] !== null);
   }).length;
-  if (effects) warnings.push(`${effects} 個片段有電腦版的濾鏡樣式、特效、遮罩、位置縮放或動畫，手機輸出時這些效果不會出現。`);
+  if (effects) warnings.push(`${effects} 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。`);
   const unknownTransitions = (main?.clips ?? []).flatMap((clip) => [clip.transitionIn, clip.transitionOut])
     .filter((transition) => transition !== null && !transitionKind(transition.presetId))
     .map((transition) => transition!.presetId);

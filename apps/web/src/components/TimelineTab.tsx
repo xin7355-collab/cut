@@ -7,6 +7,7 @@ import type { TimeRange } from "../media/silence";
 import { CopyProgress, MediaNotice } from "./media";
 import { AddMedia } from "./AddMedia";
 import { ColorPicker } from "./ColorPicker";
+import { CanvasPicker, ClipFramePicker } from "./FramePicker";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { SilenceCut } from "./SilenceCut";
 import { TransitionPicker } from "./TransitionPicker";
@@ -115,6 +116,8 @@ export function TimelineTab(props: TimelineProps) {
           <p className="rounded-xl bg-slate-800/50 p-3 text-sm text-slate-300">點時間軸上的片段來分割、修剪、移動或刪除；點紫色字幕方塊可以改字幕。</p>
         )}
       </div>
+      {/* 畫面比例不需要影片：電腦專案沒連結影片也能改（接力回電腦用 Editkin 輸出）。 */}
+      {mainVideoTrack(view)?.clips.length ? <div className="px-4"><CanvasPicker controller={controller} view={view} /></div> : null}
       {/* 要有連結的影片才量得到聲音；電腦專案沒連結影片時不佔版面。 */}
       {linkedAny ? <div className="px-4"><SilenceCut controller={controller} view={view} onPreview={setCutPreview} /></div> : null}
       {/* 先剪空白再加音樂（有音樂的地方不能自動剪），所以排在自動剪的下面。 */}
@@ -341,6 +344,7 @@ function ClipPanel({ controller, view, clip, playhead, onDeleted }: { controller
       </label>
       <TransitionPicker controller={controller} view={view} clip={clip} />
       <ColorPicker controller={controller} view={view} clip={clip} />
+      <ClipFramePicker controller={controller} view={view} clip={clip} />
       {analysis.blockers.length ? (
         <div className="rounded-xl bg-amber-950/40 p-3 text-sm text-amber-200">
           <div className="mb-1 font-medium">有些動作要在電腦上做：</div>

@@ -1,0 +1,171 @@
+import type { TransformView } from "@cut/project-adapter";
+import { NO_EFFECT, type FrameEffect } from "./transitions";
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/** canvas setTransform 的六個值（輸出像素）與不透明度。 */
+export interface Placement {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+  alpha: number;
+}
+
+const NEUTRAL: Readonly<TransformView> = Object.freeze({ x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 });
+
+export function isNeutralTransform(transform: TransformView | undefined): boolean {
+  return !transform || (transform.x === 0 && transform.y === 0 && transform.scale === 1 && transform.rotation === 0 && transform.opacity === 1);
+}
+
+/**
+ * 片段的位置（Editkin 的 Transform2D）加上轉場效果，換算成輸出畫布的擺法。照 Editkin 0.15 輸出（ffmpegComposite.ts）的順序：
+ * 素材先等比例放進整個畫布（置中、比例不同時留黑邊），整張以畫布中心縮放（位置的倍數 × 轉場的倍數）、順時針轉 rotation 度，
+ * 最後移動 x、y（專案像素換算成輸出像素）再加上轉場的水平位移；不透明度 = 位置的不透明度 × 轉場的不透明度。
+ * 回傳 null：原樣畫（沒有位置也沒有轉場），省掉每格的矩陣計算。
+ */
+export function placementOf(effect: FrameEffect, transform: TransformView | undefined, size: Size, project: Size): Placement | null {
+  const place = transform ?? NEUTRAL;
+  if (effect === NO_EFFECT && isNeutralTransform(place)) return null;
+  const k = place.scale * effect.scale;
+  const angle = (place.rotation * Math.PI) / 180;
+  const cos = Math.cos(angle) * k;
+  const sin = Math.sin(angle) * k;
+  const cx = size.width / 2;
+  const cy = size.height / 2;
+  const tx = (place.x / project.width) * size.width + effect.offsetX * size.width;
+  const ty = (place.y / project.height) * size.height;
+  // 以畫布中心旋轉縮放：p' = R·S·(p − c) + c + t。canvas 的 y 軸朝下，正的角度就是順時針（和 ffmpeg rotate、CSS rotate 一樣）。
+  return { a: cos, b: sin, c: -sin, d: cos, e: cx + tx - (cos * cx - sin * cy), f: cy + ty - (sin * cx + cos * cy), alpha: place.opacity * effect.alpha };
+}
+
+/** 預覽用的 CSS transform（套在蓋滿畫面、transform-origin 在中心的那一層）：和 placementOf 同一套公式，位移用百分比。 */
+export function cssPlacementOf(effect: FrameEffect, transform: TransformView | undefined, project: Size): { transform: string; opacity: number } {
+  const place = transform ?? NEUTRAL;
+  const opacity = place.opacity * effect.alpha;
+  if (effect === NO_EFFECT && isNeutralTransform(place)) return { transform: "", opacity };
+  const tx = (place.x / project.width + effect.offsetX) * 100;
+  const ty = (place.y / project.height) * 100;
+  // 由右往左套：先縮放、再旋轉、最後位移（都以中心為準），和 placementOf 一樣。
+  return { transform: `translate(${tx}%, ${ty}%) rotate(${place.rotation}deg) scale(${place.scale * effect.scale})`, opacity };
+}
+
+/** 素材等比例放進畫布後的半寬、半高（專案像素）。 */
+function fittedHalf(source: Size, project: Size): { a: number; b: number } {
+  const fit = Math.min(project.width / source.width, project.height / source.height);
+  return { a: (source.width * fit) / 2, b: (source.height * fit) / 2 };
+}
+
+const usable = (size: Size | null | undefined): size is Size => Boolean(size && size.width > 0 && size.height > 0);
+
+/**
+ * 「填滿畫面」要放大的倍數：轉了 rotation 度的畫面要蓋滿整個畫布、不露黑邊（超出的部分裁掉）。
+ * 畫布四個角都要落在轉過的畫面裡：倍數 ≥ (A|cos| + B|sin|)/a 且 ≥ (A|sin| + B|cos|)/b（A、B 是畫布半寬半高，a、b 是畫面的）。
+ * 不轉的時候就是「蓋滿 ÷ 放進」的比例。無條件進位到小數 4 位：寧可多裁一點點，也不要邊上留一條黑線。
+ */
+export function fillScale(source: Size | null | undefined, project: Size, rotation = 0): number | null {
+  if (!usable(source) || !usable(project)) return null;
+  const { a, b } = fittedHalf(source, project);
+  const angle = (rotation * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(angle));
+  const sin = Math.abs(Math.sin(angle));
+  const A = project.width / 2;
+  const B = project.height / 2;
+  const scale = Math.max((A * cos + B * sin) / a, (A * sin + B * cos) / b);
+  return Math.ceil(scale * 10_000 - 1e-6) / 10_000;
+}
+
+/**
+ * 「完整顯示」的倍數：轉了 rotation 度的畫面整個放得進畫布（比例不同時留黑邊）。不轉的時候是 1（Editkin 的預設擺法）。
+ * 無條件捨去到小數 4 位：寧可留一點邊，也不要切到畫面。
+ */
+export function fitScale(source: Size | null | undefined, project: Size, rotation = 0): number | null {
+  if (!usable(source) || !usable(project)) return null;
+  const { a, b } = fittedHalf(source, project);
+  const angle = (rotation * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(angle));
+  const sin = Math.abs(Math.sin(angle));
+  const scale = Math.min(project.width / 2 / (a * cos + b * sin), project.height / 2 / (a * sin + b * cos));
+  return Math.floor(scale * 10_000 + 1e-6) / 10_000;
+}
+
+export type FitMode = "fit" | "fill" | "custom";
+
+/**
+ * 片段目前符合哪種擺法（置中、倍數剛好是那種擺法的倍數；不透明度另外調，不影響擺法）。兩種可以同時成立：
+ * 畫面比例和畫布一樣（或轉 90 度後一樣）時，完整顯示就是填滿。
+ */
+export function fitMatches(transform: TransformView, source: Size | null | undefined, project: Size): { fit: boolean; fill: boolean } {
+  if (transform.x !== 0 || transform.y !== 0) return { fit: false, fill: false };
+  const near = (value: number | null) => value !== null && Math.abs(transform.scale - value) < 1e-3;
+  return {
+    fit: near(fitScale(source, project, transform.rotation)) || (transform.rotation === 0 && transform.scale === 1),
+    fill: near(fillScale(source, project, transform.rotation)),
+  };
+}
+
+/** 片段的擺法（兩種都成立時算完整顯示：那是 Editkin 的預設擺法）。 */
+export function fitModeOf(transform: TransformView, source: Size | null | undefined, project: Size): FitMode {
+  const matches = fitMatches(transform, source, project);
+  return matches.fit ? "fit" : matches.fill ? "fill" : "custom";
+}
+
+/** 角度換到 (−180, 180]：一直按「轉 90°」不會越轉越大。 */
+export function normalizeDegrees(degrees: number): number {
+  const turned = ((degrees % 360) + 360) % 360;
+  return turned > 180 ? turned - 360 : turned;
+}
+
+/** 介面上的畫面比例：尺寸和 Editkin 0.15 內建的五種一樣（電腦版打開就認得），名稱是手機版自己寫的。 */
+export const CANVAS_FORMATS: readonly { id: string; label: string; width: number; height: number }[] = [
+  { id: "16:9", label: "16:9 橫式（YouTube、電腦）", width: 1920, height: 1080 },
+  { id: "9:16", label: "9:16 直式（Reels、Shorts、限時動態）", width: 1080, height: 1920 },
+  { id: "1:1", label: "1:1 正方形", width: 1080, height: 1080 },
+  { id: "4:5", label: "4:5 直式貼文（Instagram）", width: 1080, height: 1350 },
+  { id: "4:3", label: "4:3 傳統橫式", width: 1440, height: 1080 },
+];
+
+/** 換擺法、換畫面比例時要看的片段資料。source：轉正後的畫面大小（不知道就是 null）；editable：鎖住或有動畫的片段不能改。 */
+export interface FramedClip {
+  id: string;
+  transform: TransformView;
+  source: Size | null;
+  editable: boolean;
+}
+
+/** 讓片段變成某種擺法的位置修改（旋轉、不透明度不動）；算不出倍數（不知道畫面大小）是 null。 */
+export function framingPatch(clip: FramedClip, project: Size, mode: Exclude<FitMode, "custom">): { x: number; y: number; scale: number } | null {
+  const scale = mode === "fill" ? fillScale(clip.source, project, clip.transform.rotation) : fitScale(clip.source, project, clip.transform.rotation);
+  // 不轉的時候完整顯示一定是 1（Editkin 的預設擺法），不知道畫面大小也一樣。
+  if (scale === null) return mode === "fit" && clip.transform.rotation === 0 ? { x: 0, y: 0, scale: 1 } : null;
+  return { x: 0, y: 0, scale };
+}
+
+/** 一組片段整體的擺法：全部填滿（或比例剛好一樣）是 fill，全部完整顯示是 fit，有不一樣的是 mixed。沒有片段是 fit。 */
+export function overallFitMode(clips: readonly FramedClip[], project: Size): Exclude<FitMode, "custom"> | "mixed" {
+  const matches = clips.map((clip) => fitMatches(clip.transform, clip.source, project));
+  if (matches.every((match) => match.fit)) return "fit";
+  if (matches.every((match) => match.fill)) return "fill";
+  return "mixed";
+}
+
+/**
+ * 換畫面比例時，原本是完整顯示或填滿畫面的片段照新畫布重算倍數、維持同一種擺法（填滿的換了比例還是填滿）；
+ * 自訂過位置的片段不動（使用者自己擺的，不幫他改）。回傳 [片段 id, 位置修改]。
+ */
+export function reframe(clips: readonly FramedClip[], from: Size, to: Size): [string, { x: number; y: number; scale: number }][] {
+  const result: [string, { x: number; y: number; scale: number }][] = [];
+  for (const clip of clips) {
+    if (!clip.editable) continue;
+    const mode = fitModeOf(clip.transform, clip.source, from);
+    if (mode === "custom") continue;
+    const patch = framingPatch(clip, to, mode);
+    if (patch && Math.abs(patch.scale - clip.transform.scale) > 1e-9) result.push([clip.id, patch]);
+  }
+  return result;
+}

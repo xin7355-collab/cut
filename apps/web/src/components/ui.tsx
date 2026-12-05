@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 type Tone = "primary" | "neutral" | "danger" | "ghost";
 
@@ -46,13 +46,13 @@ export function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+/** 片段面板在深色卡片上：選單用和按鈕一樣的底色，才看得出是可以點的框。 */
+export const panelSelectClass = "min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px] text-slate-100 disabled:opacity-50";
+
 /**
  * 原生 change 事件：range 放開手指、color 選色器關閉時才觸發一次。
  * React 的 onChange 其實是 input 事件，拖一下就會觸發幾十次，每次都變成一筆復原紀錄。
  */
-/** 片段面板在深色卡片上：選單用和按鈕一樣的底色，才看得出是可以點的框。 */
-export const panelSelectClass = "min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px] text-slate-100 disabled:opacity-50";
-
 export function useNativeChange<T extends HTMLInputElement | HTMLSelectElement>(handler: (value: string) => void) {
   const ref = useRef<T>(null);
   const latest = useRef(handler);
@@ -65,6 +65,44 @@ export function useNativeChange<T extends HTMLInputElement | HTMLSelectElement>(
     return () => element.removeEventListener("change", listener);
   }, []);
   return ref;
+}
+
+/**
+ * 拉桿：拖動中只更新顯示的數字，放開手指才送出（onCommit，四捨五入到小數 4 位）。
+ * 範圍從 step 的整數倍開始，才調得回剛好 0（或 1）；目前的值超出範圍（例如電腦版調過頭）時把範圍放寬到包含它，照原值顯示、不會被改掉。
+ */
+export function RangeSlider({ label, value, min, max, step, format, disabled = false, onCommit }: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  format: (value: number) => string;
+  disabled?: boolean;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useLayoutEffect(() => setDraft(value), [value]);
+  const ref = useNativeChange<HTMLInputElement>((text) => onCommit(Number(Number(text).toFixed(4))));
+  const low = Math.min(min, Math.floor(value / step) * step);
+  const high = Math.max(max, Math.ceil(value / step) * step);
+  return (
+    <label className="block text-sm">
+      <span className="flex justify-between text-slate-300"><span>{label}</span><span className="tabular-nums">{format(draft)}</span></span>
+      <input
+        ref={ref}
+        type="range"
+        min={Number(low.toFixed(4))}
+        max={Number(high.toFixed(4))}
+        step={step}
+        value={draft}
+        disabled={disabled}
+        onChange={(event) => setDraft(Number(event.target.value))}
+        className="w-full accent-amber-400"
+        aria-label={label}
+      />
+    </label>
+  );
 }
 
 export function Icon({ name, className = "h-6 w-6" }: { name: "folder" | "timeline" | "caption" | "share" | "undo" | "redo"; className?: string }) {

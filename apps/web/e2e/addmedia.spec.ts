@@ -1,23 +1,10 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav, seekSeconds } from "./helpers";
-import { averageColor, copyFiles, cropRgb, downloadVideo, exportVideo, makeMusic, makePhoto, probe, test, tone, type Area } from "./media";
+import { areaColor, averageColor, copyFiles, downloadVideo, exportVideo, makeMusic, makePhoto, probe, test, tone } from "./media";
 
 function inRange(value: number, min: number, max: number) {
   return value >= min && value <= max;
-}
-
-/** 一個區域的平均顏色。 */
-function areaColor(file: string, seconds: number, area: Area): [number, number, number] {
-  const raw = cropRgb(file, seconds, area);
-  let [red, green, blue] = [0, 0, 0];
-  for (let index = 0; index + 2 < raw.length; index += 3) {
-    red += raw[index]!;
-    green += raw[index + 1]!;
-    blue += raw[index + 2]!;
-  }
-  const pixels = Math.max(1, raw.length / 3);
-  return [Math.round(red / pixels), Math.round(green / pixels), Math.round(blue / pixels)];
 }
 
 /** 用一支影片建立專案（建好會在時間軸），打開「加入影片、照片、背景音樂」。 */

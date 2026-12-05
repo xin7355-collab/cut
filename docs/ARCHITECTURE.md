@@ -56,6 +56,10 @@
    - 顏色照 Editkin 0.15 輸出時的 ffmpeg 濾鏡鏈算成 3D 色彩表（`color.ts`），預覽與輸出共用；
      顯示晶片（WebGL2，`colorGl.ts`）查表，不能用時改用 CPU 查表（顏色一樣、比較慢，輸出完成時說明）；
    - 只套在畫面內容上，黑邊維持全黑；轉場套在調好色的畫面上；有動畫的片段不調色（輸出前提醒）。
+13. 「時間軸」→「畫面比例（直式、方形）」與選一段 →「這段的畫面」（0.9.0）：
+   - 改專案寬高（`set_project_resolution`，動態圖卡跟著等比例縮放）與片段位置（`update_clip_transform`：位置、縮放、旋轉、不透明度）；
+   - 「完整顯示」「填滿畫面」是算出來的縮放倍數（含轉了角度），換比例、轉 90° 時維持同一種擺法（`placement.ts`）；
+   - 預覽（CSS `transform`）和輸出（畫布 `setTransform`）用同一套公式，和轉場的縮放、位移合在一起；父子圖層只照自己的位置畫（輸出前提醒）。
 
 ### 接力模式（本機，不需要帳號）
 
@@ -86,9 +90,9 @@
 | 路徑 | 負責什麼 |
 |---|---|
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
-| `packages/editor-core` | 16 種剪輯動作（名稱對齊 Editkin，含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`）、復原／重做、準備存出 |
+| `packages/editor-core` | 18 種剪輯動作（名稱對齊 Editkin，含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |

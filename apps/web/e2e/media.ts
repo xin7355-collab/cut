@@ -27,6 +27,8 @@ interface VideoSpec {
   width?: number;
   height?: number;
   sampleRate?: number;
+  /** 再畫上去的 ffmpeg 濾鏡（例如右半邊換顏色）：測旋轉、裁切時分得出哪邊是哪邊。 */
+  draw?: string;
 }
 
 export function makeVideo(dir: string, name: string, spec: VideoSpec): string {
@@ -36,6 +38,7 @@ export function makeVideo(dir: string, name: string, spec: VideoSpec): string {
     "-hide_banner", "-loglevel", "error", "-y",
     "-f", "lavfi", "-i", `color=c=${spec.color}:s=${size}:r=30:d=${spec.seconds}`,
     "-f", "lavfi", "-i", `sine=frequency=${spec.tone}:sample_rate=${spec.sampleRate ?? 44100}:duration=${spec.seconds}`,
+    ...(spec.draw ? ["-vf", spec.draw] : []),
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path,
   ]);
   return path;
@@ -173,6 +176,19 @@ export const CAPTION_AREA: Area = { x: 480, y: 560, width: 320, height: 150 };
 /** 某一秒、某個區域的原始像素（RGB 各一個位元組）。 */
 export function cropRgb(file: string, seconds: number, area: Area): Buffer {
   return run("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", file, "-frames:v", "1", "-vf", `crop=${area.width}:${area.height}:${area.x}:${area.y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+}
+
+/** 某一秒、某個區域的平均顏色（RGB）。照片、截圖（PNG）也可以用：秒數給 0。 */
+export function areaColor(file: string, seconds: number, area: Area): [number, number, number] {
+  const raw = cropRgb(file, seconds, area);
+  const sum = [0, 0, 0];
+  for (let index = 0; index + 2 < raw.length; index += 3) {
+    sum[0]! += raw[index]!;
+    sum[1]! += raw[index + 1]!;
+    sum[2]! += raw[index + 2]!;
+  }
+  const pixels = Math.max(1, raw.length / 3);
+  return sum.map((value) => Math.round(value / pixels)) as [number, number, number];
 }
 
 /** 某一秒、某個區域裡最亮的綠色值：純藍、純紅背景的綠色是 0，白色字幕的綠色接近 255。 */

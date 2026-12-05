@@ -609,6 +609,113 @@ describe("set_clip_color（濾鏡／調色）", () => {
   });
 });
 
+/** 把某個片段換成 change 的結果（測試用：做出舊檔、新版欄位等起始狀態）。 */
+function withClip(doc: JsonObject, id: string, change: (clip: JsonObject) => JsonObject): JsonObject {
+  const tracks = asObjects(doc.tracks).map((item) => ({ ...item, clips: asObjects(item.clips).map((candidate) => (candidate.id === id ? change(candidate) : candidate)) }));
+  return { ...doc, tracks };
+}
+
+describe("update_clip_transform（位置、縮放、旋轉、不透明度）", () => {
+  const transform = (doc: JsonObject, id: string) => clip(doc, id).transform as JsonObject;
+  const move = (doc: JsonObject, patch: Record<string, unknown>, clipId = "clip-n2") => edit(doc, { type: "update_clip_transform", clipId, patch: patch as never });
+
+  it("只改寫到的值、欄位順序不變；原文件不變、其他片段與軌道共用同一個物件", () => {
+    const doc = phone();
+    const before = JSON.stringify(doc);
+    const original = transform(doc, "clip-n2");
+    const next = move(doc, { scale: 1.78, x: -120.5, rotation: 90 });
+    expect(JSON.stringify(doc)).toBe(before);
+    expect(transform(next, "clip-n2")).toEqual({ ...original, scale: 1.78, x: -120.5, rotation: 90 });
+    expect(Object.keys(transform(next, "clip-n2"))).toEqual(Object.keys(original));
+    expect(clip(next, "clip-n4")).toBe(clip(doc, "clip-n4"));
+    expect(track(next, "audio-main")).toBe(track(doc, "audio-main"));
+    expect(transform(move(next, { scale: 1, x: 0, rotation: 0 }), "clip-n2")).toEqual(original);
+    expect(errorsOf(next)).toEqual([]);
+    expect(parseEditkinText(serializeEditkin(next)).ok).toBe(true);
+  });
+
+  it("範圍照 Editkin：縮放要大於 0、不透明度 0～1、旋轉與位置不限大小但要是數字", () => {
+    const doc = phone();
+    expect(transform(move(doc, { scale: 0.001, opacity: 0, rotation: -720, x: 5000, y: -5000 }), "clip-n2")).toMatchObject({ scale: 0.001, opacity: 0, rotation: -720, x: 5000, y: -5000 });
+    expect(transform(move(doc, { opacity: 1 }), "clip-n2").opacity).toBe(1);
+    for (const patch of [{ scale: 0 }, { scale: -1 }, { opacity: -0.01 }, { opacity: 1.01 }]) expect(errorCode(() => move(doc, patch))).toBe("OUT_OF_RANGE");
+    for (const patch of [{ x: Number.NaN }, { rotation: Number.POSITIVE_INFINITY }, { scale: "2" }, { skew: 3 }]) expect(errorCode(() => move(doc, patch))).toBe("BAD_DATA");
+  });
+
+  it("沒有位置資料或缺欄位的舊片段：補上 Editkin 的預設值再合併；新版欄位原封保留", () => {
+    const doc = phone();
+    const legacy = withClip(doc, "clip-n2", ({ transform: _transform, ...rest }) => rest);
+    expect(transform(move(legacy, { y: 40 }), "clip-n2")).toEqual({ y: 40, x: 0, scale: 1, rotation: 0, opacity: 1 });
+    const partial = withClip(doc, "clip-n2", (item) => ({ ...item, transform: { x: 10, y: 0, scale: 2, anchorX: 0.25 } }));
+    expect(transform(move(partial, { rotation: 15 }), "clip-n2")).toEqual({ x: 10, y: 0, scale: 2, anchorX: 0.25, rotation: 15, opacity: 1 });
+  });
+
+  it("鎖定的軌道、有動畫的片段、找不到片段：拒絕；批次（套用到全部）有一個不行就整批不生效", () => {
+    const advanced = load("advanced");
+    expect(errorCode(() => move(advanced, { scale: 2 }, "clip-locked"))).toBe("BLOCKED");
+    expect(errorCode(() => move(advanced, { scale: 2 }, "clip-animated"))).toBe("BLOCKED");
+    expect(errorCode(() => move(advanced, { scale: 2 }, "clip-missing"))).toBe("NOT_FOUND");
+    const doc = phone();
+    const all: EditCommand = { type: "batch", label: "套用到全部片段", commands: [
+      { type: "update_clip_transform", clipId: "clip-n2", patch: { scale: 1.5 } },
+      { type: "update_clip_transform", clipId: "clip-n4", patch: { scale: 0 } },
+    ] };
+    expect(errorCode(() => edit(doc, all))).toBe("OUT_OF_RANGE");
+    expect(transform(doc, "clip-n2").scale).toBe(1);
+  });
+});
+
+describe("set_project_resolution（畫面比例）", () => {
+  const resize = (doc: JsonObject, width: number, height: number) => edit(doc, { type: "set_project_resolution", width, height });
+  const graphic = (overrides: JsonObject = {}): JsonObject => ({
+    schema: "hao.motion-composition/v1", id: "mg-1", name: "標題", kind: "title", text: "澎湖", timelineStart: 1, duration: 2,
+    x: 0.5, y: 0.2, width: 0.6, fontSize: 72, textColor: "#FFFFFF", backgroundColor: "#00000000", accentColor: "#FFCC00",
+    animation: "fade", offsetX: 0, offsetY: 0, ...overrides,
+  });
+
+  it("只換畫布寬高：片段、字幕、字幕樣式都不動（素材照樣等比例放進新畫布）", () => {
+    const doc = phone();
+    const next = resize(doc, 1080, 1080);
+    expect([next.width, next.height]).toEqual([1080, 1080]);
+    expect(next.tracks).toBe(doc.tracks);
+    expect(next.captionStyle).toBe(doc.captionStyle);
+    expect(Object.keys(next)).toEqual(Object.keys(doc));
+    expect(errorsOf(next)).toEqual([]);
+    expect(parseEditkinText(serializeEditkin(next)).ok).toBe(true);
+  });
+
+  it("高度改變時，動態圖卡的字級、字距、外框、陰影、圓角、縮字下限、行距照「新高 ÷ 舊高」縮放（小數 6 位、有下限）", () => {
+    const doc = { ...load("penghu-trip"), motionGraphics: [
+      graphic({ letterSpacing: -3, outlineWidth: 2, shadowDepth: 0.5, cornerRadius: 12 }),
+      graphic({ id: "mg-2", schema: "hao.motion-composition/v2", fontSize: 10, layoutV2: { minFontSize: 9, lineGap: 4, maxLines: 2, align: "center", safeArea: { top: 0, right: 0, bottom: 0, left: 0 } } }),
+    ] };
+    const portrait = resize(doc, 1080, 1920);
+    const [title, card] = asObjects(portrait.motionGraphics);
+    expect(title).toMatchObject({ fontSize: 128, letterSpacing: -5.333333, outlineWidth: 3.555556, shadowDepth: 0.888889, cornerRadius: 21.333333, x: 0.5, width: 0.6 });
+    expect(card).toMatchObject({ fontSize: 17.777778, layoutV2: { minFontSize: 16, lineGap: 7.111111, maxLines: 2 } });
+    // 縮小：縮字下限最小 8，結果比字級大，Editkin 存不了檔，手機先擋。
+    expect(errorCode(() => resize(doc, 1280, 720))).toBe("OUT_OF_RANGE");
+    const plain = { ...doc, motionGraphics: [graphic({ fontSize: 0.4, outlineWidth: 1 })] };
+    expect(asObjects(resize(plain, 640, 360).motionGraphics)[0]).toMatchObject({ fontSize: 1, outlineWidth: 0.333333 });
+    // 寬度改、高度不變：不縮放（Editkin 只看高度）。
+    expect(resize(doc, 1440, 1080).motionGraphics).toBe(doc.motionGraphics);
+  });
+
+  it("放大後外框、陰影超出 Editkin 上限：拒絕；寬高不是正整數：拒絕", () => {
+    const doc = { ...load("penghu-trip"), motionGraphics: [graphic({ outlineWidth: 20 })] };
+    expect(errorCode(() => resize(doc, 1080, 1920))).toBe("OUT_OF_RANGE");
+    expect(resize({ ...doc, motionGraphics: [graphic({ outlineWidth: 16 })] }, 1080, 1920).height).toBe(1920);
+    for (const [width, height] of [[0, 1080], [1080, -1], [1080.5, 1920], [Number.NaN, 1080]] as const) {
+      expect(errorCode(() => resize(phone(), width, height))).toBe("OUT_OF_RANGE");
+    }
+  });
+
+  it("有浮動畫框的片段：版面跟畫布比例綁在一起，請在電腦上改", () => {
+    const doc = withClip(phone(), "clip-n4", (item) => ({ ...item, floatingFrame: { aspect: "portrait" } }));
+    expect(errorCode(() => resize(doc, 1920, 1080))).toBe("BLOCKED");
+  });
+});
+
 describe("字幕", () => {
   it("新增：時間對齊影格、依開始時間排序、自動產生 id", () => {
     const doc = load("penghu-trip");

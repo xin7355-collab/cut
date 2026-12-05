@@ -42,7 +42,7 @@ describe("buildRenderPlan", () => {
     expect(plan.missingAudio.map((asset) => asset.name)).toEqual(["summer.mp3"]);
     // clip-sunset 的濾鏡（lookPresetId）做不到；兩邊的 cross_dissolve 不是 Editkin 0.15 內建的樣式，手機不知道怎麼畫。
     expect(plan.warnings).toEqual([
-      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、位置縮放或動畫，手機輸出時這些效果不會出現。",
+      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。",
       "2 個轉場是手機不認得的樣式（cross_dissolve），輸出時那裡會直接切換。",
     ]);
     expect(plan.video.every((segment) => segment.transitions === undefined)).toBe(true);
@@ -58,7 +58,7 @@ describe("buildRenderPlan", () => {
     expect(plan.video.map((segment) => segment.clipId)).toEqual(["clip-plain", "clip-animated"]);
     expect(plan.warnings).toEqual([
       "另外 2 條畫面軌（疊在主畫面上的畫面）不會輸出。",
-      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、位置縮放或動畫，手機輸出時這些效果不會出現。",
+      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。",
     ]);
   });
 
@@ -91,7 +91,32 @@ describe("buildRenderPlan", () => {
     };
     const withExpressions = buildRenderPlan(expressive, buildView(expressive), new Set());
     expect(withExpressions.video.find((segment) => segment.clipId === first!.id)?.grade).toBeUndefined();
-    expect(withExpressions.warnings).toContain("1 個片段有電腦版的濾鏡樣式、特效、遮罩、位置縮放或動畫，手機輸出時這些效果不會出現。");
+    expect(withExpressions.warnings).toContain("1 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。");
+  });
+
+  it("位置與大小：帶進畫面片段（輸出與預覽照著畫），不列成提醒；動畫片段不畫；父子圖層的片段列成提醒", () => {
+    const doc = phoneDoc();
+    const [first, second] = mainVideoTrack(buildView(doc))!.clips;
+    const next = applyEdit(doc, { type: "update_clip_transform", clipId: first!.id, patch: { scale: 1.78, rotation: 90, x: -20 } }).doc;
+    const plan = buildRenderPlan(next, buildView(next), new Set());
+    expect(plan.video.find((segment) => segment.clipId === first!.id)?.transform).toEqual({ x: -20, y: 0, scale: 1.78, rotation: 90, opacity: 1 });
+    expect(plan.video.find((segment) => segment.clipId === second!.id)?.transform).toBeUndefined();
+    expect(plan.warnings).toEqual([]);
+
+    const advanced = fixture("advanced.editkin.json");
+    const moved = (clip: JsonObject): JsonObject => ({ ...clip, transform: { x: 0, y: 0, scale: 2, rotation: 0, opacity: 1 } });
+    const tracks = asObjects(advanced.tracks).map((track) => ({
+      ...track,
+      clips: asObjects(track.clips).map((clip) => {
+        if (clip.id === "clip-animated") return moved(clip);
+        if (clip.id === "clip-plain") return { ...moved(clip), layer: { enabled: true, blendMode: "normal", role: "content", parentClipId: "clip-animated" } };
+        return clip;
+      }),
+    }));
+    const project = { ...advanced, tracks };
+    const placed = buildRenderPlan(project, buildView(project), new Set());
+    expect(placed.video.map((segment) => [segment.clipId, segment.transform?.scale])).toEqual([["clip-plain", 2], ["clip-animated", undefined]]);
+    expect(placed.warnings).toContain("2 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。");
   });
 
   it("手機加的轉場：認得的樣式帶進畫面片段（輸出與預覽照著畫），不列成提醒", () => {
