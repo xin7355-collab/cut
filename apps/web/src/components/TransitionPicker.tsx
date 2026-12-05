@@ -3,10 +3,7 @@ import type { ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { mainVideoTrack } from "../media/plan";
 import { DEFAULT_TRANSITION_SECONDS, TRANSITION_CHOICES, TRANSITION_SECONDS, transitionKind, transitionLabel } from "../media/transitions";
-import { Help } from "./ui";
-
-// 片段面板在深色卡片上：用和按鈕一樣的底色，選單才看得出是可以點的框。
-const selectClass = "min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px] text-slate-100 disabled:opacity-50";
+import { Help, panelSelectClass } from "./ui";
 
 /**
  * 「和下一段之間的轉場」：一次改兩邊（這段的離場＋下一段的入場，同一個樣式與長度），
@@ -50,7 +47,7 @@ export function TransitionPicker({ controller, view, clip }: { controller: Sessi
             value={current?.presetId ?? ""}
             disabled={locked}
             onChange={(event) => apply(event.target.value, seconds)}
-            className={selectClass}
+            className={panelSelectClass}
             aria-label="轉場樣式"
           >
             <option value="">無</option>
@@ -67,7 +64,7 @@ export function TransitionPicker({ controller, view, clip }: { controller: Sessi
               setSeconds(value);
               if (current) apply(current.presetId, value);
             }}
-            className={selectClass}
+            className={panelSelectClass}
             aria-label="轉場長度"
           >
             {durations.map((value) => <option key={value} value={value}>{Number(value.toFixed(3))} 秒</option>)}

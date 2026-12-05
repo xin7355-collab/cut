@@ -6,6 +6,7 @@ import { mainVideoTrack, visualSegments } from "../media/plan";
 import type { TimeRange } from "../media/silence";
 import { CopyProgress, MediaNotice } from "./media";
 import { AddMedia } from "./AddMedia";
+import { ColorPicker } from "./ColorPicker";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { SilenceCut } from "./SilenceCut";
 import { TransitionPicker } from "./TransitionPicker";
@@ -339,6 +340,7 @@ function ClipPanel({ controller, view, clip, playhead, onDeleted }: { controller
         <input ref={volumeRef} type="range" min={0} max={200} step={5} value={volume} disabled={!analysis.canMove} onChange={(event) => setVolume(Number(event.target.value))} className="w-full accent-amber-400" aria-label="音量" />
       </label>
       <TransitionPicker controller={controller} view={view} clip={clip} />
+      <ColorPicker controller={controller} view={view} clip={clip} />
       {analysis.blockers.length ? (
         <div className="rounded-xl bg-amber-950/40 p-3 text-sm text-amber-200">
           <div className="mb-1 font-medium">有些動作要在電腦上做：</div>

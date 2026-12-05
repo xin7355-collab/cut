@@ -50,6 +50,9 @@ export function Stat({ label, value }: { label: string; value: ReactNode }) {
  * 原生 change 事件：range 放開手指、color 選色器關閉時才觸發一次。
  * React 的 onChange 其實是 input 事件，拖一下就會觸發幾十次，每次都變成一筆復原紀錄。
  */
+/** 片段面板在深色卡片上：選單用和按鈕一樣的底色，才看得出是可以點的框。 */
+export const panelSelectClass = "min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px] text-slate-100 disabled:opacity-50";
+
 export function useNativeChange<T extends HTMLInputElement | HTMLSelectElement>(handler: (value: string) => void) {
   const ref = useRef<T>(null);
   const latest = useRef(handler);

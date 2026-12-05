@@ -35,6 +35,8 @@ export interface ClipView {
   transitionIn: TransitionView | null;
   /** 片段結尾的轉場（離場）；沒有是 null。 */
   transitionOut: TransitionView | null;
+  /** 調色值（Editkin 的 ColorAdjustments，只收數字）；片段沒有調色資料是 null。缺的值由使用的一方照 Editkin 補預設。 */
+  color: Readonly<Record<string, number>> | null;
   analysis: ClipAnalysis;
 }
 
@@ -137,6 +139,12 @@ export function editabilityOf(doc: JsonObject): Editability {
   };
 }
 
+function colorOf(value: unknown): Readonly<Record<string, number>> | null {
+  if (!isObject(value)) return null;
+  const entries = Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]));
+  return Object.fromEntries(entries);
+}
+
 /** 和剪輯核心同一個判斷（isObject）：不是物件的值不算轉場。 */
 function transitionOf(value: unknown): TransitionView | null {
   if (!isObject(value)) return null;
@@ -186,6 +194,7 @@ export function buildView(doc: JsonObject): ProjectView {
         volume: num(clip.volume) ?? 1,
         transitionIn: transitionOf(creative?.transitionIn),
         transitionOut: transitionOf(creative?.transitionOut),
+        color: colorOf(clip.color),
         analysis: analyzeClip(doc, trackIndex, clipIndex),
       };
     }),

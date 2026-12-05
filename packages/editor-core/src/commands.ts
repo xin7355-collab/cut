@@ -53,6 +53,17 @@ export interface CreativePatch {
   transitionOut?: TransitionInput | null;
 }
 
+/** Editkin 0.15 片段調色（ColorAdjustments）的欄位。白平衡三個通道是 log2 增益，舊檔可以沒有。 */
+export const COLOR_KEYS = [
+  "brightness", "contrast", "saturation", "hue", "exposure", "temperature", "tint", "pivot",
+  "shadows", "highlights", "blacks", "whites", "whiteBalanceRed", "whiteBalanceGreen", "whiteBalanceBlue",
+] as const;
+export type ColorKey = (typeof COLOR_KEYS)[number];
+export type ColorValues = Record<ColorKey, number>;
+
+/** set_clip_color 的修改：只寫要改的值，沒寫的不動（和 Editkin 一樣是合併，不是整組換掉）。 */
+export type ColorPatch = Partial<ColorValues>;
+
 export interface CaptionStylePatch {
   fontFamily?: string;
   fontSize?: number;
@@ -83,6 +94,7 @@ export type EditCommand =
   | { type: "import_asset"; asset: AssetInput }
   | { type: "add_clip"; clip: ClipInput }
   | { type: "set_clip_creative"; clipId: string; patch: CreativePatch }
+  | { type: "set_clip_color"; clipId: string; patch: ColorPatch }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
   | { type: "delete_caption"; captionId: string }
@@ -101,6 +113,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   import_asset: "加入素材",
   add_clip: "加入片段",
   set_clip_creative: "轉場",
+  set_clip_color: "調色",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
   delete_caption: "刪除字幕",

@@ -64,7 +64,11 @@ if (installed !== zodVersion) {
   retry("npm install zod", () => execFileSync("npm", ["install", "--prefix", oracleRoot, "--no-save", "--no-package-lock", "--ignore-scripts", "--no-audit", "--no-fund", `zod@${zodVersion}`], { stdio: "inherit" }));
 }
 
-const result = spawnSync(process.execPath, ["--import", "tsx", join(root, "tools", "editkin-oracle", "compare.ts"), ...process.argv.slice(2)], {
+// --color-reference：改跑濾鏡的標準答案產生器（要有 ffmpeg），結果寫進 tests/fixtures/color-reference.json。
+const colorReference = process.argv.includes("--color-reference");
+const script = colorReference ? "colorReference.ts" : "compare.ts";
+const args = process.argv.slice(2).filter((arg) => arg !== "--color-reference");
+const result = spawnSync(process.execPath, ["--import", "tsx", join(root, "tools", "editkin-oracle", script), ...args], {
   cwd: root,
   stdio: "inherit",
   env: {

@@ -1,5 +1,7 @@
+import type { ColorValues } from "@cut/editor-core";
 import { asObjects, isObject, type AssetView, type CaptionView, type JsonObject, type ProjectView, type TrackView } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
+import { gradeOf } from "./color";
 import { segmentTransitions, transitionKind, type SegmentTransitions } from "./transitions";
 
 /** 時間軸上一段要畫出來（或要出聲）的片段，時間單位是秒。 */
@@ -16,6 +18,8 @@ export interface VisualSegment extends Segment {
   kind: "video" | "image";
   /** 頭尾的轉場（手機畫得出來的才有）。 */
   transitions?: SegmentTransitions;
+  /** 濾鏡／調色（不是原色才有）。 */
+  grade?: ColorValues;
 }
 
 export interface AudioSegment extends Segment {
@@ -61,7 +65,10 @@ export function visualSegments(view: ProjectView): VisualSegment[] {
     const asset = view.assetById.get(clip.assetId);
     if (clip.duration <= EPSILON || !asset || asset.isComposition || (asset.kind !== "video" && asset.kind !== "image")) return [];
     const transitions = segmentTransitions(clip);
-    return [{ ...segmentOf(clip), kind: asset.kind, ...(transitions ? { transitions } : {}) }];
+    // 有關鍵影格或表達式動畫的片段，Editkin 的調色跟著動畫走：手機不畫（輸出前會提醒動畫不會出現）。
+    const animated = clip.analysis.blockers.some((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
+    const grade = animated ? null : gradeOf(clip.color);
+    return [{ ...segmentOf(clip), kind: asset.kind, ...(transitions ? { transitions } : {}), ...(grade ? { grade } : {}) }];
   }).sort((a, b) => a.start - b.start);
 }
 
@@ -116,7 +123,6 @@ function isDefault(value: unknown, defaults: Record<string, number>): boolean {
 }
 
 const NEUTRAL_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
-const NEUTRAL_COLOR = { brightness: 0, contrast: 1, saturation: 1, hue: 0, exposure: 0, temperature: 0, tint: 0 };
 
 /** 電腦版才有、手機輸出做不到的效果：列出來讓使用者知道輸出的影片會少什麼，而不是默默不見。 */
 function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView | null): string[] {
@@ -132,11 +138,13 @@ function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView 
       if (Array.isArray(value)) return value.length > 0;
       return value !== undefined && value !== null;
     });
-    // 欄位依 Editkin 0.15 的片段格式：這些有設定時畫面會跟原片不同。
-    return creativeUsed || !isDefault(clip.transform, NEUTRAL_TRANSFORM) || !isDefault(clip.color, NEUTRAL_COLOR) || asObjects(clip.keyframes).length > 0
+    // 欄位依 Editkin 0.15 的片段格式：這些有設定時畫面會跟原片不同。調色（color）手機會畫，不算。
+    // 表達式動畫也算：手機畫不出來，有調色的話也照原色輸出（visualSegments），要讓使用者知道。
+    return creativeUsed || !isDefault(clip.transform, NEUTRAL_TRANSFORM) || asObjects(clip.keyframes).length > 0
+      || (isObject(clip.expressions) && Object.keys(clip.expressions).length > 0)
       || asObjects(clip.masks).length > 0 || ["transform3d", "floatingFrame", "layout", "chromaKey"].some((key) => clip[key] !== undefined && clip[key] !== null);
   }).length;
-  if (effects) warnings.push(`${effects} 個片段有調色、濾鏡、特效、遮罩或動畫，手機輸出時這些效果不會出現。`);
+  if (effects) warnings.push(`${effects} 個片段有電腦版的濾鏡樣式、特效、遮罩、位置縮放或動畫，手機輸出時這些效果不會出現。`);
   const unknownTransitions = (main?.clips ?? []).flatMap((clip) => [clip.transitionIn, clip.transitionOut])
     .filter((transition) => transition !== null && !transitionKind(transition.presetId))
     .map((transition) => transition!.presetId);

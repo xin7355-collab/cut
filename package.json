@@ -16,6 +16,7 @@
     "test": "vitest run",
     "fixtures": "tsx tools/fixtures/build-fixtures.ts",
     "oracle": "node tools/editkin-oracle/run.mjs",
+    "color:reference": "node tools/editkin-oracle/run.mjs --color-reference",
     "asr:check": "tsx tools/asr/checkModels.ts",
     "db:test": "bash supabase/tests/run.sh",
     "dev": "npm run dev -w @cut/web",

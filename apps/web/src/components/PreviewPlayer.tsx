@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JsonObject, ProjectView } from "@cut/project-adapter";
 import { activeCaptions, captionDrawStyle, drawCaptionLayout, layoutCaptions } from "../media/captions";
+import { gradeKey } from "../media/color";
+import { FrameGrader } from "../media/colorGl";
 import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
 import { musicSegments, segmentIndexAt, sourceTimeAt, visualSegments, type Segment, type VisualSegment } from "../media/plan";
 import { PreviewMusic } from "../media/previewMusic";
@@ -21,6 +23,11 @@ interface PreviewProps {
 const REPORT_INTERVAL_MS = 66;
 /** 使用者在播放中自己拖了時間軸（差距超過這個秒數）就停下來，讓他看停住的畫面。 */
 const SCRUB_THRESHOLD = 0.3;
+/** 濾鏡預覽最多算多少像素：預覽畫面不大，720p 已經比 iPhone 上的預覽框還細。 */
+const GRADE_PIXELS = 1280 * 720;
+/** 不能用顯示晶片、改用 CPU 時：解析度降低、播放中最多每 0.1 秒畫一次，不讓播放卡住。 */
+const CPU_GRADE_PIXELS = 640 * 400;
+const CPU_GRADE_INTERVAL_MS = 100;
 
 /**
  * video：<video> 在播一段影片，時間跟著影片走。
@@ -49,14 +56,19 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   const layer = useRef<HTMLDivElement>(null);
   const flash = useRef<HTMLDivElement>(null);
   const photo = useRef<HTMLImageElement>(null);
+  /** 套了濾鏡的畫面（蓋在影片或照片上面）。 */
+  const graded = useRef<HTMLCanvasElement>(null);
+  const grader = useRef<FrameGrader | null>(null);
+  /** 最後畫的是哪個來源、哪個時間點、哪組濾鏡：沒變就不重畫。 */
+  const gradeState = useRef({ stamp: "", source: "", lastCpu: 0 });
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [playing, setPlaying] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
   /** 正在顯示的照片網址（不是照片時是 null）。 */
   const [still, setStill] = useState<string | null>(null);
   const state = useRef({ mode: null as Mode | null, frame: 0, lastReport: 0, reported: playhead, pendingSeek: null as number | null });
-  const latest = useRef({ segments, music, media, view, setPlayhead, box });
-  latest.current = { segments, music, media, view, setPlayhead, box };
+  const latest = useRef({ segments, music, media, view, setPlayhead, box, playhead });
+  latest.current = { segments, music, media, view, setPlayhead, box, playhead };
 
   const anyLinked = segments.some((segment) => media.has(segment.assetId));
   const current = segmentIndexAt(segments, playhead);
@@ -92,10 +104,82 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   }, []);
 
   /**
+   * 濾鏡：把正在顯示的影片或照片畫進一張畫布、套上色彩表（和輸出同一套 color.ts），蓋在原本的畫面上。
+   * 原本的 <video>／<img> 只是變透明、繼續播放：藏起來（display: none）的話，iPhone 可能不再更新影片畫面。
+   */
+  const paintGrade = useCallback((time: number, force = false) => {
+    const canvas = graded.current;
+    if (!canvas) return;
+    const { segments: list, box: size } = latest.current;
+    const index = segmentIndexAt(list, time);
+    const segment: VisualSegment | null = index >= 0 ? list[index]! : null;
+    const source = segment?.kind === "image" ? photo.current : segment ? video.current : null;
+    const memo = gradeState.current;
+    if (!segment?.grade || !source || !size.width) {
+      canvas.style.display = "none";
+      delete canvas.dataset.graded;
+      if (video.current) video.current.style.opacity = "";
+      if (photo.current) photo.current.style.opacity = "";
+      memo.stamp = "";
+      return;
+    }
+    // 有濾鏡就一直蓋著：剛換來源、畫面還沒讀好時，寧可短暫黑一下，也不要閃一下沒調色的畫面。
+    source.style.opacity = "0";
+    canvas.style.display = "block";
+    const isVideo = source instanceof HTMLVideoElement;
+    const width = isVideo ? source.videoWidth : source.naturalWidth;
+    const height = isVideo ? source.videoHeight : source.naturalHeight;
+    const ready = isVideo ? source.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !source.seeking : source.complete;
+    const sourceKey = `${isVideo ? "video" : "photo"}:${source.currentSrc}`;
+    if (!width || !height || !ready) {
+      // 換了來源還沒讀好：清掉上一個來源的畫面。讀好時（loadeddata、seeked、load）會再畫一次。
+      if (memo.source !== sourceKey) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+      memo.stamp = "";
+      return;
+    }
+    const engine = (grader.current ??= new FrameGrader());
+    const playingNow = state.current.mode !== null;
+    if (engine.cpu && playingNow && !force && performance.now() - memo.lastCpu < CPU_GRADE_INTERVAL_MS) return;
+    const rect = containRect(width, height, size);
+    const ratio = Math.min(3, window.devicePixelRatio || 1);
+    let pixelsWide = Math.max(1, Math.round(rect.width * ratio));
+    let pixelsHigh = Math.max(1, Math.round(rect.height * ratio));
+    const limit = engine.cpu ? CPU_GRADE_PIXELS : GRADE_PIXELS;
+    if (pixelsWide * pixelsHigh > limit) {
+      const scale = Math.sqrt(limit / (pixelsWide * pixelsHigh));
+      pixelsWide = Math.max(1, Math.round(pixelsWide * scale));
+      pixelsHigh = Math.max(1, Math.round(pixelsHigh * scale));
+    }
+    const stamp = [sourceKey, isVideo ? source.currentTime : 0, gradeKey(segment.grade), pixelsWide, pixelsHigh, rect.x, rect.y].join("|");
+    if (!force && stamp === memo.stamp) return;
+    try {
+      engine.begin(pixelsWide, pixelsHigh).drawImage(source, 0, 0, pixelsWide, pixelsHigh);
+      const result = engine.finish(segment.grade);
+      if (canvas.width !== pixelsWide || canvas.height !== pixelsHigh) {
+        canvas.width = pixelsWide;
+        canvas.height = pixelsHigh;
+      }
+      canvas.getContext("2d")?.drawImage(result, 0, 0);
+    } catch {
+      // 畫不出來（例如照片檔壞了）：改顯示原本的畫面，不讓預覽整個黑掉。
+      canvas.style.display = "none";
+      source.style.opacity = "";
+      memo.stamp = "";
+      return;
+    }
+    Object.assign(canvas.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    canvas.dataset.graded = engine.cpu ? "cpu" : "gpu";
+    memo.stamp = stamp;
+    memo.source = sourceKey;
+    if (engine.cpu) memo.lastCpu = performance.now();
+  }, []);
+
+  /**
    * 套上播放頭那一格的轉場效果（和輸出同一套公式：transitions.ts）。播放中每一格都直接改樣式，
    * 不經過 React 重畫：轉場只有零點幾秒，跟著 66 毫秒一次的播放頭更新會一頓一頓的。
    */
   const paint = useCallback((time: number) => {
+    paintGrade(time);
     const target = layer.current;
     const glow = flash.current;
     if (!target || !glow) return;
@@ -117,7 +201,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     const height = element instanceof HTMLVideoElement ? element.videoHeight : (element?.naturalHeight ?? 0);
     const rect = containRect(width, height, size);
     Object.assign(glow.style, { display: "block", left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`, opacity: String(effect.flash) });
-  }, []);
+  }, [paintGrade]);
 
   /** 把 <video> 換成某個片段、跳到對應位置。回傳 null 代表這段沒有可播的檔案。 */
   const load = useCallback((segment: Segment, time: number): LinkedMedia | null => {
@@ -279,6 +363,9 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   useEffect(() => () => {
     musicPlayer.current?.dispose();
     musicPlayer.current = null;
+    // iPhone 同時能開的 WebGL 有限：離開時就還回去。
+    grader.current?.dispose();
+    grader.current = null;
   }, []);
 
   useEffect(() => {
@@ -288,13 +375,21 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       const target = state.current.pendingSeek;
       if (target !== null) seek(element, target);
     };
+    // 停住時影片畫面讀好了（跳轉完成）：重畫濾鏡。播放中每一格本來就會畫。
+    const regrade = () => {
+      if (state.current.mode === null) paintGrade(latest.current.playhead, true);
+    };
     element.addEventListener("loadedmetadata", flush);
     element.addEventListener("seeked", flush);
+    element.addEventListener("seeked", regrade);
+    element.addEventListener("loadeddata", regrade);
     return () => {
       element.removeEventListener("loadedmetadata", flush);
       element.removeEventListener("seeked", flush);
+      element.removeEventListener("seeked", regrade);
+      element.removeEventListener("loadeddata", regrade);
     };
-  }, [seek]);
+  }, [seek, paintGrade]);
 
   // 字幕畫在影片上面的畫布：和輸出用同一套排版，所以這裡看到的位置、大小、換行就是輸出的樣子。
   // fontEpoch 在字型下載完成時改變：畫布不會自己換字型，要重畫一次才會從備援字型換成選的字型。
@@ -332,11 +427,24 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
             disablePictureInPicture
             data-testid="preview-video"
           />
-          {still ? <img ref={photo} src={still} alt="" className="absolute inset-0 h-full w-full object-contain" data-testid="preview-photo" /> : null}
+          {still ? (
+            <img
+              ref={photo}
+              src={still}
+              alt=""
+              className="absolute inset-0 h-full w-full object-contain"
+              data-testid="preview-photo"
+              onLoad={() => {
+                if (state.current.mode === null) paintGrade(latest.current.playhead, true);
+              }}
+            />
+          ) : null}
+          {/* 濾鏡：位置與大小由 paintGrade 設成畫面內容的範圍（不含黑邊）。 */}
+          <canvas ref={graded} className="pointer-events-none absolute hidden" aria-hidden="true" data-testid="preview-graded" />
           {/* 閃白：plus-lighter 是把顏色加上去（和輸出一樣，不是蓋一層白）；Safari 9.1、Chrome 100 起支援（MDN 相容性資料）。 */}
           <div ref={flash} className="pointer-events-none absolute hidden bg-white [mix-blend-mode:plus-lighter]" aria-hidden="true" />
         </div>
-        <canvas ref={overlay} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />
+        <canvas ref={overlay} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-captions" />
         {!anyLinked ? (
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
         ) : currentMissing ? (

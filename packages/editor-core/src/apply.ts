@@ -3,8 +3,8 @@ import {
   validateEditable, type ClipAnalysis, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import {
-  EditError, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type CreativePatch, type EditCommand,
-  type KeepRange,
+  COLOR_KEYS, EditError, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type ColorKey, type ColorPatch,
+  type ColorValues, type CreativePatch, type EditCommand, type KeepRange,
 } from "./commands";
 
 /** Editkin 0.15 的時間容差（fastCommands.ts／timelineCommands.ts 的 EPSILON）。 */
@@ -91,6 +91,8 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   add_clip: "fast",
   // Editkin 的快速路徑不處理 set_clip_creative：走完整路徑，整理時把轉場長度夾到片段長度以內。
   set_clip_creative: "full",
+  // Editkin 的快速路徑（applyFastClipProperty）：只換片段的調色值，不整理轉場。
+  set_clip_color: "none",
   add_caption: "none",
   update_caption: "none",
   delete_caption: "none",
@@ -133,6 +135,8 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
       return { doc: addClip(doc, command.clip), command };
     case "set_clip_creative":
       return { doc: setClipCreative(doc, command.clipId, command.patch), command };
+    case "set_clip_color":
+      return { doc: setClipColor(doc, command.clipId, command.patch), command };
     case "add_caption": {
       const caption = { ...command.caption, id: command.caption.id ?? idFactory("caption") };
       return { doc: addCaption(doc, caption), command: { type: "add_caption", caption } };
@@ -573,12 +577,62 @@ const TRANSFORM_KEYS = ["x", "y", "scale", "rotation", "opacity"] as const;
  * Editkin 0.15 片段調色值的合法範圍（projectValidation.ts validateClipForTrack）。
  * 白平衡三個通道舊檔可以沒有（Editkin 開檔時補 0）；其他欄位是指令檢查的必要欄位。
  */
-export const COLOR_RANGES: Readonly<Record<string, readonly [number, number]>> = {
+export const COLOR_RANGES: Readonly<Record<ColorKey, readonly [number, number]>> = {
   brightness: [-1, 1], contrast: [0.1, 3], saturation: [0, 3], hue: [-180, 180], exposure: [-5, 5],
   temperature: [-1, 1], tint: [-1, 1], pivot: [0.1, 0.9], shadows: [-1, 1], highlights: [-1, 1], blacks: [-1, 1], whites: [-1, 1],
   whiteBalanceRed: [-4, 4], whiteBalanceGreen: [-4, 4], whiteBalanceBlue: [-4, 4],
 };
 const OPTIONAL_COLOR_KEYS: ReadonlySet<string> = new Set(["whiteBalanceRed", "whiteBalanceGreen", "whiteBalanceBlue"]);
+
+/** Editkin 0.15 的預設調色（types.ts DEFAULT_COLOR）：開檔時缺的值用這些補，所有值都是這些時畫面和原片一樣。 */
+export const NEUTRAL_COLOR: Readonly<ColorValues> = Object.freeze({
+  brightness: 0, contrast: 1, saturation: 1, hue: 0, exposure: 0, temperature: 0, tint: 0,
+  whiteBalanceRed: 0, whiteBalanceGreen: 0, whiteBalanceBlue: 0, pivot: 0.5, shadows: 0, highlights: 0, blacks: 0, whites: 0,
+});
+
+const isColorKey = (key: string): key is ColorKey => Object.hasOwn(COLOR_RANGES, key);
+
+/** 已知調色值哪一個超出 Editkin 的範圍（缺的值照 Editkin 開檔時補預設，不算錯；新版 Editkin 的欄位不檢查）。 */
+function colorRangeProblem(color: JsonObject): string | null {
+  for (const key of COLOR_KEYS) {
+    const value = color[key] ?? NEUTRAL_COLOR[key];
+    const [min, max] = COLOR_RANGES[key];
+    if (!isFiniteNumber(value) || value < min || value > max) return `調色「${COLOR_LABELS[key]}」必須介於 ${min} 與 ${max}`;
+  }
+  return null;
+}
+
+const COLOR_LABELS: Readonly<Record<ColorKey, string>> = {
+  brightness: "亮度", contrast: "對比", saturation: "飽和度", hue: "色相", exposure: "曝光", temperature: "色溫", tint: "色調",
+  pivot: "對比中心", shadows: "陰影", highlights: "亮部", blacks: "黑色", whites: "白色",
+  whiteBalanceRed: "白平衡紅", whiteBalanceGreen: "白平衡綠", whiteBalanceBlue: "白平衡藍",
+};
+
+/**
+ * Editkin 0.15 set_clip_color（fastCommands.ts applyFastClipProperty＋validateClipForTrack），自己實作：
+ * patch 合併進原本的調色值（沒寫的不動），合併後每個值都要在 Editkin 的範圍內。
+ * 原本沒有調色資料的片段補上 Editkin 的預設值（Editkin 開檔時也是這樣補，存檔就會寫出完整的一組）。
+ * 手機另外擋：
+ * - 鎖定的軌道；
+ * - 有關鍵影格或表達式動畫的片段：Editkin 輸出時調色跟著動畫的值走，改片段本身的值看不出效果，會誤以為壞了；
+ * - 不認得的欄位（Editkin 的指令檢查會默默濾掉，手機寧可說清楚，免得以為改到了）。
+ */
+function setClipColor(doc: JsonObject, clipId: string, patch: ColorPatch): JsonObject {
+  const { trackIndex, track, clip, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canMove);
+  const animated = analysis.blockers.find((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
+  if (animated) throw new EditError("這段有關鍵影格或表達式動畫，調色會跟著動畫變：請在電腦上用 Editkin 調。", "BLOCKED", animated.code);
+  if (!isObject(patch as JsonValue)) throw new EditError("調色資料不完整", "BAD_DATA");
+  for (const [key, value] of Object.entries(patch)) {
+    if (!isColorKey(key)) throw new EditError(`不認識的調色欄位：${key}`, "BAD_DATA");
+    if (!isFiniteNumber(value)) throw new EditError(`調色「${COLOR_LABELS[key]}」不是數字`, "BAD_DATA");
+  }
+  const color: JsonObject = { ...(isObject(clip.color) ? clip.color : NEUTRAL_COLOR), ...(patch as JsonObject) };
+  const problem = colorRangeProblem(color);
+  if (problem) throw new EditError(problem, "OUT_OF_RANGE");
+  const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? { ...clip, color } : candidate));
+  return replaceTrackClips(doc, trackIndex, clips);
+}
 
 /** 調色值哪裡不合法（null = 合法）。調色功能也用同一份規則，兩邊的範圍才不會不一樣。 */
 export function colorProblem(color: JsonValue | undefined): string | null {

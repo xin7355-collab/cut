@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyEdit } from "@cut/editor-core";
-import { buildView, createPhoneProject, parseEditkinText, type JsonObject } from "@cut/project-adapter";
+import { applyEdit, NEUTRAL_COLOR } from "@cut/editor-core";
+import { asObjects, buildView, createPhoneProject, parseEditkinText, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import { buildRenderPlan, estimateBytes, mainTrackSpeech, mainVideoTrack, musicSegments, outputSize, segmentIndexAt, sourceTimeAt, videoBitrate, visualSegments, type Segment } from "./plan";
 
@@ -32,7 +32,7 @@ describe("buildRenderPlan", () => {
     expect(linked.missingAudio).toEqual([]);
   });
 
-  it("電腦做的澎湖專案：背景音樂照音量混進來；缺音樂只提醒、缺影片才擋；調色與手機不認得的轉場列成提醒", () => {
+  it("電腦做的澎湖專案：背景音樂照音量混進來；缺音樂只提醒、缺影片才擋；濾鏡樣式與手機不認得的轉場列成提醒", () => {
     const doc = fixture("penghu-trip.editkin.json");
     const view = buildView(doc);
     const plan = buildRenderPlan(doc, view, new Set(["asset-beach", "asset-boat", "asset-sunset"]));
@@ -42,7 +42,7 @@ describe("buildRenderPlan", () => {
     expect(plan.missingAudio.map((asset) => asset.name)).toEqual(["summer.mp3"]);
     // clip-sunset 的濾鏡（lookPresetId）做不到；兩邊的 cross_dissolve 不是 Editkin 0.15 內建的樣式，手機不知道怎麼畫。
     expect(plan.warnings).toEqual([
-      "1 個片段有調色、濾鏡、特效、遮罩或動畫，手機輸出時這些效果不會出現。",
+      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、位置縮放或動畫，手機輸出時這些效果不會出現。",
       "2 個轉場是手機不認得的樣式（cross_dissolve），輸出時那裡會直接切換。",
     ]);
     expect(plan.video.every((segment) => segment.transitions === undefined)).toBe(true);
@@ -58,8 +58,40 @@ describe("buildRenderPlan", () => {
     expect(plan.video.map((segment) => segment.clipId)).toEqual(["clip-plain", "clip-animated"]);
     expect(plan.warnings).toEqual([
       "另外 2 條畫面軌（疊在主畫面上的畫面）不會輸出。",
-      "1 個片段有調色、濾鏡、特效、遮罩或動畫，手機輸出時這些效果不會出現。",
+      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、位置縮放或動畫，手機輸出時這些效果不會出現。",
     ]);
+  });
+
+  it("濾鏡／調色：帶進畫面片段（輸出與預覽照著畫），不列成提醒；有關鍵影格動畫的片段不畫調色", () => {
+    const doc = phoneDoc();
+    const [first, second] = mainVideoTrack(buildView(doc))!.clips;
+    const next = applyEdit(doc, { type: "set_clip_color", clipId: first!.id, patch: { saturation: 0, contrast: 1.15 } }).doc;
+    const plan = buildRenderPlan(next, buildView(next), new Set());
+    expect(plan.video.find((segment) => segment.clipId === first!.id)?.grade).toEqual({ ...NEUTRAL_COLOR, saturation: 0, contrast: 1.15 });
+    expect(plan.video.find((segment) => segment.clipId === second!.id)?.grade).toBeUndefined();
+    expect(plan.warnings).toEqual([]);
+
+    // 電腦版：有關鍵影格的片段即使有調色值也不畫（Editkin 的調色跟著動畫走），列在「動畫」的提醒裡。
+    const advanced = fixture("advanced.editkin.json");
+    const tracks = asObjects(advanced.tracks).map((track) => ({
+      ...track,
+      clips: asObjects(track.clips).map((clip) => (clip.id === "clip-animated" || clip.id === "clip-plain" ? { ...clip, color: { ...(clip.color as JsonObject), saturation: 0 } } : clip)),
+    }));
+    const animated = { ...advanced, tracks };
+    const graded = buildRenderPlan(animated, buildView(animated), new Set());
+    expect(graded.video.map((segment) => [segment.clipId, segment.grade?.saturation])).toEqual([["clip-plain", 0], ["clip-animated", undefined]]);
+
+    // 只有表達式動畫（沒有關鍵影格）也一樣：不畫調色，而且要列在提醒裡，不是默默照原色輸出。
+    const expressive = {
+      ...next,
+      tracks: asObjects(next.tracks).map((track) => ({
+        ...track,
+        clips: asObjects(track.clips).map((clip) => (clip.id === first!.id ? { ...clip, expressions: { opacity: "0.5 + 0.5 * sin(t)" } } : clip)),
+      })),
+    };
+    const withExpressions = buildRenderPlan(expressive, buildView(expressive), new Set());
+    expect(withExpressions.video.find((segment) => segment.clipId === first!.id)?.grade).toBeUndefined();
+    expect(withExpressions.warnings).toContain("1 個片段有電腦版的濾鏡樣式、特效、遮罩、位置縮放或動畫，手機輸出時這些效果不會出現。");
   });
 
   it("手機加的轉場：認得的樣式帶進畫面片段（輸出與預覽照著畫），不列成提醒", () => {

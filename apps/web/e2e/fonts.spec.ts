@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, nav } from "./helpers";
+import { clipButtons, expect, nav } from "./helpers";
 import { CAPTION_AREA, RENDER_TIMEOUT, cropRgb, downloadVideo, exportVideo, maxGreen, strongDiff, test } from "./media";
 
 /** 字型檔（切片的 woff2）：用來模擬「字型還在路上」與「沒網路下載不到」。 */
@@ -48,9 +48,11 @@ test("字幕字型：預覽真的用選的字型畫，字型晚到也會重畫",
   });
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([media.red]);
+  // 等專案建好（會自動跳到時間軸）再切分頁：太早按「字幕」會被建好時的自動跳轉蓋掉，測試就等不到字幕的按鈕。
+  await expect(clipButtons(page)).toHaveCount(1);
   await addCaptionAtStart(page);
   await nav(page, "時間軸").click();
-  const overlay = page.getByTestId("preview").locator("canvas");
+  const overlay = page.getByTestId("preview-captions");
   await expect.poll(async () => (await canvasPrint(overlay)).ink, { message: "預覽上有畫出字幕" }).toBeGreaterThan(50);
   const fallback = (await canvasPrint(overlay)).hash;
 
@@ -72,6 +74,8 @@ test("字幕字型：輸出的影片用選的字型；下載不到字型時改�
   await page.route(FONT_FILES, (route) => route.abort("internetdisconnected"));
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([media.red]);
+  // 等專案建好（會自動跳到時間軸）再切分頁：太早按「字幕」會被建好時的自動跳轉蓋掉，測試就等不到字幕的按鈕。
+  await expect(clipButtons(page)).toHaveCount(1);
   await addCaptionAtStart(page);
   await chooseFont(page, "Noto Serif TC");
 

@@ -8,7 +8,10 @@ import {
   type JsonObject, type MediaAssetKind,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { applyEdit, EditError, type AssetInput, type ClipInput, type CreativePatch, type EditCommand, type TransitionInput } from "@cut/editor-core";
+import {
+  applyEdit, COLOR_KEYS, COLOR_RANGES, EditError, NEUTRAL_COLOR, type AssetInput, type ClipInput, type ColorPatch, type CreativePatch, type EditCommand,
+  type TransitionInput,
+} from "@cut/editor-core";
 
 const editkinDir = process.env.ORACLE_EDITKIN_DIR;
 if (!editkinDir) throw new Error("請用 `npm run oracle` 執行（它會先準備好 Editkin 原始碼）");
@@ -259,6 +262,7 @@ function transitionBetween(left: string, right: string, transition: TransitionIn
 }
 
 const creativeOf = (clipId: string, patch: CreativePatch): EditCommand => ({ type: "set_clip_creative", clipId, patch });
+const colorOf = (clipId: string, patch: ColorPatch): EditCommand => ({ type: "set_clip_color", clipId, patch });
 
 interface Scenario {
   name: string;
@@ -401,6 +405,29 @@ const SCENARIOS: Scenario[] = [
       ],
     }],
   },
+  { name: "調色：鮮豔（飽和度、對比）", base: "phone-made", commands: [colorOf("clip-p2", { saturation: 1.35, contrast: 1.08 })], expect: "same" },
+  {
+    name: "調色：黑白、加暖色，再改回原色", base: "phone-made", expect: "same", commands: [
+      colorOf("clip-p4", { saturation: 0, contrast: 1.15 }),
+      colorOf("clip-p4", { temperature: 0.45 }),
+      colorOf("clip-p4", { saturation: 1, contrast: 1, temperature: 0 }),
+    ],
+  },
+  {
+    name: "調色：套用到全部片段（一次復原）", base: "phone-made", expect: "same", commands: [{
+      type: "batch", label: "套用到全部片段", commands: ["clip-p2", "clip-p4", "clip-p6"].map((clipId) => colorOf(clipId, { saturation: 0.75, temperature: 0.3, contrast: 0.9, blacks: 0.5, highlights: -0.25 })),
+    }],
+  },
+  { name: "調色：每個值的邊界", base: "phone-made", commands: [colorOf("clip-p6", { contrast: 0.1, saturation: 3, hue: 180, exposure: -5, pivot: 0.1, shadows: -1, whites: 1, whiteBalanceRed: 4, whiteBalanceBlue: -4 })], expect: "same" },
+  { name: "調色：有轉場的片段，轉場不動", base: "penghu-busy", commands: [colorOf("clip-boat", { temperature: -0.3, tint: 0.2 })], expect: "same" },
+  { name: "調色：聲音片段（Editkin 也收，只是看不到）", base: "penghu-trip", commands: [colorOf("clip-music", { saturation: 0 })], expect: "same" },
+  { name: "調色：對比超出範圍", base: "phone-made", commands: [colorOf("clip-p2", { contrast: 3.5 })], expect: "both-refuse" },
+  { name: "調色：飽和度負數", base: "phone-made", commands: [colorOf("clip-p2", { saturation: -0.2 })], expect: "both-refuse" },
+  { name: "調色：白平衡超出 ±4", base: "phone-made", commands: [colorOf("clip-p2", { whiteBalanceGreen: -4.5 })], expect: "both-refuse" },
+  { name: "調色：不是數字", base: "phone-made", commands: [colorOf("clip-p2", { brightness: Number.NaN })], expect: "both-refuse" },
+  { name: "調色：批次裡有一個超出範圍，整批不生效", base: "phone-made", commands: [{ type: "batch", label: "套用到全部片段", commands: [colorOf("clip-p2", { saturation: 0 }), colorOf("clip-p4", { hue: 200 })] }], expect: "both-refuse" },
+  { name: "鎖定軌不在手機調色", base: "advanced", commands: [colorOf("clip-locked", { saturation: 0 })], expect: "ours-stricter" },
+  { name: "有關鍵影格的片段不在手機調色", base: "advanced", commands: [colorOf("clip-animated", { saturation: 0 })], expect: "ours-stricter" },
 ];
 
 // ───────────── 隨機情境 ─────────────
@@ -551,6 +578,32 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
     if (side < 0.8) patch.transitionIn = transition();
     if (side >= 0.4) patch.transitionOut = transition();
     return creativeOf(clipId, patch);
+  }
+
+  if (clips.length && roll < 0.91) {
+    // 濾鏡／調色：多半是範圍內的值（介面的做法），偶爾給剛好在邊界、超出一點、不是數字，或不存在的片段。
+    const { clip } = pick(clips);
+    const clipId = random() < 0.97 ? (clip.id as string) : "clip-missing";
+    const patch: ColorPatch = {};
+    for (let count = int(1, 3); count > 0; count -= 1) {
+      const key = pick(COLOR_KEYS);
+      const [min, max] = COLOR_RANGES[key];
+      patch[key] = pick([
+        () => min + (max - min) * random(),
+        () => min + (max - min) * random(),
+        () => Math.round((min + (max - min) * random()) * 100) / 100,
+        () => pick([min, max]),
+        () => NEUTRAL_COLOR[key],
+        () => pick([min - 0.01, max + 0.01]),
+        () => Number.NaN,
+      ])();
+    }
+    if (random() < 0.5) {
+      // 「套用到全部片段」：同一組值給同一軌的每一段。
+      const siblings = asObjects(asObjects(doc.tracks).find((item) => asObjects(item.clips).includes(clip))?.clips);
+      return { type: "batch", label: "套用到全部片段", commands: siblings.map((item) => colorOf(item.id as string, patch)) };
+    }
+    return colorOf(clipId, patch);
   }
 
   const op = random();

@@ -2,13 +2,16 @@ import {
   AudioSample, AudioSampleSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output,
   Quality, StreamTarget, canEncodeVideo, getFirstEncodableAudioCodec, type AudioCodec, type VideoSample,
 } from "mediabunny";
+import type { ColorValues } from "@cut/editor-core";
 import { AudioMixer, OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
 import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
+import { gradeKey } from "./color";
+import { FrameGrader } from "./colorGl";
 import { openAsset, pcmSource, type OpenedAsset } from "./decode";
 import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } from "./fonts";
 import { ImageError, rasterizeImage, releaseCanvas } from "./image";
 import type { LinkedMedia } from "./library";
-import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment } from "./plan";
+import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment, type VisualSegment } from "./plan";
 import { containRect, frameEffectAt, NO_EFFECT, type FrameEffect, type Rect } from "./transitions";
 
 /** 給使用者看的輸出錯誤（訊息裡有可以怎麼做）。 */
@@ -61,6 +64,7 @@ const EPSILON = 1e-6;
  * 不讓使用者在 0% 一直等下去。
  */
 const FONT_TIMEOUT_MS = 20_000;
+const CPU_GRADE_NOTE = "這支手機的瀏覽器不能用顯示晶片套濾鏡，改用 CPU 計算：顏色一樣，只是輸出比較慢。";
 
 /** 這個片段從 firstFrame 起的每一格要用素材的哪個時間點（依序）。 */
 function* frameTimestamps(segment: Segment, asset: OpenedAsset, fps: number, firstFrame: number, frameCount: number): Generator<number> {
@@ -119,8 +123,12 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   let output: Output | null = null;
   let mixer: AudioMixer | null = null;
   let frames: AsyncGenerator<VideoSample | null> | null = null;
-  /** 正在用的照片（已縮放到輸出大小）；連續兩段是同一張照片時不重解。 */
-  let still: { assetId: string; canvas: HTMLCanvasElement; content: Rect } | null = null;
+  /** 正在用的照片（已縮放到輸出大小、套好濾鏡）；連續兩段是同一張照片、同一個濾鏡時不重解。 */
+  let still: { key: string; canvas: HTMLCanvasElement; content: Rect } | null = null;
+  /** 有片段套了濾鏡才建立（不用濾鏡的影片不必開 WebGL）。 */
+  // 寫成 as：只在 graderFor 裡建立，TypeScript 看不到那邊的指定，finally 裡會誤以為一定是 null。
+  let grader = null as FrameGrader | null;
+  const graderFor = () => (grader ??= new FrameGrader(() => notes.push(CPU_GRADE_NOTE)));
   let disk: Awaited<ReturnType<typeof openDisk>> = null;
   let interrupted = false;
   const onVisibility = () => {
@@ -232,7 +240,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
           frames = null;
           current = index;
           const segment = index >= 0 ? plan.video[index]! : null;
-          if (still && still.assetId !== (segment?.kind === "image" ? segment.assetId : null)) {
+          if (still && still.key !== (segment?.kind === "image" ? stillKey(segment) : null)) {
             releaseCanvas(still.canvas);
             still = null;
           }
@@ -240,7 +248,12 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
             hint = index;
             if (segment.kind === "image") {
               const linked = media.get(segment.assetId)!;
-              still ??= { assetId: segment.assetId, ...(await rasterizeImage(linked.file, linked.file.name, size)) };
+              if (!still) {
+                const raster = await rasterizeImage(linked.file, linked.file.name, size);
+                // 照片整段同一張：濾鏡只套一次，之後每格直接貼。
+                if (segment.grade) gradeStill(raster.canvas, raster.content, segment.grade, graderFor());
+                still = { key: stillKey(segment), ...raster };
+              }
             } else {
               const asset = opened.get(segment.assetId)!;
               frames = asset.videoSink!.samplesAtTimestamps(frameTimestamps(segment, asset, plan.fps, frame, plan.frameCount));
@@ -259,7 +272,16 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
           const { value } = await frames.next();
           if (value) {
             // 依影片的旋轉資訊轉正、等比例縮放置中；比例不同時上下或左右留黑邊。
-            drawWithEffect(ctx, size, effect, containRect(value.displayWidth, value.displayHeight, size), () => value.drawWithFit(ctx, { fit: "contain" }));
+            const content = containRect(value.displayWidth, value.displayHeight, size);
+            if (segment?.grade && effect.alpha > 0) {
+              // 濾鏡只套在畫面內容上（和 Editkin 一樣先調色再放進畫面），黑邊維持全黑；轉場效果套在調好色的畫面上。
+              const layer = graderFor().begin(Math.max(1, Math.round(content.width)), Math.max(1, Math.round(content.height)));
+              value.drawWithFit(layer, { fit: "fill" });
+              const graded = graderFor().finish(segment.grade);
+              drawWithEffect(ctx, size, effect, content, () => ctx.drawImage(graded, content.x, content.y, content.width, content.height));
+            } else {
+              drawWithEffect(ctx, size, effect, content, () => value.drawWithFit(ctx, { fit: "contain" }));
+            }
             value.close();
           }
         }
@@ -310,10 +332,31 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     throw toUserError(error, interrupted, signal);
   } finally {
     releaseCanvas(still?.canvas ?? null);
+    grader?.dispose();
     document.removeEventListener("visibilitychange", onVisibility);
     await mixer?.close().catch(() => undefined);
     for (const asset of opened.values()) asset.input.dispose();
   }
+}
+
+/** 同一張照片、同一組濾鏡才能沿用已經縮放、套好色的畫布。 */
+function stillKey(segment: VisualSegment): string {
+  return `${segment.assetId}|${segment.grade ? gradeKey(segment.grade) : ""}`;
+}
+
+/**
+ * 把照片畫布裡照片佔的範圍（不含黑邊）套上濾鏡、貼回原處。範圍取到整數像素：
+ * 照片邊緣那一排是照片和黑邊混在一起的像素，套到也只差一點點，總比留一條沒調色的細線好。
+ */
+function gradeStill(canvas: HTMLCanvasElement, content: Rect, grade: ColorValues, grader: FrameGrader): void {
+  const left = Math.max(0, Math.floor(content.x));
+  const top = Math.max(0, Math.floor(content.y));
+  const width = Math.min(canvas.width, Math.ceil(content.x + content.width)) - left;
+  const height = Math.min(canvas.height, Math.ceil(content.y + content.height)) - top;
+  if (width < 1 || height < 1) return;
+  grader.begin(width, height).drawImage(canvas, left, top, width, height, 0, 0, width, height);
+  const graded = grader.finish(grade);
+  canvas.getContext("2d")!.drawImage(graded, 0, 0, width, height, left, top, width, height);
 }
 
 /**

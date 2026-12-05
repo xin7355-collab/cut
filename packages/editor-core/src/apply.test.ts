@@ -545,6 +545,70 @@ describe("set_clip_creative（轉場）", () => {
   });
 });
 
+describe("set_clip_color（濾鏡／調色）", () => {
+  const color = (doc: JsonObject, id: string) => clip(doc, id).color as JsonObject;
+
+  it("只改寫到的值、其他不動；原文件不變、其他片段與軌道共用同一個物件", () => {
+    const doc = phone();
+    const before = JSON.stringify(doc);
+    const original = color(doc, "clip-n2");
+    const next = edit(doc, { type: "set_clip_color", clipId: "clip-n2", patch: { saturation: 1.35, contrast: 1.08 } });
+    expect(JSON.stringify(doc)).toBe(before);
+    expect(color(next, "clip-n2")).toEqual({ ...original, saturation: 1.35, contrast: 1.08 });
+    // 欄位順序照原本的（合併，不是整組換掉），存出來的檔差異最小。
+    expect(Object.keys(color(next, "clip-n2"))).toEqual(Object.keys(original));
+    expect(clip(next, "clip-n4")).toBe(clip(doc, "clip-n4"));
+    expect(track(next, "audio-main")).toBe(track(doc, "audio-main"));
+    const back = edit(next, { type: "set_clip_color", clipId: "clip-n2", patch: { saturation: 1, contrast: 1 } });
+    expect(color(back, "clip-n2")).toEqual(original);
+    expect(errorsOf(next)).toEqual([]);
+    expect(parseEditkinText(serializeEditkin(next)).ok).toBe(true);
+  });
+
+  it("範圍邊界照 Editkin：剛好在邊界可以、超出拒絕；沒有調色資料的舊片段補上預設值再合併", () => {
+    const doc = phone();
+    const set = (patch: Record<string, unknown>, base = doc) => edit(base, { type: "set_clip_color", clipId: "clip-n2", patch: patch as never });
+    expect(color(set({ contrast: 0.1, saturation: 3, hue: -180, exposure: 5, pivot: 0.9, whiteBalanceBlue: -4 }), "clip-n2")).toMatchObject({ contrast: 0.1, saturation: 3, hue: -180, exposure: 5, pivot: 0.9, whiteBalanceBlue: -4 });
+    for (const patch of [{ contrast: 0.09 }, { contrast: 3.01 }, { saturation: -0.01 }, { hue: 181 }, { exposure: -5.5 }, { pivot: 0.95 }, { temperature: 1.2 }, { whiteBalanceRed: 4.5 }]) {
+      expect(errorCode(() => set(patch))).toBe("OUT_OF_RANGE");
+    }
+    expect(errorCode(() => set({ brightness: Number.NaN }))).toBe("BAD_DATA");
+    expect(errorCode(() => set({ brightness: Number.POSITIVE_INFINITY }))).toBe("BAD_DATA");
+    expect(errorCode(() => set({ brightness: "0.1" }))).toBe("BAD_DATA");
+    expect(errorCode(() => set({ glow: 1 }))).toBe("BAD_DATA");
+    const legacy = (() => {
+      const { color: _color, ...rest } = clip(doc, "clip-n2");
+      const tracks = asObjects(doc.tracks).map((item) => ({ ...item, clips: asObjects(item.clips).map((candidate) => (candidate.id === "clip-n2" ? rest : candidate)) }));
+      return { ...doc, tracks };
+    })();
+    expect(color(set({ tint: 0.2 }, legacy), "clip-n2")).toEqual({
+      brightness: 0, contrast: 1, saturation: 1, hue: 0, exposure: 0, temperature: 0, tint: 0.2,
+      whiteBalanceRed: 0, whiteBalanceGreen: 0, whiteBalanceBlue: 0, pivot: 0.5, shadows: 0, highlights: 0, blacks: 0, whites: 0,
+    });
+  });
+
+  it("鎖定的軌道、有關鍵影格動畫的片段、找不到片段：拒絕；批次裡有一個不行就整批不生效", () => {
+    const advanced = load("advanced");
+    expect(errorCode(() => edit(advanced, { type: "set_clip_color", clipId: "clip-locked", patch: { saturation: 0 } }))).toBe("BLOCKED");
+    expect(errorCode(() => edit(advanced, { type: "set_clip_color", clipId: "clip-animated", patch: { saturation: 0 } }))).toBe("BLOCKED");
+    expect(errorCode(() => edit(advanced, { type: "set_clip_color", clipId: "clip-missing", patch: { saturation: 0 } }))).toBe("NOT_FOUND");
+    const doc = phone();
+    const all: EditCommand = { type: "batch", label: "套用到全部片段", commands: [
+      { type: "set_clip_color", clipId: "clip-n2", patch: { saturation: 0 } },
+      { type: "set_clip_color", clipId: "clip-n4", patch: { saturation: -1 } },
+    ] };
+    expect(errorCode(() => edit(doc, all))).toBe("OUT_OF_RANGE");
+    expect(color(doc, "clip-n2").saturation).toBe(1);
+  });
+
+  it("新版 Editkin 多出來的調色欄位原封保留，不擋修改", () => {
+    const doc = phone();
+    const tracks = asObjects(doc.tracks).map((item) => ({ ...item, clips: asObjects(item.clips).map((candidate) => (candidate.id === "clip-n2" ? { ...candidate, color: { ...(candidate.color as JsonObject), filmGrain: 0.3 } } : candidate)) }));
+    const next = edit({ ...doc, tracks }, { type: "set_clip_color", clipId: "clip-n2", patch: { temperature: 0.4 } });
+    expect(color(next, "clip-n2")).toMatchObject({ filmGrain: 0.3, temperature: 0.4 });
+  });
+});
+
 describe("字幕", () => {
   it("新增：時間對齊影格、依開始時間排序、自動產生 id", () => {
     const doc = load("penghu-trip");
