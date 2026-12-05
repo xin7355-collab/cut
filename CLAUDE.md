@@ -65,12 +65,15 @@
 - 大檔暫存用 GitHub Release 附件（單檔上限 2 GiB、不進 git 歷史），repo 只放小標記檔觸發工作流。
 
 ## 7. 本專案資訊
-- 用途：「接力剪」——與 Editkin 相容（非官方）的手機剪輯工具：電腦存的 `.editkin.json` 在 iPhone 上改字幕、切片段，
-  存成新檔帶回電腦用 Editkin 輸出。研究與計畫在 `docs/`（PROJECT_AUDIT、COMPATIBILITY、ARCHITECTURE、IMPLEMENTATION_PLAN）。
+- 用途：「接力剪」——與 Editkin 相容（非官方）的手機剪輯工具，兩種用法：
+  - 手機剪輯：從相簿選影片、剪輯，直接在 iPhone 輸出 MP4（不需要電腦，影片不上傳；聲音要 iOS 26）。
+  - 接力：電腦存的 `.editkin.json` 在 iPhone 上改字幕、切片段，存成新檔帶回電腦用 Editkin 輸出。
+  - 研究與計畫在 `docs/`（PROJECT_AUDIT、COMPATIBILITY、ARCHITECTURE、IMPLEMENTATION_PLAN、DECISIONS）。
 - 主要檔案：
   - `packages/project-adapter/`：讀檔、判斷版本、盤點未知欄位（`known.ts` 是 Editkin 0.15 的欄位清單）、規則檢查、照原檔排版寫回。
   - `packages/editor-core/`：剪輯指令（名稱刻意對齊 Editkin 的 `EditorCommand`，方便對照與將來交給 Editkin MCP 重播）、復原／重做、存出。
-  - `apps/web/`：手機 PWA（本機模式，不連任何伺服器）；E2E 在 `apps/web/e2e/`（`npm run e2e`）。
+  - `apps/web/`：手機 PWA（本機模式，不連任何伺服器）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
+  - `apps/web/src/media/`：手機輸出 MP4（Mediabunny＋WebCodecs，MPL-2.0 原封使用、不改它的原始碼）。只輸出主畫面軌、聲音、字幕。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。
