@@ -5,6 +5,7 @@ import type { SessionController } from "../state/useSession";
 import { toast } from "../lib/toast";
 import { fontStack } from "../media/captions";
 import { useCaptionFonts } from "../media/useCaptionFonts";
+import { AutoCaptions } from "./AutoCaptions";
 import { Button, Card, Help, useNativeChange } from "./ui";
 
 interface CaptionsProps {
@@ -79,6 +80,7 @@ export function CaptionsTab({ controller, view, playhead, setPlayhead, selectedC
       ) : (
         <p className="rounded-xl bg-slate-800/50 p-3 text-sm text-slate-300">還沒有字幕。把播放頭移到要出現的位置，按「新增字幕」。</p>
       )}
+      <AutoCaptions controller={controller} view={view} />
       {view.captionStyle ? <StyleEditor controller={controller} style={view.captionStyle} disabled={!view.editable.captionStyle} /> : null}
     </Card>
   );

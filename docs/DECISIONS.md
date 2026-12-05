@@ -275,3 +275,52 @@
 | whisper.cpp 網頁版 | 需要多執行緒（SharedArrayBuffer），GitHub Pages 不能設定 |
 | vosk-browser | 中文辨識不準 |
 | Moonshine 舊的中文 Base 模型 | 不能商用（新的中文 Tiny Streaming 是 MIT，但 npm 版需要 SharedArrayBuffer） |
+
+## 自動字幕原型：transformers.js＋Whisper 在手機上辨識（0.3.0，2026-12-05）
+
+目的：讓你在 iPhone 上實測速度與準確度，再決定要不要正式做、用哪個模型。介面在「字幕」分頁的「自動字幕（實驗）」。
+
+### 做法
+
+- 辨識：transformers.js 4.3.2（Apache-2.0）＋ONNX Runtime Web（MIT），在背景執行緒跑 Whisper（權重 MIT）。
+  - 模型三選一（`apps/web/src/media/speech.ts` 的 `ASR_MODELS`，改名或下架只改這裡）：
+    onnx-community/whisper-tiny、base（預設）、small。
+  - 精度照 transformers.js 官方 Whisper 範例：WebGPU 編碼器 fp32、解碼器 q4；CPU 全部 q8；
+    small 在支援 fp16 的顯示晶片改用 fp16 編碼器（fp32 約 350 MB，手機吃不消）。
+  - 先試 WebGPU，失敗（記憶體、驅動、不支援的運算）就放掉模型、改用 CPU 重來，原因寫進結果。
+  - 長片照官方作法切 30 秒視窗、前後重疊 5 秒，每做完一個視窗更新進度。
+- 聲音：和輸出影片同一套混音（剪掉的、靜音的不辨識），1 秒一段降頻成 16 kHz 單聲道（95 階 Blackman 窗低通濾波）。
+- 中文：opencc-js 的 cn→twp（連用詞一起換成台灣用法）。
+- 斷句：每句最多 18 個字寬（中文 1、英數 0.5），在標點、空白處切，切成最少句、且最長的那句最短；
+  時間照字數分配、對齊影格、不重疊。
+- 已知的 Whisper 幻覺句（「字幕由 Amara.org 社群提供」「請不吝點贊訂閱」等）直接略過，畫面上會說略過幾句。
+- 加進字幕是一個批次動作：按一次「復原」整批拿掉。也可以選「取代現有字幕」。
+- 「複製測試結果」：版本、瀏覽器識別字串、模型與精度、用 GPU 還是 CPU（沒用 GPU 的原因）、下載量、各階段花的時間、辨識出的文字。
+
+### 為什麼這樣選
+
+- 模型從 Hugging Face 下載、不放進 repo：單檔超過 100 MB 不能進 GitHub。
+  - 這打破了「本機模式不連任何伺服器」：例外只有下載模型，聲音不上傳；畫面上的說明有寫。
+- ONNX Runtime 的 wasm 放在自己的網站（約 27 MB，壓縮後約 7 MB），不用 transformers.js 預設的 jsDelivr：
+  少一個外部相依，版本也一定和打包的程式一致。
+- 自動字幕的程式（約 0.5 MB）、繁中字典（約 1 MB）、wasm 不預先快取：沒用的人不必多下載；用過一次就留在手機上。
+- transformers.js 的 package.json 列了只有 Node 才用的 onnxruntime-node（約 300 MB、有安裝腳本）與 sharp：
+  用 npm overrides 換成 `tools/stubs/` 裡的空殼套件（被呼叫就丟出中文錯誤）；網頁版本來就不會載入它們。
+- 第三方授權：背景執行緒是另外打包的，Vite 內建的授權清單會漏掉 transformers.js、ONNX Runtime，
+  以及 transformers.js 內嵌的 tokenizers、jinja；由 `tools/build/workerLicenses.ts` 補進同一個檔（E2E 有檢查）。
+  ONNX Runtime 的 npm 套件沒附 LICENSE：用上游 repo 的 MIT 條文補，並附它 wasm 內其他元件的授權清單網址。
+
+### 驗證
+
+- 【已驗證，本機 Chromium／Linux】假辨識器的 E2E 6 項：簡轉繁、斷句、略過幻覺句、加入／取代／復原、取消、中斷提示、
+  錯誤訊息、連不到 Hugging Face 時的說明。
+- 【已驗證，本機】真的 whisper-tiny（q8，CPU）辨識 ffmpeg flite 合成的英文：整個測試（含開網頁、建專案）8 秒跑完，文字正確。
+  這個開發環境連不到 Hugging Face，模型檔取自 npm 上的另一個套件，只在本機測試用（沒進 repo）。
+- 【交給 CI】`Auto captions smoke test` 工作流：每週一檢查模型檔都還在（只送 HEAD）並列出實際大小；真的下載 tiny 辨識英文。
+- 【尚待真機驗證】iPhone 上背景執行緒能不能用 WebGPU、記憶體夠不夠（base、small）、速度、中文與台灣口音、中英夾雜的準確度。
+
+### 測完要決定的事
+
+1. 準確度夠不夠：不夠就考慮雲端備選（聲音要上傳，要你同意並設預算上限）。
+2. 預設模型：base 還是 small（看速度，以及會不會被系統砍掉重新載入）。
+3. 要不要正式做：超過 10 分鐘分段辨識、逐句修改辨識結果、辨識前先切掉沒講話的段落。

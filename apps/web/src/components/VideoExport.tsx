@@ -5,6 +5,7 @@ import { buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
 import type { RenderResult } from "../media/render";
 import { shareFile } from "../lib/share";
 import { toast } from "../lib/toast";
+import { keepScreenOn } from "../lib/wakeLock";
 import { MediaNotice } from "./media";
 import { Button } from "./ui";
 
@@ -23,16 +24,6 @@ function remaining(status: Extract<Status, { kind: "rendering" }>): string {
   if (status.done < 1 || status.elapsedMs < 2000) return "估算剩餘時間中…";
   const seconds = Math.ceil(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
   return seconds >= 60 ? `約剩 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `約剩 ${seconds} 秒`;
-}
-
-/** 輸出時不讓螢幕自動變暗鎖定：iPhone 鎖定後網頁的影片編碼會被停掉，整個輸出就白做了。 */
-async function keepScreenOn(): Promise<(() => void) | null> {
-  try {
-    const lock = await navigator.wakeLock?.request("screen");
-    return lock ? () => void lock.release().catch(() => undefined) : null;
-  } catch {
-    return null;
-  }
 }
 
 export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; view: ProjectView; doc: JsonObject }) {

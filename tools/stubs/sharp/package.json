@@ -1,0 +1,8 @@
+{
+  "name": "sharp",
+  "version": "0.0.0-stub",
+  "private": true,
+  "description": "空殼套件：transformers.js 列為相依（Node 版處理圖片用），網頁版的自動字幕用不到它（原套件很大、安裝時還會下載執行檔）。",
+  "license": "MIT",
+  "main": "index.js"
+}

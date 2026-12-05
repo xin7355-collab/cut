@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { workerLicenses } from "../../tools/build/workerLicenses";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 
@@ -19,6 +20,11 @@ function gitSha(): string {
 const base = process.env.BASE_PATH ?? "/cut/";
 const appVersion = process.env.APP_VERSION ?? `${pkg.version}+${gitSha()}`;
 const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" };
+// 打包進網頁的套件授權全文（Mediabunny 是 MPL-2.0、Dexie 是 Apache-2.0，散布時都要附上）。
+// 用 .txt：iPhone 的 Safari 會直接顯示，.md 可能變成下載。
+const LICENSE_FILE = "third-party-licenses.txt";
+// Vite 內建的清單只看主程式；自動字幕的背景執行緒（transformers.js、ONNX Runtime）另外收集再合併進去。
+const licenses = workerLicenses(LICENSE_FILE);
 
 export default defineConfig({
   base,
@@ -29,10 +35,9 @@ export default defineConfig({
     // 字幕字型的小切片不要內嵌成 base64：內嵌會讓字型模組（每次更新都要重新下載）變大，
     // 也會繞過字型的離線快取；全部當成獨立檔案，用到才下載。
     assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
-    // 打包進網頁的套件授權全文（Mediabunny 是 MPL-2.0、Dexie 是 Apache-2.0，散布時都要附上）。
-    // 用 .txt：iPhone 的 Safari 會直接顯示，.md 可能變成下載。
-    license: { fileName: "third-party-licenses.txt" },
+    license: { fileName: LICENSE_FILE },
   },
+  worker: { plugins: () => [licenses.collect] },
   plugins: [
     {
       // 版本號也寫進 index.html：部署後的檢查用 curl 就能確認正式網址已經換成新版，
@@ -40,6 +45,7 @@ export default defineConfig({
       name: "app-version-meta",
       transformIndexHtml: (html) => html.replace("%APP_VERSION%", appVersion.replace(/[&"<>]/g, (char) => HTML_ESCAPES[char] ?? char)),
     },
+    licenses.merge,
     react(),
     tailwindcss(),
     VitePWA({
@@ -66,8 +72,22 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}"],
+        // 自動字幕的程式（約 0.5 MB）與繁中字典（約 1 MB）不預先下載：沒用自動字幕的人不必多下載，
+        // 用過一次就由下面的 runtimeCaching 留在手機上。
+        globIgnores: ["**/speechWorker-*.js", "**/zhConvert-*.js"],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
+          {
+            // 自動字幕：背景執行緒、繁中字典、ONNX Runtime 的 wasm（約 27 MB）。檔名帶內容雜湊，下載過就一直用快取；
+            // 每個版本 3 個檔，留最近兩版，舊的自動刪掉。模型本身由 transformers.js 自己存在另一個快取。
+            urlPattern: /\/assets\/(?:(?:speechWorker|zhConvert)-[^/]+\.js|ort-wasm-[^/]+\.wasm)$/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "auto-captions",
+              expiration: { maxEntries: 6, purgeOnQuotaError: true },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
           {
             // 字幕字型切成上百片、全部約 16 MB，不能預先全部快取；用到哪片才下載，下載過就留在手機上，
             // 沒網路時同樣的字照樣能預覽、輸出。檔名帶內容雜湊，內容不會變，先用快取最省流量。

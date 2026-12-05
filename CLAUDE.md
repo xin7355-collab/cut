@@ -73,9 +73,12 @@
 - 主要檔案：
   - `packages/project-adapter/`：讀檔、判斷版本、盤點未知欄位（`known.ts` 是 Editkin 0.15 的欄位清單）、規則檢查、照原檔排版寫回。
   - `packages/editor-core/`：剪輯指令（名稱刻意對齊 Editkin 的 `EditorCommand`，方便對照與將來交給 Editkin MCP 重播）、復原／重做、存出。
-  - `apps/web/`：手機 PWA（本機模式，不連任何伺服器）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
+  - `apps/web/`：手機 PWA（本機模式，不連任何伺服器；唯一例外是自動字幕從 Hugging Face 下載模型）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
   - `apps/web/src/media/`：手機輸出 MP4（Mediabunny＋WebCodecs，MPL-2.0 原封使用、不改它的原始碼）。只輸出主畫面軌、聲音、字幕。
     字幕字型自帶 Noto Sans／Serif TC（`fonts.ts`，Fontsource 切片、OFL），畫布畫字前一定要先等字型。
+  - `apps/web/src/media/speech*.ts`：自動字幕（實驗）。Whisper（transformers.js）在背景執行緒辨識；模型清單只在 `speech.ts` 的 `ASR_MODELS`。
+    E2E 用 `__CUT_E2E_FAKE_SPEECH__` 假辨識器；真模型要 `CUT_ASR_REAL=1`（CI 的 `Auto captions smoke test` 每週跑，`npm run asr:check` 查模型檔）。
+    背景執行緒打包的套件授權由 `tools/build/workerLicenses.ts` 補進授權清單；`tools/stubs/` 是 Node 專用相依的空殼（不要拿掉 overrides）。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。

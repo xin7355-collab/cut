@@ -30,6 +30,10 @@
 6. 「存到相簿／分享」：交給 iPhone 分享選單，選「儲存影片」。
 7. 剪輯內容存在 IndexedDB；影片本身太大，不存。
    - 重新整理後要重選一次影片，照檔名（其次照長度）自動配回。
+8. 「字幕」→「自動字幕（實驗）」（0.3.0）：
+   - 把時間軸上會出聲的片段混成 16 kHz 單聲道（和輸出影片同一套混音，1 秒一段）；
+   - 背景執行緒用 Whisper 辨識（模型第一次從 Hugging Face 下載，之後留在手機上）；
+   - 中文轉成台灣繁體、切成一句一句，預覽後整批加進字幕（可復原）。聲音不離開手機。
 
 ### 接力模式（本機，不需要帳號）
 
@@ -62,7 +66,9 @@
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
 | `packages/editor-core` | 11 種剪輯動作（名稱對齊 Editkin）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體） |
+| `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
+| `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
 | `supabase/tests` | 在暫時的 PostgreSQL 上測權限、鎖、衝突、併發 |
 | `tools/editkin-oracle` | 和 Editkin 0.15 的真程式對照 |
@@ -241,6 +247,18 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
   - 切到別的 App 時，iPhone 可能停掉網頁的編碼；
   - 輸出失敗時如果中途切走過，就講明原因，請使用者留在畫面上再輸出一次。
 
+### D10：自動字幕在手機上辨識（實驗，0.3.0）
+
+- 評估與理由見 [DECISIONS.md](DECISIONS.md)「自動字幕原型」。
+- Whisper（transformers.js＋ONNX Runtime Web）在背景執行緒（Web Worker）跑：
+  - 辨識時畫面照樣能操作、能取消；取消或做完就關掉整個執行緒，模型佔的記憶體一次還給手機；
+  - 先試 WebGPU（顯示晶片），失敗就放掉模型、改用 CPU（WASM）重來，並在結果裡寫原因。
+- 模型從 Hugging Face 下載（tiny／base／small），存在瀏覽器快取；這是本機模式唯一的對外連線，只下載、不上傳。
+- ONNX Runtime 的 wasm（約 27 MB，壓縮後約 7 MB）放在自己的網站，不從 CDN 抓；
+  自動字幕的程式與字典不預先快取，第一次用才下載（沒用的人不必多下載 1.6 MB）。
+- 實驗版一次最多 10 分鐘；更長的片要等正式版改成分段辨識。
+- 辨識中網頁被系統重新載入（多半是記憶體不夠），下次打開會說明並建議改小模型。
+
 ## 6. 安全
 
 - 前端不放任何密鑰。
@@ -252,9 +270,11 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
   - 函式只開放給已登入的使用者，`anon` 和 `public` 都收回了執行權限。
 - 網頁：
   - 加 `noindex, nofollow`；
-  - 本機模式不連任何外部伺服器；
+  - 本機模式不連任何外部伺服器；唯一例外是自動字幕下載模型（Hugging Face，只下載、不上傳，畫面上有寫）；
   - 手機剪輯的影片只在手機上處理，不上傳。輸出暫存檔在取消、失敗、重新輸出時刪除。
 - 第三方授權：建置時產生 `third-party-licenses.txt`，頁尾有連結（Mediabunny 是 MPL-2.0，散布時要附）。
+  - 背景執行緒另外打包的套件（transformers.js、ONNX Runtime）由 `tools/build/workerLicenses.ts` 補進同一個檔；
+    npm 套件沒附授權全文又沒補的，建置直接失敗。
 - CI：
   - 安裝套件時不執行套件自帶的腳本（`--ignore-scripts`）；
   - checkout 不保留 token；
@@ -267,6 +287,7 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 |---|---|
 | 記憶體（OOM） | 讀檔前先看大小，超過 64 MiB 不讀；用字元數先擋，不額外複製大字串；復原紀錄用結構共享（100 步只多存改到的路徑） |
 | 影片（手機剪輯） | 影片只讀需要的片段，不整支載入；影像和聲音每 1 秒交錯處理；能寫檔就邊做邊寫（每塊 4 MiB），不能才放記憶體並限 200 MB；取消、失敗都刪暫存檔 |
+| 自動字幕 | 聲音 1 秒一段混音、降頻成 16 kHz 單聲道（10 分鐘約 38 MB），不整段解碼；辨識在背景執行緒，做完或取消就整個關掉；模型下載用瀏覽器快取，下載中斷可重試 |
 | 資料庫併發 | PostgreSQL 交易內 `for update`；斷線重送冪等（同一版內容、同作者不會存兩次）；衝突回明確代碼 |
 | API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試 |
 | 金鑰 | 不進前端、不進 repo；放 Supabase／GitHub Secrets |

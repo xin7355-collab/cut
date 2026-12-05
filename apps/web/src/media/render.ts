@@ -1,9 +1,10 @@
 import {
-  ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSource, Input, Mp4OutputFormat, Output,
-  Quality, StreamTarget, VideoSampleSink, canEncodeVideo, getFirstEncodableAudioCodec, type AudioCodec, type VideoSample,
+  AudioSample, AudioSampleSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output,
+  Quality, StreamTarget, canEncodeVideo, getFirstEncodableAudioCodec, type AudioCodec, type VideoSample,
 } from "mediabunny";
-import { AudioMixer, OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE, type AudioPlacement, type PcmSource } from "./audio";
+import { AudioMixer, OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
 import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
+import { openAsset, pcmSource, type OpenedAsset } from "./decode";
 import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } from "./fonts";
 import type { LinkedMedia } from "./library";
 import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment } from "./plan";
@@ -59,35 +60,6 @@ const EPSILON = 1e-6;
  */
 const FONT_TIMEOUT_MS = 20_000;
 
-interface OpenedAsset {
-  name: string;
-  input: Input;
-  startTime: number;
-  videoSink: VideoSampleSink | null;
-  /** 檔案裡有聲音軌（不一定解得開）：用來分辨「影片本來就沒聲音」和「這個瀏覽器處理不了聲音」。 */
-  hasAudio: boolean;
-  audioSink: AudioSampleSink | null;
-}
-
-async function openAsset(linked: LinkedMedia): Promise<OpenedAsset> {
-  const input = new Input({ source: new BlobSource(linked.file), formats: ALL_FORMATS });
-  try {
-    const video = await input.getPrimaryVideoTrack();
-    const audio = await input.getPrimaryAudioTrack();
-    return {
-      name: linked.file.name,
-      input,
-      startTime: linked.info.startTime,
-      videoSink: video && (await video.canDecode()) ? new VideoSampleSink(video) : null,
-      hasAudio: audio !== null,
-      audioSink: audio && (await audio.canDecode()) ? new AudioSampleSink(audio) : null,
-    };
-  } catch (error) {
-    input.dispose();
-    throw error;
-  }
-}
-
 /** 這個片段從 firstFrame 起的每一格要用素材的哪個時間點（依序）。 */
 function* frameTimestamps(segment: Segment, asset: OpenedAsset, fps: number, firstFrame: number, frameCount: number): Generator<number> {
   for (let frame = firstFrame; frame < frameCount; frame += 1) {
@@ -95,32 +67,6 @@ function* frameTimestamps(segment: Segment, asset: OpenedAsset, fps: number, fir
     if (time >= segment.end - EPSILON) return;
     yield asset.startTime + segment.sourceStart + (time - segment.start) + SAMPLE_NUDGE;
   }
-}
-
-function pcmSource(asset: OpenedAsset, placement: AudioPlacement): PcmSource {
-  // 前後多抓一點，片段頭尾的內插才有資料；解碼器本身也需要一點前導。
-  const iterator = asset.audioSink!.samples(Math.max(0, placement.start + placement.offset - 0.05), placement.end + placement.offset + 0.05);
-  return {
-    async next() {
-      const result = await iterator.next();
-      if (result.done) return null;
-      const sample = result.value;
-      try {
-        const channels: Float32Array[] = [];
-        for (let plane = 0; plane < Math.min(2, sample.numberOfChannels); plane += 1) {
-          const data = new Float32Array(sample.numberOfFrames);
-          sample.copyTo(data, { planeIndex: plane, format: "f32-planar" });
-          channels.push(data);
-        }
-        return { timestamp: sample.timestamp, sampleRate: sample.sampleRate, channels };
-      } finally {
-        sample.close();
-      }
-    },
-    async close() {
-      await iterator.return(undefined);
-    },
-  };
 }
 
 /**

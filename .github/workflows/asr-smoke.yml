@@ -1,0 +1,105 @@
+name: Auto captions smoke test
+
+# 自動字幕的模型放在 Hugging Face（別人的 repo），隨時可能改名、下架或換檔名。
+# 每週檢查一次模型檔還在不在，並真的下載最小的模型辨識一段英文；壞了就紅燈（GitHub 會寄信通知）。
+# 這個開發環境連不到 Hugging Face，真模型的驗證只能在這裡跑。
+'on':
+  push:
+    branches: [main]
+    paths:
+      - 'apps/web/src/media/speech*.ts'
+      - 'apps/web/src/media/zhConvert.ts'
+      - 'apps/web/src/components/AutoCaptions.tsx'
+      - 'apps/web/e2e/autocaptions.spec.ts'
+      - 'apps/web/vite.config.ts'
+      - 'tools/asr/**'
+      - 'package-lock.json'
+      - '.github/workflows/asr-smoke.yml'
+  schedule:
+    # 每週一 03:17 UTC（台灣 11:17）；避開整點，排程比較不會被延後。
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: asr-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  models:
+    name: 模型檔還在不在（只送 HEAD、不下載）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # 結果（每個組合的實際下載量、缺哪些檔）寫在這次執行的摘要頁。
+      - name: Check model files on Hugging Face
+        run: npm run asr:check
+
+  recognize:
+    name: 真的模型辨識英文（whisper-tiny，CPU）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: .
+
+      - name: Install Chromium (version pinned by package-lock.json)
+        run: npx playwright install --with-deps chromium
+
+      # 測試影片的語音用 ffmpeg 內建的 flite 合成；有些預先裝好的 ffmpeg 沒編進 flite，就改用 Ubuntu 套件的。
+      - name: Ensure ffmpeg with flite
+        run: |
+          if ! ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' flite '; then
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+            echo "/usr/bin" >> "$GITHUB_PATH"
+          fi
+          if ! /usr/bin/ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' flite '; then
+            echo "::error::這台 runner 的 ffmpeg 沒有 flite，產生不了測試語音：請改用有 libflite 的 ffmpeg。"
+            exit 1
+          fi
+
+      - name: Recognize speech with the real model
+        env:
+          CUT_ASR_REAL: '1'
+        run: npx playwright test e2e/autocaptions.spec.ts -g "真的模型" --trace off
+
+      - name: Upload report (only when failed)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: asr-smoke-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 7

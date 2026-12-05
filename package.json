@@ -16,6 +16,7 @@
     "test": "vitest run",
     "fixtures": "tsx tools/fixtures/build-fixtures.ts",
     "oracle": "node tools/editkin-oracle/run.mjs",
+    "asr:check": "tsx tools/asr/checkModels.ts",
     "db:test": "bash supabase/tests/run.sh",
     "dev": "npm run dev -w @cut/web",
     "build": "npm run build -w @cut/web",
@@ -24,8 +25,14 @@
   },
   "devDependencies": {
     "@types/node": "22.20.7",
+    "onnxruntime-node": "file:tools/stubs/onnxruntime-node",
+    "sharp": "file:tools/stubs/sharp",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
+  },
+  "overrides": {
+    "onnxruntime-node": "$onnxruntime-node",
+    "sharp": "$sharp"
   }
 }

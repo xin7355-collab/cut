@@ -17,6 +17,11 @@ test("首頁：不被搜尋引擎收錄、有 PWA 設定、手機畫面不溢出
   expect(licenseText).toContain("MPL-2.0");
   for (const font of ["@fontsource/noto-sans-tc", "@fontsource/noto-serif-tc"]) expect(licenseText).toContain(font);
   expect(licenseText).toContain("SIL OPEN FONT LICENSE Version 1.1");
+  // 自動字幕的背景執行緒是另外打包的（Vite 內建的清單會漏掉）：transformers.js 與它內嵌的套件、ONNX Runtime 都要列到。
+  for (const pkg of ["@huggingface/transformers", "@huggingface/tokenizers", "@huggingface/jinja", "onnxruntime-web", "onnxruntime-common", "opencc-js"]) {
+    expect(licenseText, `授權清單要有 ${pkg}`).toContain(`## ${pkg} - `);
+  }
+  expect(licenseText).toContain("Copyright (c) Microsoft Corporation");
   await expect(page.getByRole("heading", { name: "開啟 Editkin 專案" })).toBeVisible();
   await expect(nav(page, "時間軸")).toBeDisabled();
   await expectNoHorizontalOverflow(page);

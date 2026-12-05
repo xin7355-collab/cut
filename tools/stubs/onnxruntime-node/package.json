@@ -1,0 +1,8 @@
+{
+  "name": "onnxruntime-node",
+  "version": "0.0.0-stub",
+  "private": true,
+  "description": "空殼套件：transformers.js 列為相依，但網頁版只用 onnxruntime-web，用不到它（原套件很大、安裝時還會下載執行檔）。",
+  "license": "MIT",
+  "main": "index.js"
+}
