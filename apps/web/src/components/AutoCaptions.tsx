@@ -3,7 +3,7 @@ import { formatClock, type ProjectView } from "@cut/project-adapter";
 import type { EditCommand } from "@cut/editor-core";
 import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
-import { buildRenderPlan } from "../media/plan";
+import { buildRenderPlan, mainTrackSpeech } from "../media/plan";
 import {
   ASR_MODELS, MAX_SPEECH_SECONDS, SPEECH_LANGUAGES, STAGE_NAMES, approxDownload, chunksToCaptions, formatMB, realTimeFactor, recoveryAfterCrash, speechReport,
   type AsrDevice, type AsrDeviceChoice, type AsrModelId, type CaptionDraft, type Recovery, type SpeechLanguage, type SpeechMetrics, type SpeechStage,
@@ -113,6 +113,11 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
   const media = useMedia(session.key);
   const doc = session.history.present;
   const plan = useMemo(() => buildRenderPlan(doc, view, new Set(media.keys())), [doc, view, media]);
+  const mainOnly = useMemo(() => mainTrackSpeech(plan, view), [plan, view]);
+  // 聲音軌（背景音樂、旁白）預設不辨識；有旁白的專案自己勾。只在這次打開時記得，不存：下一部片多半是別的情況。
+  const [withAudioTracks, setWithAudioTracks] = useState(false);
+  const audioTrackSegments = plan.audio.length - mainOnly.audio.length;
+  const speech = withAudioTracks ? plan : mainOnly;
   const [initial] = useState(startup);
   const [model, setModel] = useState<AsrModelId>(initial.settings.model);
   const [language, setLanguage] = useState<SpeechLanguage>(initial.settings.language);
@@ -163,9 +168,10 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
     savePending(null);
   };
 
-  const linked = plan.audio.some((segment) => media.has(segment.assetId));
+  const linked = speech.audio.some((segment) => media.has(segment.assetId));
   const tooLong = plan.duration > MAX_SPEECH_SECONDS;
-  const blocker = !plan.audio.length ? "時間軸上沒有會出聲的片段。"
+  const blocker = !speech.audio.length
+    ? (audioTrackSegments ? "影片本身沒有會出聲的片段。要辨識聲音軌上的旁白，請勾選「也辨識聲音軌」。" : "時間軸上沒有會出聲的片段。")
     : !linked ? "請先到「專案」選擇手機裡的影片（要用影片的聲音辨識）。"
     : tooLong ? `實驗版一次最多辨識 ${MAX_SPEECH_SECONDS / 60} 分鐘，這部片約 ${Math.round(plan.duration / 60)} 分鐘。`
     : null;
@@ -195,7 +201,7 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
     try {
       const [{ extractSpeechAudio }, { recognizeSpeech }] = await Promise.all([import("../media/speechAudio"), import("../media/speechRecognizer")]);
       const extractStart = performance.now();
-      const audio = await extractSpeechAudio(plan, media, {
+      const audio = await extractSpeechAudio(speech, media, {
         signal: run.signal,
         onProgress: (fraction) => setStatus({ kind: "running", progress: { stage: "audio", fraction }, startedAt }),
       });
@@ -304,6 +310,15 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
               </select>
             </label>
           </div>
+          {audioTrackSegments ? (
+            <label className="flex min-h-11 items-start gap-3 py-1">
+              <input type="checkbox" checked={withAudioTracks} disabled={running} onChange={(event) => setWithAudioTracks(event.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400" />
+              <span>
+                也辨識聲音軌（{audioTrackSegments} 段）
+                <span className="block text-xs text-slate-400">聲音軌放的是旁白才勾。背景音樂會讓字幕亂掉，預設只聽影片本身的聲音。</span>
+              </span>
+            </label>
+          ) : null}
         </div>
 
         {status.kind === "running" ? (

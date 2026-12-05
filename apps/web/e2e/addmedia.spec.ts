@@ -1,0 +1,140 @@
+import { readFile } from "node:fs/promises";
+import type { Page } from "@playwright/test";
+import { clipButtons, expect, expectNoHorizontalOverflow, nav, seekSeconds } from "./helpers";
+import { averageColor, copyFiles, cropRgb, downloadVideo, exportVideo, makeMusic, makePhoto, probe, test, tone, type Area } from "./media";
+
+function inRange(value: number, min: number, max: number) {
+  return value >= min && value <= max;
+}
+
+/** 一個區域的平均顏色。 */
+function areaColor(file: string, seconds: number, area: Area): [number, number, number] {
+  const raw = cropRgb(file, seconds, area);
+  let [red, green, blue] = [0, 0, 0];
+  for (let index = 0; index + 2 < raw.length; index += 3) {
+    red += raw[index]!;
+    green += raw[index + 1]!;
+    blue += raw[index + 2]!;
+  }
+  const pixels = Math.max(1, raw.length / 3);
+  return [Math.round(red / pixels), Math.round(green / pixels), Math.round(blue / pixels)];
+}
+
+/** 用一支影片建立專案（建好會在時間軸），打開「加入影片、照片、背景音樂」。 */
+async function startWith(page: Page, video: string) {
+  await page.goto("./");
+  await page.getByTestId("video-input").setInputFiles([video]);
+  await expect(clipButtons(page)).toHaveCount(1);
+  const panel = page.getByTestId("add-media");
+  await panel.getByText("加入影片、照片、背景音樂").click();
+  return panel;
+}
+
+test("加入照片和影片：照選的順序接在最後面、每次一筆可以復原；預覽顯示照片；輸出時照片整段同一張、比例不同加黑邊；重新整理後不用重選", async ({ page, media }) => {
+  test.setTimeout(180_000);
+  // 正方形照片放進橫式畫面：高度填滿、左右要有黑邊，不能被拉寬變形。
+  const photo = makePhoto(media.dir, "photo.jpg", "yellow", 300, 300);
+  const panel = await startWith(page, media.red);
+  await panel.getByLabel("每張照片顯示").selectOption("2");
+  await panel.getByTestId("add-photo-input").setInputFiles([photo]);
+  await expect(page.getByText("已加入 1 張照片，接在最後面。")).toBeVisible();
+  await panel.getByTestId("add-video-input").setInputFiles([media.blue]);
+  await expect(page.getByText("已加入 1 支影片，接在最後面。")).toBeVisible();
+  await expect(clipButtons(page)).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "片段：photo.jpg" })).toContainText("🖼");
+  await expect(page.getByText("/ 00:08:00")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+
+  // 每次加入各是一筆：復原只拿掉最後加的影片，照片還在。
+  await page.getByRole("button", { name: "復原：加入影片" }).click();
+  await expect(clipButtons(page)).toHaveCount(2);
+  await expect(page.getByText("/ 00:05:00")).toBeVisible();
+  await page.getByRole("button", { name: "重做：加入影片" }).click();
+  await expect(clipButtons(page)).toHaveCount(3);
+
+  // 停在照片那段（3～5 秒）：預覽換成照片；回到影片那段換回影片。
+  await seekSeconds(page, 4);
+  await expect(page.getByTestId("preview-photo")).toBeVisible();
+  await expect(page.getByTestId("preview-photo")).toHaveAttribute("src", /^blob:/);
+  await page.getByRole("button", { name: "往後 1 秒" }).click();
+  await expect(page.getByTestId("preview-photo")).toHaveCount(0);
+
+  // 輸出：0～3 秒紅、3～5 秒照片（黃、左右黑邊、靜音）、5～8 秒藍。
+  await exportVideo(page, "720p");
+  const file = await downloadVideo(page);
+  const info = probe(file);
+  expect(inRange(info.duration, 7.95, 8.1), `長度 8 秒（實際 ${info.duration}）`).toBe(true);
+  const { width = 0, height = 0 } = info.streams.find((stream) => stream.codec_type === "video") ?? {};
+  const middle = Math.round(height / 2 - 60);
+  const center = areaColor(file, 4, { x: Math.round(width / 2 - 60), y: middle, width: 120, height: 120 });
+  expect(center[0] > 180 && center[1] > 180 && center[2] < 80, `第 4 秒中間是照片的黃色（實際 ${center}）`).toBe(true);
+  const side = areaColor(file, 4, { x: 8, y: middle, width: Math.round(width * 0.15), height: 120 });
+  expect(Math.max(...side), `第 4 秒左邊是黑邊（實際 ${side}）`).toBeLessThan(25);
+  const [r1, g1, b1] = averageColor(file, 1.5);
+  expect(r1 > 180 && g1 < 60 && b1 < 60, `第 1.5 秒是紅色（實際 ${[r1, g1, b1]}）`).toBe(true);
+  const [r2, g2, b2] = averageColor(file, 6.5);
+  expect(b2 > 180 && r2 < 60 && g2 < 60, `第 6.5 秒是藍色（實際 ${[r2, g2, b2]}）`).toBe(true);
+  expect(tone(file, 3.2, 4.8).rms, "照片那段沒有聲音").toBeLessThan(0.003);
+  expect(inRange(tone(file, 0.3, 2.7).frequency, 435, 445), "0～3 秒是紅色那支的 440Hz").toBe(true);
+  expect(inRange(tone(file, 5.3, 7.7).frequency, 875, 885), "5～8 秒是藍色那支的 880Hz").toBe(true);
+
+  // 專案檔：照片是 Editkin 的 image 素材（長度 5 秒、記著尺寸），片段照順序接好。
+  const projectDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "儲存專案檔" }).click();
+  const saved = JSON.parse(await readFile(await (await projectDownload).path(), "utf8")) as {
+    assets: Array<{ name: string; kind: string; duration: number; width?: number; height?: number }>;
+    tracks: Array<{ id: string; clips: Array<{ timelineStart: number; sourceStart: number; duration: number }> }>;
+  };
+  expect(saved.assets.map((asset) => [asset.name, asset.kind])).toEqual([["red.mp4", "video"], ["photo.jpg", "image"], ["blue.mov", "video"]]);
+  expect(saved.assets[1]).toMatchObject({ duration: 5, width: 300, height: 300 });
+  const main = saved.tracks.find((track) => track.id === "video-main")!;
+  expect(main.clips.map((clip) => [clip.timelineStart, clip.sourceStart, clip.duration])).toEqual([[0, 0, 3], [3, 0, 2], [5, 0, 3]]);
+
+  // 加進來的照片和影片也存了一份在手機：重新整理後打開專案不用重選。
+  await expect.poll(() => copyFiles(page), { timeout: 15_000 }).toHaveLength(3);
+  await page.reload();
+  await page.getByRole("listitem").filter({ hasText: "手機剪輯" }).getByRole("button", { name: /^手機剪輯/ }).click();
+  await expect(clipButtons(page)).toHaveCount(3);
+  await nav(page, "專案").click();
+  await expect(page.getByTestId("media-notice")).toContainText("3 個影片或照片都已連結");
+});
+
+test("背景音樂：放到影片結尾為止、照選的音量；預覽時跟著播放頭播；輸出時混進去", async ({ page, media }) => {
+  test.setTimeout(150_000);
+  const photo = makePhoto(media.dir, "still.png", "white", 640, 360);
+  const music = makeMusic(media.dir, "music.m4a", 1000, 20);
+  const panel = await startWith(page, media.red);
+  // 照片那段（3～6 秒）沒有聲音：輸出時只聽得到音樂，量得出音高和音量。
+  await panel.getByTestId("add-photo-input").setInputFiles([photo]);
+  await expect(clipButtons(page)).toHaveCount(2);
+  await expect(panel.getByLabel("音樂音量")).toHaveValue("0.3");
+  await panel.getByTestId("add-music-input").setInputFiles([music]);
+  await expect(page.getByText("已加入背景音樂（0 秒起、6 秒，音量 30%）。比影片長的部分在影片結尾切掉了。")).toBeVisible();
+  await expect(page.getByRole("button", { name: "片段：music.m4a" })).toBeVisible();
+  await expect(page.getByText("/ 00:06:00"), "音樂不會讓影片變長").toBeVisible();
+  await expectNoHorizontalOverflow(page);
+
+  // 同一個時間點已經有音樂：不疊第二首，說明怎麼做。
+  await panel.getByTestId("add-music-input").setInputFiles([music]);
+  await expect(page.getByText("這個時間點已經有音樂了")).toBeVisible();
+  await expect(clipButtons(page)).toHaveCount(3);
+
+  // 預覽：從 3 秒（照片）開始播，音樂跳到同一個位置、音量照設定。
+  await seekSeconds(page, 3);
+  await page.getByRole("button", { name: "播放預覽" }).click();
+  const audio = page.getByTestId("preview-music");
+  await expect(audio).toHaveAttribute("data-volume", "0.3");
+  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => !element.paused && element.currentTime > 3)).toBe(true);
+  await expect(page.getByTestId("preview-photo")).toBeVisible();
+  await page.getByRole("button", { name: "暫停預覽" }).click();
+  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused)).toBe(true);
+
+  await exportVideo(page, "720p");
+  const file = await downloadVideo(page);
+  const info = probe(file);
+  expect(inRange(info.duration, 5.95, 6.1), `長度還是 6 秒（實際 ${info.duration}）`).toBe(true);
+  // 測試音是 1/8 滿刻度（RMS 約 0.088），音量 30% 約 0.026。
+  const only = tone(file, 3.3, 5.7);
+  expect(inRange(only.frequency, 990, 1010), `照片那段聽得到音樂的 1000Hz（實際 ${only.frequency.toFixed(1)}）`).toBe(true);
+  expect(inRange(only.rms, 0.02, 0.033), `音樂是 30% 的音量（RMS ${only.rms.toFixed(4)}）`).toBe(true);
+});

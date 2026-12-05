@@ -3,13 +3,13 @@ import type { ProjectView } from "@cut/project-adapter";
 import { linkMedia, matchMedia, useMedia, type LinkedMedia } from "../media/library";
 import { saveMediaCopies, useCopyStatus, useCopyUsage } from "../media/mediaCopies";
 import type { CopyStatus } from "../media/mediaStore";
-import { videoSegments } from "../media/plan";
+import { visualSegments } from "../media/plan";
 import { formatBytes } from "../lib/format";
 import { toast } from "../lib/toast";
 import { Button } from "./ui";
 
-/** 影片與聲音都能選：電腦專案的背景音樂也可以從手機的「檔案」App 連結。 */
-export const MEDIA_ACCEPT = "video/*,audio/*";
+/** 影片、聲音、照片都能選：背景音樂可以從手機的「檔案」App 連結，照片從相簿。 */
+export const MEDIA_ACCEPT = "video/*,audio/*,image/*";
 
 /**
  * 按鈕＋隱藏的檔案選擇器。iPhone 上 accept 有 video/* 時會出現「照片圖庫／拍攝影片／選擇檔案」，
@@ -40,13 +40,13 @@ export function FilePickButton({ accept, multiple = true, disabled, onFiles, chi
   );
 }
 
-/** 專案裡實際用到的素材（片段有用到的影片與聲音），連結時只配這些。 */
+/** 專案裡實際用到的素材（片段有用到的影片、聲音、照片），連結時只配這些。 */
 export function usedAssetIds(view: ProjectView): Set<string> {
   const ids = new Set<string>();
   for (const track of view.tracks) {
     for (const clip of track.clips) {
       const asset = view.assetById.get(clip.assetId);
-      if (asset && (asset.kind === "video" || asset.kind === "audio") && !asset.isComposition) ids.add(asset.id);
+      if (asset && (asset.kind === "video" || asset.kind === "audio" || asset.kind === "image") && !asset.isComposition) ids.add(asset.id);
     }
   }
   return ids;
@@ -56,12 +56,16 @@ export interface MediaSummary {
   needed: number;
   linked: number;
   missingNames: string[];
+  /** 量詞：只有影片時「支影片」，有照片時改成照片或「個影片或照片」，提示才不會把照片也叫影片。 */
+  unit: string;
 }
 
 export function mediaSummary(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>): MediaSummary {
-  const needed = new Set(videoSegments(view).map((segment) => segment.assetId));
+  const needed = new Set(visualSegments(view).map((segment) => segment.assetId));
   const missing = [...needed].filter((id) => !media.has(id));
-  return { needed: needed.size, linked: needed.size - missing.length, missingNames: missing.map((id) => view.assetById.get(id)?.name ?? id) };
+  const kinds = new Set([...needed].map((id) => view.assetById.get(id)?.kind));
+  const unit = kinds.has("image") ? (kinds.has("video") ? "個影片或照片" : "張照片") : "支影片";
+  return { needed: needed.size, linked: needed.size - missing.length, missingNames: missing.map((id) => view.assetById.get(id)?.name ?? id), unit };
 }
 
 function list(names: string[], limit = 3): string {
@@ -161,15 +165,15 @@ export function MediaNotice({ sessionKey, view, compact = false }: { sessionKey:
     <div className={`rounded-xl p-3 text-sm ${complete ? "bg-slate-800/50 text-slate-300" : "bg-amber-950/40 text-amber-100"}`} data-testid="media-notice">
       <p>
         {complete
-          ? `🎬 ${summary.needed} 支影片都已連結，可以預覽與輸出 MP4。`
+          ? `🎬 ${summary.needed} ${summary.unit}都已連結，可以預覽與輸出 MP4。`
           : copies.restoring
             ? "🎬 正在讀取存在這支手機裡的影片…"
-            : `🎬 已連結 ${summary.linked}／${summary.needed} 支影片。${compact ? "" : `還缺：${list(summary.missingNames)}。`}`}
+            : `🎬 已連結 ${summary.linked}／${summary.needed} ${summary.unit}。${compact ? "" : `還缺：${list(summary.missingNames)}。`}`}
       </p>
       {compact ? null : <CopyNote status={copies} storedBytes={storedBytes} complete={complete} />}
       <div className="mt-2">
         <FilePickButton accept={MEDIA_ACCEPT} disabled={progress !== null} onFiles={(files) => void link(files)} tone={complete ? "ghost" : "primary"} testId="link-media-input" className="w-full">
-          {progress ?? (complete ? "重新選擇影片" : "選擇手機裡的影片")}
+          {progress ?? `${complete ? "重新選擇" : "選擇手機裡的"}${summary.unit === "支影片" ? "影片" : "影片和照片"}`}
         </FilePickButton>
       </div>
     </div>

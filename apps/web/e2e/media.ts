@@ -56,6 +56,36 @@ export function makeTalkVideo(dir: string, name: string, seconds: number, audio:
   return path;
 }
 
+/** 純色照片：測「照片整段顯示同一張、比例和畫面不同時加黑邊」。副檔名決定格式（.jpg、.png）。 */
+export function makePhoto(dir: string, name: string, color: string, width: number, height: number): string {
+  const path = join(dir, name);
+  run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}`, "-frames:v", "1", path]);
+  return path;
+}
+
+/** 背景音樂：只有聲音的 M4A（AAC），固定音高、1/8 滿刻度（和測試影片一樣大聲）。 */
+export function makeMusic(dir: string, name: string, tone: number, seconds: number): string {
+  const path = join(dir, name);
+  run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=${tone}:sample_rate=44100:duration=${seconds}`, "-c:a", "aac", path]);
+  return path;
+}
+
+/** 網站空間（OPFS）media 資料夾裡的檔名：影片、照片副本實際存在哪。 */
+export async function copyFiles(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    let dir: FileSystemDirectoryHandle;
+    try {
+      dir = await root.getDirectoryHandle("media");
+    } catch {
+      return [];
+    }
+    const names: string[] = [];
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) names.push(name);
+    return names.sort();
+  });
+}
+
 export interface Media {
   dir: string;
   red: string;

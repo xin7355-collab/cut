@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  alignTime, asObjects, createPhoneProject, isObject, parseEditkinText, serializeEditkin, toFrame, validateEditable, type JsonObject,
+  alignTime, asObjects, createPhoneProject, isObject, newMediaAsset, newTimelineClip, parseEditkinText, serializeEditkin, toFrame, validateEditable,
+  type JsonObject,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { applyEdit, EditError, type EditCommand } from "./index";
+import { applyEdit, EditError, type AssetInput, type ClipInput, type EditCommand } from "./index";
 
 function load(name: string): JsonObject {
   const parsed = parseEditkinText(fixtureText(`${name}.editkin.json`));
@@ -366,6 +367,80 @@ describe("smart_cut_clip（自動剪掉空白）", () => {
   it("新版專案有不認識的時間容器時拒絕（會跟著錯位）", () => {
     const doc = { ...phone(), captionTracks: [{ id: "second", captions: [] }] };
     expect(errorCode(() => edit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0, end: 1 }] }))).toBe("UNKNOWN_TIMED_CONTENT");
+  });
+});
+
+describe("import_asset＋add_clip（建好後再加影片、照片、背景音樂）", () => {
+  /** 兩支影片接在主軌：0～4 秒、4～11 秒（30 fps），聲音軌是空的。 */
+  function phone(): JsonObject {
+    let next = 0;
+    return createPhoneProject([
+      { name: "a.MOV", duration: 4, width: 1080, height: 1920 },
+      { name: "b.MOV", duration: 7, width: 1080, height: 1920 },
+    ], { name: "測試", newId: () => `n${++next}` }).doc;
+  }
+  const asset = (id: string, kind: AssetInput["kind"], duration: number, name = `${id}.file`) =>
+    newMediaAsset({ id, name, kind, duration, width: kind === "audio" ? null : 1080, height: kind === "audio" ? null : 1920 }) as unknown as AssetInput;
+  const clipOn = (id: string, assetId: string, trackId: string, timelineStart: number, duration: number, extra: JsonObject = {}) =>
+    ({ ...newTimelineClip({ id, assetId, trackId, timelineStart, sourceStart: 0, duration, volume: 1 }), ...extra }) as ClipInput;
+  const addBatch = (assetInput: AssetInput, clipInput: ClipInput): EditCommand => ({
+    type: "batch", label: "加影片", commands: [{ type: "import_asset", asset: assetInput }, { type: "add_clip", clip: clipInput }],
+  });
+
+  it("加一支影片接在最後：素材與片段欄位和建立專案時一樣齊全；原文件不變、沒動到的軌道與字幕共用同一個物件", () => {
+    const doc = phone();
+    const before = JSON.stringify(doc);
+    const next = edit(doc, addBatch(asset("asset-c", "video", 2.5, "c.MOV"), clipOn("clip-c", "asset-c", "video-main", 11, 2.5)));
+    expect(JSON.stringify(doc)).toBe(before);
+    expect(asObjects(next.assets).at(-1)).toEqual({ id: "asset-c", name: "c.MOV", kind: "video", uri: "c.MOV", duration: 2.5, width: 1080, height: 1920 });
+    expect(clipIds(next, "video-main")).toEqual(["clip-n2", "clip-n4", "clip-c"]);
+    // 和 createPhoneProject 產生的片段同一組欄位、同樣的順序（存檔時排版才一致）。
+    expect(Object.keys(clip(next, "clip-c"))).toEqual(Object.keys(clip(doc, "clip-n2")));
+    expect(track(next, "audio-main")).toBe(track(doc, "audio-main"));
+    expect(next.captions).toBe(doc.captions);
+    expect(errorsOf(next)).toEqual([]);
+  });
+
+  it("照片放在主軌中間的空檔、背景音樂從 1 秒開始放在聲音軌，依時間排序", () => {
+    let doc = phone();
+    doc = edit(doc, { type: "move_clip", clipId: "clip-n4", timelineStart: 7 });
+    doc = edit(doc, addBatch(asset("asset-photo", "image", 5), clipOn("clip-photo", "asset-photo", "video-main", 4, 3)));
+    doc = edit(doc, addBatch(asset("asset-song", "audio", 30), clipOn("clip-song", "asset-song", "audio-main", 1, 13, { volume: 0.3 })));
+    expect(clipIds(doc, "video-main")).toEqual(["clip-n2", "clip-photo", "clip-n4"]);
+    expect(clip(doc, "clip-song")).toMatchObject({ timelineStart: 1, duration: 13, volume: 0.3 });
+    expect(errorsOf(doc)).toEqual([]);
+    expect(parseEditkinText(serializeEditkin(doc)).ok).toBe(true);
+  });
+
+  it("不合理的素材或片段一律拒絕，整批不生效", () => {
+    const doc = phone();
+    const photo = asset("asset-photo", "image", 5);
+    const withPhoto = edit(doc, { type: "import_asset", asset: photo });
+    expect(errorCode(() => edit(withPhoto, { type: "import_asset", asset: photo }))).toBe("EDIT_REFUSED");
+    expect(errorCode(() => edit(doc, { type: "import_asset", asset: { ...photo, kind: "text" as AssetInput["kind"] } }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, { type: "import_asset", asset: { ...photo, duration: 0 } }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, { type: "import_asset", asset: { ...photo, name: " " } }))).toBe("BAD_DATA");
+
+    const add = (clipInput: ClipInput, base = withPhoto) => errorCode(() => edit(base, { type: "add_clip", clip: clipInput }));
+    expect(add(clipOn("x", "asset-photo", "video-main", 11, 5.5))).toBe("OUT_OF_RANGE"); // 照片素材只有 5 秒
+    expect(add(clipOn("x", "asset-photo", "video-main", 10, 2))).toBe("OVERLAP");
+    expect(add(clipOn("x", "asset-photo", "audio-main", 0, 2))).toBe("TRACK_KIND");
+    expect(add(clipOn("x", "asset-missing", "video-main", 11, 2))).toBe("NOT_FOUND");
+    expect(add(clipOn("x", "asset-photo", "video-nope", 11, 2))).toBe("NOT_FOUND");
+    expect(add(clipOn("x", "asset-photo", "caption-main", 11, 2))).toBe("BLOCKED");
+    expect(add(clipOn("clip-n2", "asset-photo", "video-main", 11, 2))).toBe("EDIT_REFUSED");
+    expect(add(clipOn("x", "asset-photo", "video-main", 11, 2, { creative: { effectPresetIds: [] } }))).toBe("BLOCKED");
+    expect(add(clipOn("x", "asset-photo", "video-main", 11, 2, { transform: { x: 0, y: 0, scale: 0, rotation: 0, opacity: 1 } }))).toBe("OUT_OF_RANGE");
+    expect(add(clipOn("x", "asset-photo", "video-main", 11, 2, { color: { ...(clipOn("y", "", "", 0, 1).color as JsonObject), contrast: 0 } }))).toBe("OUT_OF_RANGE");
+    expect(add(clipOn("x", "asset-photo", "video-main", -1, 2))).toBe("OUT_OF_RANGE");
+
+    const audio = asset("asset-song", "audio", 30);
+    expect(errorCode(() => edit(doc, addBatch(audio, clipOn("song", "asset-song", "video-main", 11, 3))))).toBe("TRACK_KIND");
+    expect(asObjects(doc.assets).some((item) => item.id === "asset-song")).toBe(false);
+
+    const advanced = load("advanced");
+    const logo = { ...clipOn("x", "asset-main", "video-locked", 30, 1) };
+    expect(errorCode(() => edit(advanced, { type: "add_clip", clip: logo }))).toBe("BLOCKED");
   });
 });
 

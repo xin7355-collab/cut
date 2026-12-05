@@ -208,11 +208,11 @@
 | 項目 | 狀態 | 怎麼驗證的 |
 |---|---|---|
 | `packages/project-adapter` 讀檔、保留未知欄位、格式報告 | 完成 | 單元測試 |
-| `packages/editor-core` 12 種剪輯動作（含自動剪空白用的 `smart_cut_clip`）、100 步復原 | 完成 | 單元測試；和 Editkin 0.15 對照 |
+| `packages/editor-core` 14 種剪輯動作（含自動剪空白用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`）、100 步復原 | 完成 | 單元測試；和 Editkin 0.15 對照 |
 | `apps/web` 手機網頁（接力模式） | 完成、已上線 | Playwright 模擬 iPhone 13（Chromium）E2E；每次部署完對正式網址再跑一次 |
 | `apps/web` 手機剪輯模式（不需要電腦，手機輸出 MP4） | 完成；真 iPhone 未實測 | 同上；輸出的 MP4 用 ffprobe 檢查畫面、字幕、聲音 |
 | `supabase/` 資料表、權限、編輯鎖、版本衝突 | 完成（未部署） | 真的 PostgreSQL 16、12 台同時搶鎖與存檔 |
-| `tools/editkin-oracle` 和 Editkin 0.15 對照 | 完成：24 個固定情境＋30,000 步隨機（含手機建立的專案），不一致 0 | GitHub Actions 手動工作流程、本機 |
+| `tools/editkin-oracle` 和 Editkin 0.15 對照 | 完成：42 個固定情境＋22,500 步隨機（含手機建立的專案），不一致 0 | GitHub Actions 手動工作流程、本機 |
 | 雲端素材（R2）、登入、同步、電腦端 | 未開始 | — |
 
 測試數量與結果見 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §1。

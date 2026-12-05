@@ -3,9 +3,12 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { asObjects, createPhoneProject, EDITKIN_FORMATTING, isObject, parseEditkinText, serializeEditkin, type JsonObject } from "@cut/project-adapter";
+import {
+  asObjects, createPhoneProject, EDITKIN_FORMATTING, isObject, newMediaAsset, newTimelineClip, parseEditkinText, serializeEditkin,
+  type JsonObject, type MediaAssetKind,
+} from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { applyEdit, EditError, type EditCommand } from "@cut/editor-core";
+import { applyEdit, EditError, type AssetInput, type ClipInput, type EditCommand } from "@cut/editor-core";
 
 const editkinDir = process.env.ORACLE_EDITKIN_DIR;
 if (!editkinDir) throw new Error("請用 `npm run oracle` 執行（它會先準備好 Editkin 原始碼）");
@@ -223,6 +226,28 @@ function start(base: string): State {
 
 // ───────────── 固定情境 ─────────────
 
+/** 手機專案（phoneMade）主軌結束的時間。 */
+const PHONE_END = 443 / 30;
+
+function assetInput(id: string, kind: MediaAssetKind, duration: number): AssetInput {
+  const visual = kind !== "audio";
+  return newMediaAsset({ id, name: `${id}.${kind === "audio" ? "m4a" : kind === "image" ? "JPG" : "MOV"}`, kind, duration, width: visual ? 1080 : null, height: visual ? 1920 : null }) as unknown as AssetInput;
+}
+
+function clipInput(id: string, assetId: string, trackId: string, timelineStart: number, duration: number, extra: JsonObject = {}): ClipInput {
+  return { ...newTimelineClip({ id, assetId, trackId, timelineStart, sourceStart: 0, duration, volume: 1 }), ...extra } as ClipInput;
+}
+
+/** 介面「加影片／照片／音樂」送出的形狀：匯入素材＋加片段，一次可以復原。 */
+function importAndAdd(kind: MediaAssetKind, assetDuration: number, trackId: string, timelineStart: number, duration: number, extra: JsonObject = {}, id = "add"): EditCommand {
+  return {
+    type: "batch", label: "加入素材", commands: [
+      { type: "import_asset", asset: assetInput(`asset-${id}`, kind, assetDuration) },
+      { type: "add_clip", clip: clipInput(`clip-${id}`, `asset-${id}`, trackId, timelineStart, duration, extra) },
+    ],
+  };
+}
+
 interface Scenario {
   name: string;
   base: keyof typeof BASES;
@@ -289,6 +314,24 @@ const SCENARIOS: Scenario[] = [
   { name: "自動剪空白：範圍超出片段", base: "phone-made", commands: [{ type: "smart_cut_clip", clipId: "clip-p2", keepRanges: [{ start: 1, end: 9 }], segmentIds: ["clip-p2"] }], expect: "both-refuse" },
   { name: "自動剪空白：第一段 id 不是原片段", base: "phone-made", commands: [{ type: "smart_cut_clip", clipId: "clip-p2", keepRanges: [{ start: 1, end: 2 }], segmentIds: ["other"] }], expect: "both-refuse" },
   { name: "自動剪空白：範圍重疊", base: "phone-made", commands: [{ type: "smart_cut_clip", clipId: "clip-p2", keepRanges: [{ start: 0, end: 2 }, { start: 1, end: 3 }], segmentIds: ["clip-p2", "cut-2"] }], expect: "both-refuse" },
+  // 建好後再加影片、照片、背景音樂（import_asset＋add_clip）。手機專案主軌到 443/30 秒為止（128＋225＋90 格）。
+  { name: "加影片接在最後（匯入＋加片段一起）", base: "phone-made", commands: [importAndAdd("video", 2.5, "video-main", PHONE_END, 2.5)], expect: "same" },
+  { name: "加照片（素材 5 秒、片段 3 秒）", base: "phone-made", commands: [importAndAdd("image", 5, "video-main", PHONE_END, 3)], expect: "same" },
+  { name: "加背景音樂（聲音軌、音量 30%）", base: "phone-made", commands: [importAndAdd("audio", 60, "audio-main", 0, PHONE_END, { volume: 0.3 })], expect: "same" },
+  {
+    name: "先匯入、再分開加片段（素材中間開始）", base: "phone-made", expect: "same", commands: [
+      { type: "import_asset", asset: assetInput("asset-solo", "video", 9) },
+      { type: "add_clip", clip: clipInput("clip-solo", "asset-solo", "video-main", PHONE_END + 1, 3, { sourceStart: 2 }) },
+    ],
+  },
+  { name: "加片段：超過素材長度", base: "phone-made", commands: [importAndAdd("image", 5, "video-main", PHONE_END, 5.5)], expect: "both-refuse" },
+  { name: "加片段：和現有片段重疊", base: "phone-made", commands: [importAndAdd("video", 3, "video-main", 14, 3)], expect: "both-refuse" },
+  { name: "加片段：照片放聲音軌", base: "phone-made", commands: [importAndAdd("image", 5, "audio-main", 0, 2)], expect: "both-refuse" },
+  { name: "加片段：音樂放畫面軌", base: "phone-made", commands: [importAndAdd("audio", 30, "video-main", PHONE_END, 2)], expect: "both-refuse" },
+  { name: "加片段：找不到軌道", base: "phone-made", commands: [importAndAdd("video", 3, "video-none", 0, 2)], expect: "both-refuse" },
+  { name: "匯入素材：id 重複", base: "phone-made", commands: [{ type: "import_asset", asset: assetInput("asset-p1", "video", 3) }], expect: "both-refuse" },
+  { name: "加片段：縮放為 0", base: "phone-made", commands: [importAndAdd("video", 3, "video-main", PHONE_END, 2, { transform: { x: 0, y: 0, scale: 0, rotation: 0, opacity: 1 } })], expect: "both-refuse" },
+  { name: "加片段到鎖定軌不在手機做", base: "advanced", commands: [{ type: "add_clip", clip: clipInput("clip-new", "asset-main", "video-locked", 30, 1) }], expect: "ours-stricter" },
   // Editkin 的 applyCommand 本身不檢查樣式值，是入口的指令檢查只收 1–9；這條確保對照一直走真實入口。
   { name: "字幕對齊值超出 1–9", base: "penghu-trip", commands: [{ type: "set_caption_style", patch: { alignment: 10 } }], expect: "both-refuse" },
 ];
@@ -400,6 +443,26 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
     for (let index = 0; index < points.length; index += 2) keepRanges.push({ start: points[index]!, end: points[index + 1]! });
     const segmentIds = keepRanges.map((_, index) => (index === 0 ? (random() < 0.95 ? clipId : `${id}-wrong`) : `${id}-keep-${index}`));
     return { type: "smart_cut_clip", clipId, keepRanges, segmentIds };
+  }
+
+  if (roll < 0.80) {
+    // 加影片／照片／音樂：多半接在某一軌最後（介面的做法），偶爾故意重疊、超過素材、放錯軌、用不存在的素材或軌道。
+    const tracks = asObjects(doc.tracks);
+    const trackId = random() < 0.95 && tracks.length ? (pick(tracks).id as string) : "track-missing";
+    const trackClips = asObjects(tracks.find((item) => item.id === trackId)?.clips);
+    const trackEnd = Math.max(0, ...trackClips.map((item) => (item.timelineStart as number) + (item.duration as number)));
+    const timelineStart = pick([() => trackEnd, () => trackEnd, () => int(0, frames(maxEnd + 2)) / fps, () => trackEnd - 0.5, () => -0.2])();
+    const kind = pick<MediaAssetKind>(["video", "audio", "image"]);
+    const assetDuration = kind === "image" ? 5 : int(1, frames(20)) / fps;
+    const duration = pick([() => int(1, frames(assetDuration)) / fps, () => assetDuration, () => assetDuration + 0.5, () => 0])();
+    const extra: JsonObject = random() < 0.1 ? pick<JsonObject>([{ volume: 2.5 }, { creative: { effectPresetIds: [] } }, { transform: { x: 0.1, y: -0.2, scale: 1.5, rotation: 30, opacity: 0.8 } }]) : {};
+    const existing = asObjects(doc.assets);
+    if (existing.length && random() < 0.3) {
+      const reused = pick(existing);
+      const reusedDuration = typeof reused.duration === "number" ? reused.duration : 1;
+      return { type: "add_clip", clip: clipInput(`${id}-clip`, reused.id as string, trackId, timelineStart, Math.min(duration, reusedDuration), extra) };
+    }
+    return importAndAdd(kind, assetDuration, trackId, timelineStart, duration, extra, id);
   }
 
   const op = random();

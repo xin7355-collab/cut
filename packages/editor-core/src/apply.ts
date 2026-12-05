@@ -1,8 +1,10 @@
 import {
-  alignTime, analyzeClip, asObjects, captionIsReferenced, editabilityOf, isFiniteNumber, isKnownKey, isObject, newErrors,
+  alignTime, analyzeClip, asObjects, captionIsReferenced, editabilityOf, EDITKIN_DEFAULT_LAYER, isFiniteNumber, isKnownKey, isObject, newErrors,
   validateEditable, type ClipAnalysis, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
-import { EditError, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type EditCommand, type KeepRange } from "./commands";
+import {
+  EditError, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type EditCommand, type KeepRange,
+} from "./commands";
 
 /** Editkin 0.15 的時間容差（fastCommands.ts／timelineCommands.ts 的 EPSILON）。 */
 const EPSILON = 1e-6;
@@ -56,7 +58,7 @@ export function applyEdit(doc: JsonObject, command: EditCommand, options: ApplyO
       children.push(result.command);
     }
     resolved = { ...command, commands: children };
-    next = settleTransitions(doc, current, "full");
+    next = settleTransitions(doc, current, batchSettleMode(command.commands));
   } else {
     const result = applyRaw(doc, command, idFactory);
     resolved = result.command;
@@ -83,11 +85,22 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   trim_clip_end: "fast",
   set_clip_volume: "none",
   smart_cut_clip: "full",
+  // 只匯入素材不碰軌道；加片段走 Editkin 的快速路徑（手機只收沒有特效的片段，Editkin 對這種片段一定走快速路徑）。
+  import_asset: "none",
+  add_clip: "fast",
   add_caption: "none",
   update_caption: "none",
   delete_caption: "none",
   set_caption_style: "none",
 };
+
+/** Editkin 批次的快速路徑（fastCommands.ts applyFastCommand）只認這兩種形狀，其他批次都走完整路徑。 */
+function batchSettleMode(commands: readonly EditCommand[]): SettleMode {
+  const [first, second] = commands;
+  if (commands.length === 1 && first?.type === "add_clip") return "fast";
+  if (commands.length === 2 && first?.type === "import_asset" && second?.type === "add_clip" && second.clip.assetId === first.asset.id) return "fast";
+  return "full";
+}
 
 function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch" }>, idFactory: IdFactory): ApplyResult {
   switch (command.type) {
@@ -111,6 +124,10 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
       const segmentIds = command.segmentIds ?? command.keepRanges.map((_, index) => (index === 0 ? command.clipId : idFactory("clip")));
       return { doc: smartCutClip(doc, command.clipId, command.keepRanges, segmentIds), command: { ...command, segmentIds } };
     }
+    case "import_asset":
+      return { doc: importAsset(doc, command.asset), command };
+    case "add_clip":
+      return { doc: addClip(doc, command.clip), command };
     case "add_caption": {
       const caption = { ...command.caption, id: command.caption.id ?? idFactory("caption") };
       return { doc: addCaption(doc, caption), command: { type: "add_caption", caption } };
@@ -510,6 +527,131 @@ function smartCutClip(doc: JsonObject, clipId: string, keepRanges: readonly Keep
     return captionDuration >= 1 / fps ? [{ ...caption, start, duration: captionDuration }] : [];
   }));
   return { ...doc, tracks, captions };
+}
+
+// ───────────── 素材與新片段 ─────────────
+
+const ASSET_KINDS: ReadonlySet<string> = new Set(["video", "audio", "image"]);
+
+function requireTimeline(doc: JsonObject): void {
+  const editable = editabilityOf(doc);
+  if (!editable.timeline) throw new EditError(editable.reasons[0] ?? "這份專案的時間軸只能檢視", "READ_ONLY");
+}
+
+/** Editkin 0.15 import_asset：素材 id 不可重複，名稱、檔名不可空白，長度大於 0（projectValidation.ts validateMediaAsset）。 */
+function importAsset(doc: JsonObject, input: AssetInput): JsonObject {
+  requireTimeline(doc);
+  if (doc.assets !== undefined && !Array.isArray(doc.assets)) throw new EditError("素材清單的格式看不懂，請在電腦上加素材", "READ_ONLY");
+  const assets = Array.isArray(doc.assets) ? doc.assets : [];
+  if (typeof input.id !== "string" || !input.id.trim()) throw new EditError("素材 id 不可空白");
+  if (asObjects(assets).some((asset) => asset.id === input.id)) throw new EditError(`素材 id 已存在：${input.id}`);
+  if (!ASSET_KINDS.has(input.kind)) throw new EditError("素材只能是影片、聲音或照片", "OUT_OF_RANGE");
+  if (typeof input.name !== "string" || !input.name.trim() || typeof input.uri !== "string" || !input.uri.trim()) {
+    throw new EditError("素材缺少名稱或檔名", "BAD_DATA");
+  }
+  if (!isFiniteNumber(input.duration) || input.duration <= 0) throw new EditError("素材長度必須大於 0 秒", "OUT_OF_RANGE");
+  // Editkin 的完整路徑不檢查寬高，但畫面要用寬高算縮放，0 或負數會讓輸出整片黑：手機刻意擋下。
+  for (const value of [input.width, input.height]) {
+    if (value !== undefined && (!isFiniteNumber(value) || value <= 0)) throw new EditError("素材的寬高不合法", "OUT_OF_RANGE");
+  }
+  const asset = clean({ id: input.id, name: input.name, kind: input.kind, uri: input.uri, duration: input.duration, width: input.width, height: input.height });
+  return { ...doc, assets: [...assets, asset] };
+}
+
+/** add_clip 只收這些欄位：有其他欄位（特效、版面、遮罩、2.5D…）的片段請在電腦上加。 */
+const PLAIN_CLIP_KEYS: ReadonlySet<string> = new Set([
+  "id", "assetId", "trackId", "timelineStart", "sourceStart", "duration", "volume", "transform", "color", "keyframes", "layer", "expressions",
+]);
+const TRANSFORM_KEYS = ["x", "y", "scale", "rotation", "opacity"] as const;
+
+/**
+ * Editkin 0.15 片段調色值的合法範圍（projectValidation.ts validateClipForTrack）。
+ * 白平衡三個通道舊檔可以沒有（Editkin 開檔時補 0）；其他欄位是指令檢查的必要欄位。
+ */
+export const COLOR_RANGES: Readonly<Record<string, readonly [number, number]>> = {
+  brightness: [-1, 1], contrast: [0.1, 3], saturation: [0, 3], hue: [-180, 180], exposure: [-5, 5],
+  temperature: [-1, 1], tint: [-1, 1], pivot: [0.1, 0.9], shadows: [-1, 1], highlights: [-1, 1], blacks: [-1, 1], whites: [-1, 1],
+  whiteBalanceRed: [-4, 4], whiteBalanceGreen: [-4, 4], whiteBalanceBlue: [-4, 4],
+};
+const OPTIONAL_COLOR_KEYS: ReadonlySet<string> = new Set(["whiteBalanceRed", "whiteBalanceGreen", "whiteBalanceBlue"]);
+
+/** 調色值哪裡不合法（null = 合法）。調色功能也用同一份規則，兩邊的範圍才不會不一樣。 */
+export function colorProblem(color: JsonValue | undefined): string | null {
+  if (!isObject(color)) return "缺少調色資料";
+  for (const [key, [min, max]] of Object.entries(COLOR_RANGES)) {
+    const value = color[key];
+    if (value === undefined && OPTIONAL_COLOR_KEYS.has(key)) continue;
+    if (!isFiniteNumber(value) || value < min || value > max) return `調色「${key}」必須介於 ${min} 與 ${max}`;
+  }
+  const unknown = Object.keys(color).find((key) => !(key in COLOR_RANGES));
+  return unknown ? `不認識的調色欄位：${unknown}` : null;
+}
+
+function isPlainClip(clip: ClipInput): boolean {
+  const layer = { ...EDITKIN_DEFAULT_LAYER, ...(isObject(clip.layer) ? clip.layer : {}) };
+  return Object.keys(clip).every((key) => PLAIN_CLIP_KEYS.has(key))
+    && (clip.keyframes === undefined || (Array.isArray(clip.keyframes) && clip.keyframes.length === 0))
+    && (clip.layer === undefined || isObject(clip.layer))
+    && (clip.expressions === undefined || (isObject(clip.expressions) && Object.keys(clip.expressions).length === 0))
+    && Object.keys(layer).every((key) => key === "enabled" || key === "blendMode" || key === "role")
+    && layer.enabled === true && layer.blendMode === "normal" && layer.role === "content";
+}
+
+/**
+ * Editkin 0.15 add_clip 的快速路徑（fastCommands.ts applyFastAddClip＋validateClipForTrack）：素材、軌道要存在，
+ * 片段在素材長度內、軌道收得下這種素材、不和同軌其他片段重疊。手機另外不加到鎖定軌、字幕軌，也不收有特效的片段。
+ */
+function addClip(doc: JsonObject, input: ClipInput): JsonObject {
+  requireTimeline(doc);
+  if (isObject(doc.scene25d) && doc.scene25d.enabled === true) {
+    throw new EditError("這份專案開了 2.5D 場景，加片段請在電腦上用 Editkin 做。", "BLOCKED", "scene25d");
+  }
+  if (typeof input.id !== "string" || !input.id.trim()) throw new EditError("片段 id 不可空白");
+  if (clipIdExists(doc, input.id)) throw new EditError(`片段 id 已存在：${input.id}`);
+  const asset = asObjects(doc.assets).find((candidate) => candidate.id === input.assetId);
+  if (!asset) throw new EditError(`找不到素材：${String(input.assetId)}`, "NOT_FOUND");
+  const tracks = asObjects(doc.tracks);
+  const trackIndex = tracks.findIndex((track) => track.id === input.trackId);
+  const track = tracks[trackIndex];
+  if (!track) throw new EditError(`找不到軌道：${String(input.trackId)}`, "NOT_FOUND");
+  if (track.locked === true) throw new EditError("軌道已鎖定（在 Editkin 解鎖後才能加片段）。", "BLOCKED", "locked-track");
+  if (track.kind !== "video" && track.kind !== "audio") throw new EditError("片段只能加到畫面軌或聲音軌", "BLOCKED", "track-kind");
+  if (!isPlainClip(input)) throw new EditError("這個片段有動畫、特效或版面設定，請在電腦上用 Editkin 加。", "BLOCKED", "rich-clip");
+
+  const { timelineStart, sourceStart, duration, volume } = input;
+  if (![timelineStart, sourceStart, duration, volume].every(isFiniteNumber)) throw new EditError("片段時間資料不完整", "BAD_DATA");
+  const start = timelineStart as number;
+  const length = duration as number;
+  if (start < 0 || (sourceStart as number) < 0 || length <= 0) throw new EditError("片段的時間範圍不合法", "OUT_OF_RANGE");
+  if ((volume as number) < 0 || (volume as number) > 2) throw new EditError("音量必須介於 0% 與 200%", "OUT_OF_RANGE");
+  const transform = input.transform;
+  if (!isObject(transform) || Object.keys(transform).some((key) => !(TRANSFORM_KEYS as readonly string[]).includes(key))
+    || !TRANSFORM_KEYS.every((key) => isFiniteNumber(transform[key]))
+    || (transform.scale as number) <= 0 || (transform.opacity as number) < 0 || (transform.opacity as number) > 1) {
+    throw new EditError("片段的位置、縮放或透明度不合法", "OUT_OF_RANGE");
+  }
+  const badColor = colorProblem(input.color);
+  if (badColor) throw new EditError(badColor, "OUT_OF_RANGE");
+  if (isFiniteNumber(asset.duration) && (sourceStart as number) + length > asset.duration + EPSILON) {
+    throw new EditError("片段比素材還長", "OUT_OF_RANGE");
+  }
+  const allowed = track.kind === "video" ? ["video", "image"] : ["audio", "video"];
+  if (!allowed.includes(asset.kind as string)) {
+    throw new EditError(track.kind === "video" ? "畫面軌只能放影片或照片" : "聲音軌只能放聲音或影片", "TRACK_KIND");
+  }
+  const end = start + length;
+  if (asObjects(track.clips).some((other) => startOf(other) < end - EPSILON && start < endOf(other) - EPSILON)) {
+    throw new EditError("這個時間已經有片段了：換個時間點，或先把那段移開。", "OVERLAP");
+  }
+  const clip: JsonObject = {
+    ...input,
+    transform: { ...transform },
+    color: { ...(input.color as JsonObject) },
+    keyframes: [],
+    layer: { ...EDITKIN_DEFAULT_LAYER, ...(isObject(input.layer) ? input.layer : {}) },
+    expressions: {},
+  };
+  return replaceTrackClips(doc, trackIndex, sortByStart([...asObjects(track.clips), clip]));
 }
 
 // ───────────── 字幕 ─────────────

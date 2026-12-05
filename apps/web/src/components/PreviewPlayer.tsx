@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { JsonObject, ProjectView } from "@cut/project-adapter";
 import { activeCaptions, captionDrawStyle, drawCaptionLayout, layoutCaptions } from "../media/captions";
 import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
-import { segmentIndexAt, sourceTimeAt, videoSegments, type Segment } from "../media/plan";
+import { musicSegments, segmentIndexAt, sourceTimeAt, visualSegments, type Segment } from "../media/plan";
+import { PreviewMusic } from "../media/previewMusic";
 import { useCaptionFonts } from "../media/useCaptionFonts";
 import { toast } from "../lib/toast";
 import { Button } from "./ui";
@@ -20,31 +21,42 @@ const REPORT_INTERVAL_MS = 66;
 /** 使用者在播放中自己拖了時間軸（差距超過這個秒數）就停下來，讓他看停住的畫面。 */
 const SCRUB_THRESHOLD = 0.3;
 
-type Mode = { kind: "clip"; index: number } | { kind: "gap"; wallStart: number; timeStart: number };
+/**
+ * video：<video> 在播一段影片，時間跟著影片走。
+ * timer：照片、空隙、還沒連結的片段——畫面不會動，用時鐘讓時間自己走；index 是正在顯示的那一段（空隙是 -1）。
+ */
+type Mode = { kind: "video"; index: number } | { kind: "timer"; index: number; wallStart: number; timeStart: number };
 
 /**
  * 預覽：停住時顯示播放頭那一格，播放時一段接一段播。用同一個 <video> 換來源，
- * iPhone 只要第一次是使用者按下播放，之後換片段自動接著播也不會被擋。
+ * iPhone 只要第一次是使用者按下播放，之後換片段自動接著播也不會被擋。照片用 <img> 整段顯示同一張；
+ * 背景音樂用另一個播放器跟著播放頭走（PreviewMusic）。
  * 只是「看起來對」的預覽：換段時可能停頓一下，正式畫質以輸出的 MP4 為準。
  */
 export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: PreviewProps) {
   const media = useMedia(sessionKey);
-  const segments = useMemo(() => videoSegments(view), [view]);
+  const segments = useMemo(() => visualSegments(view), [view]);
+  const music = useMemo(() => musicSegments(view), [view]);
   const style = useMemo(() => captionDrawStyle(doc), [doc]);
   const fontEpoch = useCaptionFonts(style, view.captions);
   const wrapper = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const musicElement = useRef<HTMLAudioElement>(null);
+  const musicPlayer = useRef<PreviewMusic | null>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [playing, setPlaying] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
+  /** 正在顯示的照片網址（不是照片時是 null）。 */
+  const [still, setStill] = useState<string | null>(null);
   const state = useRef({ mode: null as Mode | null, frame: 0, lastReport: 0, reported: playhead, pendingSeek: null as number | null });
-  const latest = useRef({ segments, media, view, setPlayhead });
-  latest.current = { segments, media, view, setPlayhead };
+  const latest = useRef({ segments, music, media, view, setPlayhead });
+  latest.current = { segments, music, media, view, setPlayhead };
 
   const anyLinked = segments.some((segment) => media.has(segment.assetId));
   const current = segmentIndexAt(segments, playhead);
-  const currentMissing = current >= 0 && !media.has(segments[current]!.assetId);
+  const currentSegment = current >= 0 ? segments[current]! : null;
+  const currentMissing = currentSegment !== null && !media.has(currentSegment.assetId);
 
   // 畫面大小照專案比例，最高佔螢幕 38%，直式影片也不會把時間軸擠到看不見。
   useLayoutEffect(() => {
@@ -74,7 +86,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     if (Math.abs(element.currentTime - target) > 0.001) element.currentTime = target;
   }, []);
 
-  /** 把 <video> 換成某個片段、跳到對應位置。回傳 false 代表這段沒有可播的檔案。 */
+  /** 把 <video> 換成某個片段、跳到對應位置。回傳 null 代表這段沒有可播的檔案。 */
   const load = useCallback((segment: Segment, time: number): LinkedMedia | null => {
     const element = video.current;
     const linked = latest.current.media.get(segment.assetId);
@@ -88,10 +100,17 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     return linked;
   }, [seek]);
 
+  /** 照片那一段要顯示的網址（沒連結就是 null，畫面顯示「還沒連結」）。 */
+  const photoUrl = useCallback((segment: Segment | null | undefined): string | null => {
+    const linked = segment ? latest.current.media.get(segment.assetId) : undefined;
+    return linked && linked.info.kind === "image" ? mediaUrl(linked) : null;
+  }, []);
+
   const stop = useCallback(() => {
     cancelAnimationFrame(state.current.frame);
     state.current.mode = null;
     video.current?.pause();
+    musicPlayer.current?.pause();
     setPlaying(false);
   }, []);
 
@@ -103,15 +122,17 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     latest.current.setPlayhead(time);
   }, []);
 
-  /** 從 time 開始播：有片段就播片段，在空隙裡就讓時間自己走（畫面黑的）。 */
+  /** 從 time 開始播：影片就播影片；照片、空隙、沒連結的片段讓時間自己走。 */
   const enter = useCallback((time: number): boolean => {
     const { segments: list, view: project } = latest.current;
     if (time >= project.duration - 1e-3) return false;
     const index = segmentIndexAt(list, time);
+    const segment = index >= 0 ? list[index]! : null;
     const element = video.current;
-    if (index >= 0 && element && load(list[index]!, time)) {
-      state.current.mode = { kind: "clip", index };
+    if (segment?.kind === "video" && element && load(segment, time)) {
+      state.current.mode = { kind: "video", index };
       setShowVideo(true);
+      setStill(null);
       element.play().catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
         toast("iPhone 沒讓影片播放：請再按一次播放。若開著靜音模式，影片會沒有聲音。", "info");
@@ -119,19 +140,20 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       });
     } else {
       element?.pause();
-      state.current.mode = { kind: "gap", wallStart: performance.now(), timeStart: time };
+      state.current.mode = { kind: "timer", index, wallStart: performance.now(), timeStart: time };
       setShowVideo(false);
+      setStill(segment?.kind === "image" ? photoUrl(segment) : null);
     }
     return true;
-  }, [load, stop]);
+  }, [load, photoUrl, stop]);
 
   const tick = useCallback(() => {
     const mode = state.current.mode;
     const element = video.current;
     if (!mode || !element) return;
-    const { segments: list, media: library, view: project } = latest.current;
+    const { segments: list, music: songs, media: library, view: project } = latest.current;
     let time: number;
-    if (mode.kind === "clip") {
+    if (mode.kind === "video") {
       const segment = list[mode.index];
       const linked = segment ? library.get(segment.assetId) : undefined;
       if (!segment || !linked) {
@@ -154,18 +176,22 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       }
     } else {
       time = mode.timeStart + (performance.now() - mode.wallStart) / 1000;
-      const next = list.find((segment) => segment.start > mode.timeStart - 1e-6 && segment.start <= time);
       if (time >= project.duration) {
         report(project.duration, true);
         stop();
         return;
       }
-      if (next) {
-        time = next.start;
+      // 走到下一段（或照片放完進到空隙）就換：從那一段的開頭開始，不因為畫面更新的間隔跳過開頭。
+      // 用「正在顯示哪一段」判斷，不是找「下一段的開頭」：沒連結的片段才不會一直重新進入、時間卡住。
+      const index = segmentIndexAt(list, time);
+      if (index !== mode.index) {
+        if (index >= 0) time = list[index]!.start;
         enter(time);
       }
     }
-    report(Math.max(0, Math.min(project.duration, time)));
+    const clamped = Math.max(0, Math.min(project.duration, time));
+    musicPlayer.current?.sync(songs, library, clamped);
+    report(clamped);
     state.current.frame = requestAnimationFrame(tick);
   }, [enter, report, stop]);
 
@@ -177,19 +203,32 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     const start = playhead >= view.duration - 1e-3 ? 0 : playhead;
     if (start !== playhead) report(start, true);
     state.current.reported = start;
-    // 必須在點擊當下呼叫 play()（enter 裡），iPhone 才承認是使用者要播放。
+    // 必須在點擊當下呼叫 play()（enter 與 unlock 裡），iPhone 才承認是使用者要播放。
     if (!enter(start)) return;
+    const element = musicElement.current;
+    if (element && music.some((segment) => media.has(segment.assetId))) {
+      musicPlayer.current ??= new PreviewMusic(element);
+      const first = music.find((segment) => media.has(segment.assetId));
+      musicPlayer.current.unlock(first ? mediaUrl(media.get(first.assetId)!) : null);
+      musicPlayer.current.sync(music, media, start);
+    }
     setPlaying(true);
     state.current.frame = requestAnimationFrame(tick);
   };
 
-  // 停住時：播放頭移到哪就顯示哪一格。
+  // 停住時：播放頭移到哪就顯示哪一格（照片就顯示那張）。
   useEffect(() => {
     if (playing) return;
     const index = segmentIndexAt(segments, playhead);
-    const ok = index >= 0 && load(segments[index]!, playhead) !== null;
-    setShowVideo(ok);
-  }, [playing, playhead, segments, media, load]);
+    const segment = index >= 0 ? segments[index]! : null;
+    if (segment?.kind === "image") {
+      setStill(photoUrl(segment));
+      setShowVideo(false);
+      return;
+    }
+    setStill(null);
+    setShowVideo(segment !== null && load(segment, playhead) !== null);
+  }, [playing, playhead, segments, media, load, photoUrl]);
 
   // 播放中使用者自己拖了時間軸、按了 ±1 格：停下來。
   useEffect(() => {
@@ -198,6 +237,10 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
 
   // 片段被改（分割、刪除）、換了檔案、離開這個分頁時停止播放。
   useEffect(() => stop, [segments, media, stop]);
+  useEffect(() => () => {
+    musicPlayer.current?.dispose();
+    musicPlayer.current = null;
+  }, []);
 
   useEffect(() => {
     const element = video.current;
@@ -248,14 +291,17 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
           disablePictureInPicture
           data-testid="preview-video"
         />
+        {still ? <img src={still} alt="" className="absolute inset-0 h-full w-full object-contain" data-testid="preview-photo" /> : null}
         <canvas ref={overlay} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />
         {!anyLinked ? (
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
         ) : currentMissing ? (
-          <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-amber-200">這段影片還沒連結</p>
+          <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-amber-200">{currentSegment?.kind === "image" ? "這張照片還沒連結" : "這段影片還沒連結"}</p>
         ) : null}
       </div>
       </div>
+      {/* 背景音樂：不顯示，只出聲（PreviewMusic 控制）。 */}
+      <audio ref={musicElement} preload="auto" className="hidden" data-testid="preview-music" />
       <div className="mt-2 flex items-center justify-center">
         <Button tone={playing ? "neutral" : "primary"} aria-label={playing ? "暫停預覽" : "播放預覽"} disabled={!anyLinked} onClick={toggle} className="min-w-28">
           {playing ? "❚❚ 暫停" : "▶ 播放"}

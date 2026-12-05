@@ -254,6 +254,7 @@ function NewPhoneProject({ controller, onStart }: { controller: SessionControlle
       for (const outcome of outcomes) {
         const name = outcome.file.name;
         if ("error" in outcome) problems.push({ name, reason: outcome.error });
+        else if (outcome.info.kind === "image") problems.push({ name, reason: "這是照片：先用影片建立專案，再到「時間軸」的「加入影片、照片、背景音樂」加照片。" });
         else if (outcome.info.kind !== "video") problems.push({ name, reason: "這是聲音檔，不是影片。" });
         else if (!outcome.info.videoDecodable) problems.push({ name, reason: undecodableHint(outcome.info.videoCodec) });
         else if (usableFrames(outcome.info.duration) < 1) problems.push({ name, reason: "影片太短（不到 1/30 秒）。" });

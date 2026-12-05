@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { alignTime, formatClock, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
-import { mainVideoTrack, videoSegments } from "../media/plan";
+import { mainVideoTrack, visualSegments } from "../media/plan";
 import type { TimeRange } from "../media/silence";
 import { CopyProgress, MediaNotice } from "./media";
+import { AddMedia } from "./AddMedia";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { SilenceCut } from "./SilenceCut";
 import { Button, Card, Help, useNativeChange } from "./ui";
@@ -68,7 +69,7 @@ export function TimelineTab(props: TimelineProps) {
   const zoomIndex = ZOOM_LEVELS.indexOf(zoom);
   const session = controller.session!;
   const media = useMedia(session.key);
-  const segments = useMemo(() => videoSegments(view), [view]);
+  const segments = useMemo(() => visualSegments(view), [view]);
   const linkedAny = segments.some((segment) => media.has(segment.assetId));
   /** 自動剪空白算出來、還沒套用的「會被剪掉的地方」：畫在主畫面軌上讓使用者先看。 */
   const [cutPreview, setCutPreview] = useState<TimeRange[] | null>(null);
@@ -114,6 +115,8 @@ export function TimelineTab(props: TimelineProps) {
       </div>
       {/* 要有連結的影片才量得到聲音；電腦專案沒連結影片時不佔版面。 */}
       {linkedAny ? <div className="px-4"><SilenceCut controller={controller} view={view} onPreview={setCutPreview} /></div> : null}
+      {/* 先剪空白再加音樂（有音樂的地方不能自動剪），所以排在自動剪的下面。 */}
+      {linkedAny ? <div className="px-4"><AddMedia controller={controller} view={view} playhead={alignTime(playhead, fps)} /></div> : null}
       {!view.editable.timeline ? <p className="px-4 text-sm text-amber-300">⛔ {view.editable.reasons[0]}</p> : null}
     </Card>
   );
@@ -219,7 +222,7 @@ function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelecte
             {tracks.map((track) => (
               <div key={track.id} className="relative border-b border-slate-800/70" style={{ height: ROW_HEIGHT }}>
                 {track.clips.map((clip) => (
-                  <ClipBlock key={clip.id} clip={clip} pps={pps} kind={track.kind} locked={track.locked} name={view.assetById.get(clip.assetId)?.name ?? clip.assetId} selected={clip.id === selectedClipId} onSelect={() => setSelectedClipId(clip.id === selectedClipId ? null : clip.id)} />
+                  <ClipBlock key={clip.id} clip={clip} pps={pps} kind={track.kind} photo={view.assetById.get(clip.assetId)?.kind === "image"} locked={track.locked} name={view.assetById.get(clip.assetId)?.name ?? clip.assetId} selected={clip.id === selectedClipId} onSelect={() => setSelectedClipId(clip.id === selectedClipId ? null : clip.id)} />
                 ))}
                 {/* 斜線紅底：不只靠顏色分辨（色弱也看得出來）；不擋手指，照樣點得到底下的片段。 */}
                 {track.id === mainId ? cutPreview?.map((range) => (
@@ -262,8 +265,9 @@ function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelecte
   );
 }
 
-function ClipBlock({ clip, pps, kind, locked, name, selected, onSelect }: { clip: ClipView; pps: number; kind: string; locked: boolean; name: string; selected: boolean; onSelect: () => void }) {
-  const color = kind === "audio" ? "bg-emerald-700/90 text-emerald-50" : kind === "video" ? "bg-sky-700/90 text-sky-50" : "bg-slate-600 text-slate-50";
+function ClipBlock({ clip, pps, kind, photo, locked, name, selected, onSelect }: { clip: ClipView; pps: number; kind: string; photo: boolean; locked: boolean; name: string; selected: boolean; onSelect: () => void }) {
+  // 照片和影片在同一條軌：換個顏色加圖示，一眼分得出哪段是靜止的照片。
+  const color = kind === "audio" ? "bg-emerald-700/90 text-emerald-50" : photo ? "bg-indigo-700/90 text-indigo-50" : kind === "video" ? "bg-sky-700/90 text-sky-50" : "bg-slate-600 text-slate-50";
   const limited = !clip.analysis.canRetime;
   return (
     <button
@@ -277,7 +281,7 @@ function ClipBlock({ clip, pps, kind, locked, name, selected, onSelect }: { clip
     >
       {clip.transitionIn ? <span className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-amber-300/90 to-transparent" /> : null}
       {clip.transitionOut ? <span className="absolute inset-y-0 right-0 w-1.5 bg-gradient-to-l from-amber-300/90 to-transparent" /> : null}
-      {clip.duration * pps > 30 ? <span className="block truncate pt-0.5">{name}</span> : null}
+      {clip.duration * pps > 30 ? <span className="block truncate pt-0.5">{photo ? "🖼 " : ""}{name}</span> : null}
       {clip.duration * pps > 60 ? <span className="block truncate opacity-80">{formatClock(clip.duration)}</span> : null}
     </button>
   );

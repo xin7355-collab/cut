@@ -18,6 +18,62 @@ export const EDITKIN_COLOR_MANAGEMENT: JsonObject = {
   mode: "rec709", workingSpace: "ACEScct", outputTransform: "rec709_sdr", configId: "studio-config-v4.0.0_aces-v2.0_ocio-v2.5",
 };
 export const EDITKIN_DIRECTOR_SCHEMA = "editkin.director-console/v1";
+/** 片段圖層的預設值（Editkin 的 DEFAULT_CLIP_LAYER）。 */
+export const EDITKIN_DEFAULT_LAYER: JsonObject = { enabled: true, blendMode: "normal", role: "content" };
+/** Editkin 在瀏覽器匯入照片時給的長度（秒）：照片片段最長就是這麼長，超過 Editkin 會判定超出素材。 */
+export const EDITKIN_IMAGE_SECONDS = 5;
+
+export type MediaAssetKind = "video" | "audio" | "image";
+
+export interface NewAssetFields {
+  id: string;
+  name: string;
+  kind: MediaAssetKind;
+  duration: number;
+  width?: number | null;
+  height?: number | null;
+}
+
+/**
+ * 一個素材（Editkin MediaAsset 的必要欄位）。uri 只放檔名：手機拿不到完整路徑，之後在電腦上用 Editkin 開時再重新連結。
+ * 建立專案和之後再加素材都用這一份，兩邊的欄位與順序才不會漸漸不一樣。
+ */
+export function newMediaAsset(fields: NewAssetFields): JsonObject {
+  const asset: JsonObject = { id: fields.id, name: fields.name, kind: fields.kind, uri: fields.name, duration: fields.duration };
+  if (fields.width && fields.height) {
+    asset.width = fields.width;
+    asset.height = fields.height;
+  }
+  return asset;
+}
+
+export interface NewClipFields {
+  id: string;
+  assetId: string;
+  trackId: string;
+  timelineStart: number;
+  sourceStart: number;
+  duration: number;
+  volume: number;
+}
+
+/** 一個沒有動畫、沒有特效的片段（Editkin TimelineClip 的必要欄位都帶齊；transform／color 每次新的一份，不共用物件）。 */
+export function newTimelineClip(fields: NewClipFields): JsonObject {
+  return {
+    id: fields.id,
+    assetId: fields.assetId,
+    trackId: fields.trackId,
+    timelineStart: fields.timelineStart,
+    sourceStart: fields.sourceStart,
+    duration: fields.duration,
+    volume: fields.volume,
+    transform: { ...EDITKIN_DEFAULT_TRANSFORM },
+    color: { ...EDITKIN_DEFAULT_COLOR },
+    keyframes: [],
+    layer: { ...EDITKIN_DEFAULT_LAYER },
+    expressions: {},
+  };
+}
 
 /** 手機專案固定 30 fps：iPhone 60 fps 的影片也照樣能用，輸出時手機的編碼量少一半，比較不會熱到降速。 */
 export const PHONE_PROJECT_FPS = 30;
@@ -81,26 +137,10 @@ export function createPhoneProject(media: readonly PhoneMediaInfo[], options: Ph
     if (frames < 1) throw new Error(`第 ${index + 1} 支影片（${item.name}）太短，不到 1 格（1/${fps} 秒）。`);
     const assetId = `asset-${newId()}`;
     assetIds.push(assetId);
-    const asset: JsonObject = { id: assetId, name: item.name, kind: "video", uri: item.name, duration: item.duration };
-    if (item.width && item.height) {
-      asset.width = item.width;
-      asset.height = item.height;
-    }
-    assets.push(asset);
-    clips.push({
-      id: `clip-${newId()}`,
-      assetId,
-      trackId: "video-main",
-      timelineStart: startFrame / fps,
-      sourceStart: 0,
-      duration: frames / fps,
-      volume: 1,
-      transform: { ...EDITKIN_DEFAULT_TRANSFORM },
-      color: { ...EDITKIN_DEFAULT_COLOR },
-      keyframes: [],
-      layer: { enabled: true, blendMode: "normal", role: "content" },
-      expressions: {},
-    });
+    assets.push(newMediaAsset({ id: assetId, name: item.name, kind: "video", duration: item.duration, width: item.width, height: item.height }));
+    clips.push(newTimelineClip({
+      id: `clip-${newId()}`, assetId, trackId: "video-main", timelineStart: startFrame / fps, sourceStart: 0, duration: frames / fps, volume: 1,
+    }));
     startFrame += frames;
   });
 

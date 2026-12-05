@@ -36,6 +36,15 @@ describe("matchMedia", () => {
     expect(matchMedia(twins, [file("z.mov", 5)], new Set(["p", "q"])).links.size).toBe(0);
   });
 
+  it("照片只配照片、只照檔名配（照片長度都一樣，用長度猜會配錯）", () => {
+    const photos = [asset("p1", "IMG_0005.JPG", 5, "image"), asset("p2", "IMG_0006.JPG", 5, "image"), asset("v", "IMG_0005.MOV", 5)];
+    const wanted = new Set(photos.map((item) => item.id));
+    const result = matchMedia(photos, [file("IMG_0005.jpg", 5, "image"), file("renamed.JPG", 5, "image"), file("IMG_0005.MOV", 5)], wanted);
+    expect([...result.links]).toEqual([["p1", 0], ["v", 2]]);
+    expect(result.stillMissing).toEqual(["p2"]);
+    expect(result.unusedFiles).toEqual([1]);
+  });
+
   it("聲音素材可以用聲音檔或有聲音的影片檔；影片素材不能配聲音檔", () => {
     expect([...matchMedia(assets, [file("summer.mp3", 60, "audio")], all).links]).toEqual([["m", 0]]);
     expect(matchMedia(assets, [file("IMG_0001.MOV", 12, "audio")], all).links.size).toBe(0);

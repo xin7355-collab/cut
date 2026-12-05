@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { AssetView } from "@cut/project-adapter";
 
-/** 讀影片後得到的資訊（probe.ts 產生）。型別放這裡，主程式不必為了型別載入影音函式庫。 */
+/** 讀影片、聲音、照片後得到的資訊（probe.ts 產生）。型別放這裡，主程式不必為了型別載入影音函式庫。 */
 export interface MediaInfo {
-  kind: "video" | "audio";
-  /** 可用長度（秒）＝最後一格的結束時間 − startTime。 */
+  kind: "video" | "audio" | "image";
+  /** 可用長度（秒）＝最後一格的結束時間 − startTime。照片固定是 Editkin 匯入照片的長度。 */
   duration: number;
   /** 專案的素材時間 0 對應到檔案裡的哪個時間（秒）：大多是 0，少數 MOV 的第一格不在 0。 */
   startTime: number;
@@ -118,7 +118,8 @@ function baseName(name: string): string {
 }
 
 function compatible(asset: AssetView, file: MatchCandidate): boolean {
-  // 影片檔可以當聲音素材用（取它的聲音），聲音檔不能當影片。
+  // 影片檔可以當聲音素材用（取它的聲音），聲音檔不能當影片；照片只配照片。
+  if (asset.kind === "image") return file.info.kind === "image";
   return asset.kind === "audio" ? file.info.audioDecodable || file.info.kind === "audio" : file.info.kind === "video";
 }
 
@@ -129,7 +130,7 @@ function compatible(asset: AssetView, file: MatchCandidate): boolean {
 export function matchMedia(assets: readonly AssetView[], files: readonly MatchCandidate[], wanted: ReadonlySet<string>): MatchResult {
   const links = new Map<string, number>();
   const used = new Set<number>();
-  const targets = assets.filter((asset) => wanted.has(asset.id) && (asset.kind === "video" || asset.kind === "audio"));
+  const targets = assets.filter((asset) => wanted.has(asset.id) && (asset.kind === "video" || asset.kind === "audio" || asset.kind === "image"));
   const pass = (same: (asset: AssetView, file: MatchCandidate) => boolean) => {
     for (const asset of targets) {
       if (links.has(asset.id)) continue;
@@ -143,7 +144,8 @@ export function matchMedia(assets: readonly AssetView[], files: readonly MatchCa
   pass((asset, file) => [asset.fileName, asset.name].some((name) => name.toLowerCase() === file.name.toLowerCase()));
   pass((asset, file) => [asset.fileName, asset.name].some((name) => baseName(name) === baseName(file.name)));
   for (const asset of targets) {
-    if (links.has(asset.id) || asset.duration === null) continue;
+    // 照片的長度都一樣（Editkin 匯入時固定給的），用長度猜會配錯：只照檔名配。
+    if (links.has(asset.id) || asset.duration === null || asset.kind === "image") continue;
     const tolerance = Math.max(0.05, asset.duration * 0.002);
     const close = (duration: number) => Math.abs(duration - asset.duration!) <= tolerance;
     const candidates = files.map((file, index) => ({ file, index })).filter(({ file, index }) => !used.has(index) && compatible(asset, file) && close(file.info.duration));

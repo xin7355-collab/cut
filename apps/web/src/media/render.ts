@@ -6,6 +6,7 @@ import { AudioMixer, OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE, type AudioPlacement } 
 import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
 import { openAsset, pcmSource, type OpenedAsset } from "./decode";
 import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } from "./fonts";
+import { ImageError, rasterizeImage, releaseCanvas } from "./image";
 import type { LinkedMedia } from "./library";
 import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment } from "./plan";
 
@@ -90,6 +91,7 @@ function minutes(seconds: number): string {
 function toUserError(error: unknown, interrupted: boolean, signal: AbortSignal): Error {
   if (signal.aborted) return new DOMException("已取消輸出", "AbortError");
   if (error instanceof RenderError) return error;
+  if (error instanceof ImageError) return new RenderError(error.message);
   const name = error instanceof DOMException ? error.name : "";
   const message = error instanceof Error ? error.message : String(error);
   if (name === "QuotaExceededError") return new RenderError("手機空間不夠放輸出的影片：清出一些空間（或改用 720p）後再試一次。");
@@ -103,7 +105,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   const { plan, media, signal } = options;
   if (plan.frameCount < 1) throw new RenderError("時間軸是空的，沒有東西可以輸出。");
   if (plan.missingVideo.length) {
-    throw new RenderError(`還有 ${plan.missingVideo.length} 支影片沒有連結：${plan.missingVideo.map((asset) => asset.name).join("、")}。請先按「連結影片」選它們。`);
+    throw new RenderError(`還有 ${plan.missingVideo.length} 個影片或照片沒有連結：${plan.missingVideo.map((asset) => asset.name).join("、")}。請先到「專案」選它們。`);
   }
   const size = outputSize(plan.width, plan.height, options.quality);
   const bitrate = videoBitrate(size, plan.fps);
@@ -116,6 +118,8 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   let output: Output | null = null;
   let mixer: AudioMixer | null = null;
   let frames: AsyncGenerator<VideoSample | null> | null = null;
+  /** 正在用的照片（已縮放到輸出大小）；連續兩段是同一張照片時不重解。 */
+  let still: { assetId: string; canvas: HTMLCanvasElement } | null = null;
   let disk: Awaited<ReturnType<typeof openDisk>> = null;
   let interrupted = false;
   const onVisibility = () => {
@@ -124,7 +128,11 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   document.addEventListener("visibilitychange", onVisibility);
 
   try {
-    const used = new Set([...plan.video.map((segment) => segment.assetId), ...plan.audio.map((segment) => segment.assetId)]);
+    // 照片不經過影音函式庫：畫到那一段時才用 <img> 解（rasterizeImage）。
+    const used = new Set([
+      ...plan.video.filter((segment) => segment.kind === "video").map((segment) => segment.assetId),
+      ...plan.audio.map((segment) => segment.assetId),
+    ]);
     for (const assetId of used) {
       const linked = media.get(assetId);
       if (!linked) continue;
@@ -136,6 +144,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       signal.throwIfAborted();
     }
     for (const segment of plan.video) {
+      if (segment.kind !== "video") continue;
       const asset = opened.get(segment.assetId)!;
       if (!asset.videoSink) throw new RenderError(`「${asset.name}」的影片格式這個瀏覽器解不開：請用 iPhone 的 Safari；還是不行就到「設定 > 相機 > 格式」改成「最相容」後重拍。`);
     }
@@ -221,16 +230,27 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
           await frames?.return(undefined);
           frames = null;
           current = index;
-          if (index >= 0) {
+          const segment = index >= 0 ? plan.video[index]! : null;
+          if (still && still.assetId !== (segment?.kind === "image" ? segment.assetId : null)) {
+            releaseCanvas(still.canvas);
+            still = null;
+          }
+          if (segment) {
             hint = index;
-            const segment = plan.video[index]!;
-            const asset = opened.get(segment.assetId)!;
-            frames = asset.videoSink!.samplesAtTimestamps(frameTimestamps(segment, asset, plan.fps, frame, plan.frameCount));
+            if (segment.kind === "image") {
+              const linked = media.get(segment.assetId)!;
+              still ??= { assetId: segment.assetId, canvas: await rasterizeImage(linked.file, linked.file.name, size) };
+            } else {
+              const asset = opened.get(segment.assetId)!;
+              frames = asset.videoSink!.samplesAtTimestamps(frameTimestamps(segment, asset, plan.fps, frame, plan.frameCount));
+            }
           }
         }
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, size.width, size.height);
-        if (frames) {
+        if (still) {
+          ctx.drawImage(still.canvas, 0, 0);
+        } else if (frames) {
           const { value } = await frames.next();
           if (value) {
             // 依影片的旋轉資訊轉正、等比例縮放置中；比例不同時上下或左右留黑邊。
@@ -262,6 +282,8 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
 
     await frames?.return(undefined);
     frames = null;
+    releaseCanvas(still?.canvas ?? null);
+    still = null;
     await mixer?.close();
     mixer = null;
     await output.finalize();
@@ -282,6 +304,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     if (disk) await disk.root.removeEntry(DISK_FILE).catch(() => undefined);
     throw toUserError(error, interrupted, signal);
   } finally {
+    releaseCanvas(still?.canvas ?? null);
     document.removeEventListener("visibilitychange", onVisibility);
     await mixer?.close().catch(() => undefined);
     for (const asset of opened.values()) asset.input.dispose();

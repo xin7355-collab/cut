@@ -1,4 +1,5 @@
 import { ALL_FORMATS, BlobSource, Input } from "mediabunny";
+import { EDITKIN_IMAGE_SECONDS } from "@cut/project-adapter";
 import type { MediaInfo } from "./library";
 
 /** 給使用者看的錯誤：訊息裡說得出是哪種問題、可以怎麼做。 */
@@ -10,11 +11,50 @@ function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const IMAGE_NAME = /\.(jpe?g|png|heic|heif|webp|gif|avif|bmp)$/i;
+
+/** 照片：看檔案類型；「檔案」App 選的有時沒有類型，再看副檔名。 */
+export function looksLikeImage(file: Pick<File, "name" | "type">): boolean {
+  return file.type ? file.type.startsWith("image/") : IMAGE_NAME.test(file.name);
+}
+
+/**
+ * 照片只讀尺寸：<img> 載入後就知道轉正後的寬高，瀏覽器要畫出來時才會整張解碼，
+ * 不用為了量大小把 2400 萬畫素的照片（約 100 MB）解開放進記憶體。
+ */
+async function probeImage(file: File): Promise<MediaInfo> {
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new MediaError("看不懂這張照片的格式：請選 JPEG、PNG 或 iPhone 拍的照片；還是不行，可以先截圖再選截圖。"));
+      image.src = url;
+    });
+    if (!image.naturalWidth || !image.naturalHeight) throw new MediaError("這張照片的大小是 0，可能已損壞。");
+    return {
+      kind: "image",
+      duration: EDITKIN_IMAGE_SECONDS,
+      startTime: 0,
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+      videoCodec: null,
+      videoDecodable: false,
+      audioCodec: null,
+      audioDecodable: false,
+    };
+  } finally {
+    image.removeAttribute("src");
+    URL.revokeObjectURL(url);
+  }
+}
+
 /**
  * 讀影片的長度、尺寸、編碼，以及這支手機的瀏覽器能不能解碼。只讀檔頭與索引（BlobSource 按需讀取片段），
- * 幾百 MB 的影片也不會整個讀進記憶體。
+ * 幾百 MB 的影片也不會整個讀進記憶體。照片另外處理（影音函式庫不讀照片）。
  */
 export async function probeMedia(file: File): Promise<MediaInfo> {
+  if (looksLikeImage(file)) return probeImage(file);
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
   try {
     let video;

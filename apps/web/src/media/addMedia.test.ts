@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { asObjects, buildView, createPhoneProject, parseEditkinText, serializeEditkin, validateEditable, type JsonObject } from "@cut/project-adapter";
+import { applyEdit } from "@cut/editor-core";
+import { planAppend, planMusic, type PickedMedia } from "./addMedia";
+import type { MediaInfo } from "./library";
+
+/** 兩支影片接在主軌：0～3 秒、3～5 秒（30 fps）。 */
+function phone(): JsonObject {
+  let next = 0;
+  return createPhoneProject([
+    { name: "a.MOV", duration: 3, width: 1080, height: 1920 },
+    { name: "b.MOV", duration: 2, width: 1080, height: 1920 },
+  ], { name: "測試", newId: () => `n${++next}` }).doc;
+}
+
+function info(kind: MediaInfo["kind"], duration: number, patch: Partial<MediaInfo> = {}): MediaInfo {
+  const visual = kind !== "audio";
+  return {
+    kind, duration, startTime: 0, width: visual ? 1080 : null, height: visual ? 1920 : null,
+    videoCodec: kind === "video" ? "avc" : null, videoDecodable: kind === "video", audioCodec: kind === "image" ? null : "aac", audioDecodable: kind !== "image", ...patch,
+  };
+}
+
+function ids() {
+  let next = 0;
+  return () => `t${++next}`;
+}
+
+function clipsOn(doc: JsonObject, trackId: string): Array<[string, number, number, number]> {
+  const track = asObjects(doc.tracks).find((item) => item.id === trackId)!;
+  return asObjects(track.clips).map((clip) => [String(clip.assetId), clip.timelineStart as number, clip.duration as number, clip.volume as number]);
+}
+
+describe("planAppend（加影片、照片）", () => {
+  it("照選的順序接在主畫面最後面、時間是整數格；聲音檔與解不開的影片列出原因；一次加完可以一次復原", () => {
+    const doc = phone();
+    const picked: PickedMedia[] = [
+      { name: "c.MOV", info: info("video", 2.51) },
+      { name: "song.m4a", info: info("audio", 60) },
+      { name: "IMG_0005.JPG", info: info("image", 5) },
+      { name: "hevc.MOV", info: info("video", 4, { videoDecodable: false }) },
+    ];
+    const plan = planAppend(buildView(doc), picked, { photoSeconds: 3, newId: ids() });
+    expect(plan.problems.map((problem) => problem.name)).toEqual(["song.m4a", "hevc.MOV"]);
+    expect(plan).toMatchObject({ videos: 1, photos: 1, added: [{ assetId: "asset-t1", index: 0 }, { assetId: "asset-t3", index: 2 }] });
+    expect(plan.command).toMatchObject({ type: "batch", label: "加入影片和照片" });
+    const next = applyEdit(doc, plan.command!).doc;
+    // 2.51 秒的影片只放得下 75 格（2.5 秒）；照片從 7.5 秒開始放 3 秒。
+    expect(clipsOn(next, "video-main").slice(2)).toEqual([["asset-t1", 5, 2.5, 1], ["asset-t3", 7.5, 3, 1]]);
+    expect(asObjects(next.assets).at(-1)).toEqual({ id: "asset-t3", name: "IMG_0005.JPG", kind: "image", uri: "IMG_0005.JPG", duration: 5, width: 1080, height: 1920 });
+    expect(validateEditable(next).filter((issue) => issue.level === "error")).toEqual([]);
+    expect(parseEditkinText(serializeEditkin(next)).ok).toBe(true);
+  });
+
+  it("照片最長 5 秒（Editkin 匯入照片的長度）；全部不能用時不產生動作", () => {
+    const view = buildView(phone());
+    const long = planAppend(view, [{ name: "p.JPG", info: info("image", 5) }], { photoSeconds: 10, newId: ids() });
+    expect(applyEdit(phone(), long.command!).doc).toBeTruthy();
+    expect((long.command as { commands: Array<{ type: string; clip?: JsonObject }> }).commands[1]!.clip!.duration).toBe(5);
+    const none = planAppend(view, [{ name: "x.mp3", info: info("audio", 3) }], { photoSeconds: 3 });
+    expect(none.command).toBeNull();
+    expect(none.problems).toHaveLength(1);
+  });
+});
+
+describe("planMusic（加背景音樂）", () => {
+  it("從開頭放到影片結尾，比影片長的部分切掉；音量照選的", () => {
+    const doc = phone();
+    const plan = planMusic(buildView(doc), { name: "song.m4a", info: info("audio", 60) }, { start: 0, volume: 0.3, newId: ids() });
+    expect(plan).toMatchObject({ ok: true, start: 0, duration: 5, trimmed: true, silentTail: 0 });
+    if (!plan.ok) throw new Error(plan.error);
+    const next = applyEdit(doc, plan.command).doc;
+    expect(clipsOn(next, "audio-main")).toEqual([["asset-t1", 0, 5, 0.3]]);
+  });
+
+  it("從播放頭開始、音樂比影片短：放完為止，並算出後面幾秒沒有音樂", () => {
+    const plan = planMusic(buildView(phone()), { name: "short.mp3", info: info("audio", 2.01) }, { start: 1.01, volume: 0.5, newId: ids() });
+    expect(plan).toMatchObject({ ok: true, start: 1, duration: 2, trimmed: false, silentTail: 2 });
+  });
+
+  it("後面已經有一段音樂時放到它之前；起點落在音樂上、在影片最後、選到照片或沒聲音的影片時說明原因", () => {
+    const doc = phone();
+    const first = planMusic(buildView(doc), { name: "a.m4a", info: info("audio", 60) }, { start: 3, volume: 0.3, newId: ids() });
+    if (!first.ok) throw new Error(first.error);
+    const withMusic = applyEdit(doc, first.command).doc;
+    const view = buildView(withMusic);
+    const before = planMusic(view, { name: "b.m4a", info: info("audio", 60) }, { start: 0, volume: 0.3, newId: ids() });
+    expect(before).toMatchObject({ ok: true, duration: 3, silentTail: 0 });
+    expect(planMusic(view, { name: "c.m4a", info: info("audio", 60) }, { start: 4, volume: 0.3 })).toMatchObject({ ok: false, error: expect.stringContaining("已經有音樂") });
+    expect(planMusic(buildView(doc), { name: "c.m4a", info: info("audio", 60) }, { start: 5, volume: 0.3 })).toMatchObject({ ok: false, error: expect.stringContaining("最後面") });
+    expect(planMusic(view, { name: "p.JPG", info: info("image", 5) }, { start: 0, volume: 0.3 })).toMatchObject({ ok: false, error: expect.stringContaining("沒有聲音") });
+    expect(planMusic(view, { name: "mute.MOV", info: info("video", 5, { audioCodec: null }) }, { start: 0, volume: 0.3 })).toMatchObject({ ok: false });
+  });
+});

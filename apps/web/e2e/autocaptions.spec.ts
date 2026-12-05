@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { REAL_MODEL_HINT, openAutoCaptions, realModelAvailable, recognizeRealSpeech } from "./autocaptions-steps";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav } from "./helpers";
-import { test } from "./media";
+import { makeMusic, test } from "./media";
 
 const PENDING_KEY = "cut.autoCaptions.pending";
 
@@ -81,6 +81,38 @@ test("自動字幕：時間軸的聲音送去辨識，結果轉台灣繁體、�
   await page.getByRole("button", { name: "復原：自動字幕" }).click();
   await expect(page.getByTestId("caption-list")).toHaveCount(0);
   await expect(page.getByText("還沒有字幕。")).toBeVisible();
+});
+
+test("自動字幕：加了背景音樂時預設只聽影片本身的聲音，勾選「也辨識聲音軌」才一起辨識", async ({ page, media }) => {
+  await installFakeSpeech(page, "ok");
+  const music = makeMusic(media.dir, "bgm.m4a", 1000, 10);
+  await page.goto("./");
+  await page.getByTestId("video-input").setInputFiles([media.red]);
+  await expect(clipButtons(page)).toHaveCount(1);
+  const add = page.getByTestId("add-media");
+  await add.getByText("加入影片、照片、背景音樂").click();
+  // 音樂和影片一樣大聲：混在一起時送去辨識的聲音明顯比較大，量得出有沒有混進去。
+  await add.getByLabel("音樂音量").selectOption("1");
+  await add.getByTestId("add-music-input").setInputFiles([music]);
+  await expect(clipButtons(page)).toHaveCount(2);
+
+  await nav(page, "字幕").click();
+  const panel = page.getByTestId("auto-captions");
+  await panel.getByText("自動字幕（實驗）").click();
+  const withMusic = panel.getByLabel(/也辨識聲音軌（1 段）/);
+  await expect(withMusic).not.toBeChecked();
+  const done = page.getByTestId("auto-captions-done");
+  await panel.getByRole("button", { name: "開始辨識" }).click();
+  await expect(done).toContainText("辨識出 3 句");
+  await done.getByRole("button", { name: "重新辨識" }).click();
+  await withMusic.check();
+  await panel.getByRole("button", { name: "開始辨識" }).click();
+  await expect(done).toContainText("辨識出 3 句");
+
+  const calls = await page.evaluate(() => (window as unknown as { __speechCalls: Array<{ rms: number }> }).__speechCalls);
+  expect(calls).toHaveLength(2);
+  // 兩個一樣大、不同音高的測試音疊在一起，均方根是單一個的 √2 倍。
+  expect(calls[1]!.rms / calls[0]!.rms, `預設只聽影片（${calls[0]!.rms.toFixed(3)}），勾選後連音樂一起（${calls[1]!.rms.toFixed(3)}）`).toBeGreaterThan(1.25);
 });
 
 test("自動字幕：可以取代原有的字幕（可復原）", async ({ page, media }) => {

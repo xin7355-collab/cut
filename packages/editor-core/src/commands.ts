@@ -1,3 +1,5 @@
+import type { JsonObject } from "@cut/project-adapter";
+
 export interface CaptionInput {
   id?: string;
   text: string;
@@ -18,6 +20,23 @@ export interface KeepRange {
   start: number;
   end: number;
 }
+
+/** import_asset 的素材：Editkin MediaAsset 的必要欄位（手機只加一般的影片、聲音、照片，不加預合成或圖片序列）。 */
+export interface AssetInput {
+  id: string;
+  name: string;
+  kind: "video" | "audio" | "image";
+  uri: string;
+  duration: number;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * add_clip 的片段：完整的 Editkin TimelineClip（用 project-adapter 的 newTimelineClip 產生）。
+ * 手機只收沒有動畫、特效、版面的片段；時間不會自動對齊影格（Editkin 也不會），呼叫的一方要先算好整數格。
+ */
+export type ClipInput = JsonObject & { id: string; assetId: string; trackId: string };
 
 export interface CaptionStylePatch {
   fontFamily?: string;
@@ -46,6 +65,8 @@ export type EditCommand =
   | { type: "set_clip_volume"; clipId: string; volume: number }
   /** 只留下 keepRanges，中間剪掉、後面往前補；segmentIds 第一個必須是原片段 id（Editkin 的規則），不給就自動產生。 */
   | { type: "smart_cut_clip"; clipId: string; keepRanges: KeepRange[]; segmentIds?: string[] }
+  | { type: "import_asset"; asset: AssetInput }
+  | { type: "add_clip"; clip: ClipInput }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
   | { type: "delete_caption"; captionId: string }
@@ -61,6 +82,8 @@ const LABELS: Record<EditCommand["type"], string> = {
   trim_clip_end: "修剪結尾",
   set_clip_volume: "調整音量",
   smart_cut_clip: "剪掉不要的段落",
+  import_asset: "加入素材",
+  add_clip: "加入片段",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
   delete_caption: "刪除字幕",

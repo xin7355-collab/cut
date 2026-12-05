@@ -1,22 +1,6 @@
 import type { Page } from "@playwright/test";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav } from "./helpers";
-import { averageColor, downloadVideo, exportVideo, test } from "./media";
-
-/** 網站空間（OPFS）media 資料夾裡的檔名：影片副本實際存在哪。 */
-async function copyFiles(page: Page): Promise<string[]> {
-  return page.evaluate(async () => {
-    const root = await navigator.storage.getDirectory();
-    let dir: FileSystemDirectoryHandle;
-    try {
-      dir = await root.getDirectoryHandle("media");
-    } catch {
-      return [];
-    }
-    const names: string[] = [];
-    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) names.push(name);
-    return names.sort();
-  });
-}
+import { averageColor, copyFiles, downloadVideo, exportVideo, test } from "./media";
 
 /** 在「專案」頁用手機裡的影片建立新專案（建好會跳到時間軸），再回「專案」頁看副本的狀態。 */
 async function createPhoneProject(page: Page, files: string[]) {

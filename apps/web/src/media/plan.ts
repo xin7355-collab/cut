@@ -10,6 +10,11 @@ export interface Segment {
   sourceStart: number;
 }
 
+/** 主畫面軌上要畫的一段：影片逐格解碼；照片整段顯示同一張。 */
+export interface VisualSegment extends Segment {
+  kind: "video" | "image";
+}
+
 export interface AudioSegment extends Segment {
   volume: number;
 }
@@ -20,13 +25,13 @@ export interface RenderPlan {
   fps: number;
   duration: number;
   frameCount: number;
-  /** 主畫面軌的片段，依時間排序。 */
-  video: Segment[];
+  /** 主畫面軌的片段（影片與照片），依時間排序。 */
+  video: VisualSegment[];
   /** 要混進輸出的聲音：主畫面軌片段自己的聲音＋聲音軌（靜音的軌道不算）。 */
   audio: AudioSegment[];
   captions: CaptionView[];
   captionStyle: CaptionDrawStyle | null;
-  /** 輸出需要、但還沒連結手機檔案的影片：缺一支就不能輸出（畫面會黑掉一段）。 */
+  /** 輸出需要、但還沒連結手機檔案的影片與照片：缺一個就不能輸出（畫面會黑掉一段）。 */
   missingVideo: AssetView[];
   /** 沒連結的聲音素材（例如背景音樂）：照樣能輸出，只是少了那段聲音，所以只提醒。 */
   missingAudio: AssetView[];
@@ -45,14 +50,40 @@ function segmentOf(clip: TrackView["clips"][number]): Segment {
   return { clipId: clip.id, assetId: clip.assetId, start: clip.start, end: clip.end, sourceStart: clip.sourceStart };
 }
 
-/** 主畫面軌上「播得出來」的片段（影片素材、長度大於 0），依時間排序。預覽與輸出共用。 */
-export function videoSegments(view: ProjectView): Segment[] {
+/** 主畫面軌上「畫得出來」的片段（影片或照片素材、長度大於 0），依時間排序。預覽與輸出共用。 */
+export function visualSegments(view: ProjectView): VisualSegment[] {
   const track = mainVideoTrack(view);
   if (!track) return [];
-  return track.clips
-    .filter((clip) => clip.duration > EPSILON && view.assetById.get(clip.assetId)?.kind === "video" && !view.assetById.get(clip.assetId)?.isComposition)
-    .map(segmentOf)
-    .sort((a, b) => a.start - b.start);
+  return track.clips.flatMap((clip): VisualSegment[] => {
+    const asset = view.assetById.get(clip.assetId);
+    if (clip.duration <= EPSILON || !asset || asset.isComposition || (asset.kind !== "video" && asset.kind !== "image")) return [];
+    return [{ ...segmentOf(clip), kind: asset.kind }];
+  }).sort((a, b) => a.start - b.start);
+}
+
+function audibleSegments(view: ProjectView, track: TrackView): AudioSegment[] {
+  if (track.muted) return [];
+  return track.clips.flatMap((clip): AudioSegment[] => {
+    const asset = view.assetById.get(clip.assetId);
+    if (!asset || clip.duration <= EPSILON || clip.volume <= 0 || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) return [];
+    return [{ ...segmentOf(clip), volume: clip.volume }];
+  });
+}
+
+/** 聲音軌（背景音樂、旁白）上要出聲的片段，依時間排序。預覽另外用一個播放器播它們，輸出時和主畫面的聲音混在一起。 */
+export function musicSegments(view: ProjectView): AudioSegment[] {
+  return view.tracks.filter((track) => track.kind === "audio").flatMap((track) => audibleSegments(view, track)).sort((a, b) => a.start - b.start);
+}
+
+/**
+ * 自動字幕只聽主畫面軌（影片本身的聲音）：背景音樂混進去，Whisper 會把旋律聽成字，
+ * 或在只有音樂的段落編出「謝謝觀看」之類的句子。旁白放在聲音軌的專案，由使用者勾選改用完整的 plan。
+ */
+export function mainTrackSpeech(plan: Pick<RenderPlan, "audio" | "duration" | "missingAudio">, view: ProjectView): Pick<RenderPlan, "audio" | "duration" | "missingAudio"> {
+  const ids = new Set(mainVideoTrack(view)?.clips.map((clip) => clip.id));
+  const audio = plan.audio.filter((segment) => ids.has(segment.clipId));
+  const used = new Set(audio.map((segment) => segment.assetId));
+  return { audio, duration: plan.duration, missingAudio: plan.missingAudio.filter((asset) => used.has(asset.id)) };
 }
 
 /**
@@ -100,26 +131,17 @@ function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView 
   if (asObjects(doc.motionGraphics).length) warnings.push("動態圖卡（標題動畫）不會輸出。");
   const unplayable = main?.clips.filter((clip) => {
     const asset = view.assetById.get(clip.assetId);
-    return !asset || asset.kind !== "video" || asset.isComposition;
+    return !asset || (asset.kind !== "video" && asset.kind !== "image") || asset.isComposition;
   }).length ?? 0;
-  if (unplayable) warnings.push(`主畫面軌有 ${unplayable} 個片段是圖片或巢狀合成，手機輸出時那段會是黑畫面。`);
+  if (unplayable) warnings.push(`主畫面軌有 ${unplayable} 個片段是巢狀合成或找不到素材，手機輸出時那段會是黑畫面。`);
   return warnings;
 }
 
 /** 把專案整理成「輸出要做的事」。linked：已經連結手機檔案的素材 id。 */
 export function buildRenderPlan(doc: JsonObject, view: ProjectView, linked: ReadonlySet<string>): RenderPlan {
   const main = mainVideoTrack(view);
-  const video = videoSegments(view);
-  const audio: AudioSegment[] = [];
-  for (const track of view.tracks) {
-    if (track.muted || (track.kind !== "audio" && track !== main)) continue;
-    for (const clip of track.clips) {
-      const asset = view.assetById.get(clip.assetId);
-      if (!asset || clip.duration <= EPSILON || clip.volume <= 0 || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) continue;
-      audio.push({ ...segmentOf(clip), volume: clip.volume });
-    }
-  }
-  audio.sort((a, b) => a.start - b.start);
+  const video = visualSegments(view);
+  const audio = [...(main ? audibleSegments(view, main) : []), ...musicSegments(view)].sort((a, b) => a.start - b.start);
 
   const unique = (ids: string[]) => [...new Set(ids)].map((id) => view.assetById.get(id)).filter((asset): asset is AssetView => Boolean(asset));
   const missingVideo = unique(video.map((segment) => segment.assetId).filter((id) => !linked.has(id)));

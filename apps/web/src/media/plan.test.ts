@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildView, createPhoneProject, parseEditkinText, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { buildRenderPlan, estimateBytes, mainVideoTrack, outputSize, segmentIndexAt, sourceTimeAt, videoBitrate, videoSegments, type Segment } from "./plan";
+import { buildRenderPlan, estimateBytes, mainTrackSpeech, mainVideoTrack, musicSegments, outputSize, segmentIndexAt, sourceTimeAt, videoBitrate, visualSegments, type Segment } from "./plan";
 
 function fixture(name: string): JsonObject {
   const parsed = parseEditkinText(fixtureText(name));
@@ -102,9 +102,48 @@ describe("segmentIndexAt／sourceTimeAt", () => {
     expect(sourceTimeAt(segments[2]!, 4.25)).toBe(1.25);
   });
 
-  it("videoSegments 依時間排序、略過圖片與長度 0 的片段", () => {
+  it("visualSegments 只取主畫面軌、依時間排序、略過長度 0 的片段", () => {
     const view = buildView(fixture("advanced.editkin.json"));
-    expect(videoSegments(view).map((segment) => segment.clipId)).toEqual(["clip-plain", "clip-animated"]);
+    expect(visualSegments(view).map((segment) => [segment.clipId, segment.kind])).toEqual([["clip-plain", "video"], ["clip-animated", "video"]]);
+  });
+
+  it("後來加的照片算主畫面（整段同一張）、背景音樂照音量混音；照片沒連結也擋輸出，音樂沒連結只提醒", () => {
+    const base = phoneDoc();
+    const doc: JsonObject = {
+      ...base,
+      assets: [
+        ...(base.assets as JsonObject[]),
+        { id: "asset-photo", name: "IMG_0005.JPG", kind: "image", uri: "IMG_0005.JPG", duration: 5, width: 4032, height: 3024 },
+        { id: "asset-song", name: "song.m4a", kind: "audio", uri: "song.m4a", duration: 60 },
+      ],
+      tracks: (base.tracks as JsonObject[]).map((track): JsonObject => {
+        const clip = (id: string, assetId: string, timelineStart: number, duration: number, volume = 1) => ({
+          id, assetId, trackId: track.id as string, timelineStart, sourceStart: 0, duration, volume,
+          transform: { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 }, keyframes: [],
+        });
+        if (track.id === "video-main") return { ...track, clips: [...(track.clips as JsonObject[]), clip("clip-photo", "asset-photo", 5, 3)] };
+        if (track.id === "audio-main") return { ...track, clips: [clip("clip-song", "asset-song", 0, 8, 0.3)] };
+        return track;
+      }),
+    };
+    const view = buildView(doc);
+    expect(visualSegments(view).map((segment) => [segment.clipId, segment.kind, segment.start, segment.end])).toEqual([
+      [expect.any(String), "video", 0, 3], [expect.any(String), "video", 3, 5], ["clip-photo", "image", 5, 8],
+    ]);
+    expect(musicSegments(view).map((segment) => [segment.clipId, segment.volume])).toEqual([["clip-song", 0.3]]);
+    const videos = view.assets.filter((asset) => asset.kind === "video").map((asset) => asset.id);
+    const plan = buildRenderPlan(doc, view, new Set(videos));
+    expect(plan.audio.map((segment) => segment.clipId)).toEqual([expect.any(String), "clip-song", expect.any(String)]);
+    expect(plan.missingVideo.map((asset) => asset.name)).toEqual(["IMG_0005.JPG"]);
+    expect(plan.missingAudio.map((asset) => asset.name)).toEqual(["song.m4a"]);
+    expect(plan.warnings).toEqual([]);
+
+    // 自動字幕預設只聽影片本身的聲音：背景音樂（含沒連結的提醒）都不算。
+    const speech = mainTrackSpeech(plan, view);
+    expect(speech.audio.map((segment) => segment.clipId)).toEqual(plan.audio.filter((segment) => segment.clipId !== "clip-song").map((segment) => segment.clipId));
+    expect(speech.audio).toHaveLength(2);
+    expect(speech.missingAudio).toEqual([]);
+    expect(speech.duration).toBe(plan.duration);
   });
 });
 
