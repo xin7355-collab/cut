@@ -1,0 +1,419 @@
+// 對照測試本體（由 run.mjs 啟動）：同一串剪輯動作，同時丟給 Editkin 0.15 真程式與我們的剪輯核心，
+// 確認①結果相同 ②我們的輸出 Editkin 打得開 ③我們只在「刻意保守」的情況拒絕 Editkin 允許的動作。
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { asObjects, EDITKIN_FORMATTING, isObject, parseEditkinText, serializeEditkin, type JsonObject } from "@cut/project-adapter";
+import { fixtureText } from "@cut/project-adapter/testing";
+import { applyEdit, EditError, type EditCommand } from "@cut/editor-core";
+
+const editkinDir = process.env.ORACLE_EDITKIN_DIR;
+if (!editkinDir) throw new Error("請用 `npm run oracle` 執行（它會先準備好 Editkin 原始碼）");
+const commit = (process.env.ORACLE_EDITKIN_COMMIT ?? "").slice(0, 7);
+
+async function load<T>(relative: string): Promise<T> {
+  return (await import(pathToFileURL(join(editkinDir!, relative)).href)) as T;
+}
+const { applyCommand } = await load<{ applyCommand: (project: unknown, command: unknown) => unknown }>("src/domain/commands.ts");
+const { migrateProject, validateProject } = await load<{ migrateProject: (raw: unknown) => unknown; validateProject: (project: unknown) => unknown }>("src/domain/editGraph.ts");
+const { projectSchema } = await load<{ projectSchema: { parse: (raw: unknown) => unknown } }>("src/domain/schema.ts");
+const { parseProject } = await load<{ parseProject: (raw: unknown) => unknown }>("src/application/projectFiles.ts");
+
+const args = new Map(process.argv.slice(2).map((arg) => arg.replace(/^--/, "").split("=") as [string, string]));
+const SEEDS = Number(args.get("seeds") ?? 100);
+const STEPS = Number(args.get("steps") ?? 15);
+
+/** 我們刻意比 Editkin 保守的拒絕：片段有動畫／鎖定／新版欄位／被參照，或看不懂的新版結構。 */
+const INTENTIONAL = new Set(["BLOCKED", "READ_ONLY", "UNKNOWN_TIMED_CONTENT"]);
+
+// ───────────── 比對工具 ─────────────
+
+/** Editkin 開檔時的正規化（不含補美感標準：那是開檔預設值，不是剪輯結果）。兩邊都過同一道，才能只比「剪輯造成的差異」。 */
+function editkinNormalize(value: unknown): unknown {
+  return validateProject(projectSchema.parse(migrateProject(JSON.parse(JSON.stringify(value)))));
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(object).sort().filter((key) => object[key] !== undefined).map((key) => [key, sortKeys(object[key])]));
+  }
+  return value;
+}
+
+function comparable(value: unknown): unknown {
+  const normalized = editkinNormalize(value) as Record<string, unknown>;
+  const { updatedAt: _ignored, ...rest } = normalized;
+  return sortKeys(rest);
+}
+
+function firstDifference(a: unknown, b: unknown, path = ""): string | null {
+  if (JSON.stringify(a) === JSON.stringify(b)) return null;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return `${path || "(根)"}：長度 ${a.length} ≠ ${b.length}`;
+    for (let index = 0; index < a.length; index += 1) {
+      const found = firstDifference(a[index], b[index], `${path}[${index}]`);
+      if (found) return found;
+    }
+  }
+  if (a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    for (const key of keys) {
+      const found = firstDifference((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], `${path}.${key}`);
+      if (found) return found;
+    }
+  }
+  return `${path || "(根)"}：Editkin=${JSON.stringify(a)?.slice(0, 120)} 我們=${JSON.stringify(b)?.slice(0, 120)}`;
+}
+
+// ───────────── 起始專案 ─────────────
+
+function fixture(name: string): JsonObject {
+  const parsed = parseEditkinText(fixtureText(`${name}.editkin.json`));
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.doc;
+}
+
+/** 澎湖樣本加上「每個接點都有轉場」、導演台註記與動態圖卡，專門測波紋刪除與轉場整理。 */
+function busyPenghu(): JsonObject {
+  const doc = fixture("penghu-trip");
+  const dissolve = (duration: number) => ({ presetId: "cross_dissolve", duration });
+  const tracks = asObjects(doc.tracks).map((track): JsonObject => {
+    if (track.id !== "video-main") return track;
+    return {
+      ...track,
+      clips: asObjects(track.clips).map((clip): JsonObject => {
+        if (clip.id === "clip-beach") return { ...clip, creative: { effectPresetIds: [], transitionOut: dissolve(1) } };
+        if (clip.id === "clip-boat") return { ...clip, creative: { effectPresetIds: [], transitionIn: dissolve(0.75), transitionOut: dissolve(0.5) } };
+        return clip;
+      }),
+    };
+  });
+  const marker = (id: string, time: number) => ({ id, time, title: "註記", note: "", kind: "beat", status: "open", createdAt: "2026-12-04T09:00:00.000Z" });
+  return {
+    ...doc,
+    tracks,
+    motionGraphics: [{
+      schema: "hao.motion-composition/v1", id: "mg-1", name: "標題", kind: "title", text: "澎湖", timelineStart: 15, duration: 2,
+      x: 0.5, y: 0.2, width: 0.6, fontSize: 72, textColor: "#FFFFFF", backgroundColor: "#00000000", accentColor: "#FFCC00",
+      animation: "fade", offsetX: 0, offsetY: 0,
+    }],
+    director: { ...(doc.director as JsonObject), markers: [marker("m-early", 3), marker("m-late", 12)] },
+  };
+}
+
+const BASES: Record<string, () => JsonObject> = {
+  "penghu-trip": () => fixture("penghu-trip"),
+  "penghu-busy": busyPenghu,
+  "vertical-23976": () => fixture("vertical-23976"),
+  advanced: () => fixture("advanced"),
+};
+
+// ───────────── 執行一步 ─────────────
+
+type Outcome =
+  | { kind: "same" }
+  | { kind: "both-refuse" }
+  | { kind: "ours-stricter"; reason: string }
+  | { kind: "mismatch"; detail: string };
+
+interface State {
+  editkin: unknown;
+  ours: JsonObject;
+}
+
+function step(state: State, command: EditCommand): { outcome: Outcome; next: State } {
+  let editkinResult: unknown;
+  let editkinError: unknown;
+  try {
+    editkinResult = applyCommand(state.editkin, command);
+  } catch (error) {
+    editkinError = error;
+  }
+  let oursResult: JsonObject | undefined;
+  let oursError: unknown;
+  try {
+    oursResult = applyEdit(state.ours, command, { idFactory: () => { throw new Error("對照測試的指令必須自帶 id"); } }).doc;
+  } catch (error) {
+    oursError = error;
+  }
+
+  if (oursError && editkinError) return { outcome: { kind: "both-refuse" }, next: state };
+  if (oursError) {
+    if (oursError instanceof EditError && INTENTIONAL.has(oursError.code)) {
+      return { outcome: { kind: "ours-stricter", reason: oursError.detail ?? oursError.code }, next: state };
+    }
+    return { outcome: { kind: "mismatch", detail: `我們拒絕、Editkin 接受：${(oursError as Error).message}` }, next: state };
+  }
+  if (editkinError) {
+    return { outcome: { kind: "mismatch", detail: `我們接受、Editkin 拒絕：${(editkinError as Error).message}` }, next: state };
+  }
+  const text = serializeEditkin(oursResult!, EDITKIN_FORMATTING);
+  try {
+    parseProject(JSON.parse(text));
+  } catch (error) {
+    return { outcome: { kind: "mismatch", detail: `Editkin 打不開我們的輸出：${(error as Error).message}` }, next: state };
+  }
+  const difference = firstDifference(comparable(editkinResult), comparable(JSON.parse(text)));
+  if (difference) return { outcome: { kind: "mismatch", detail: `結果不同 ${difference}` }, next: state };
+  return { outcome: { kind: "same" }, next: { editkin: editkinResult, ours: oursResult! } };
+}
+
+function start(base: string): State {
+  const ours = BASES[base]!();
+  // Editkin 那邊從「它自己開檔後的樣子」開始；起始專案若 Editkin 不收，對照本身就無效，直接停。
+  parseProject(JSON.parse(serializeEditkin(ours)));
+  return { editkin: editkinNormalize(ours), ours };
+}
+
+// ───────────── 固定情境 ─────────────
+
+interface Scenario {
+  name: string;
+  base: keyof typeof BASES;
+  commands: EditCommand[];
+  expect: Outcome["kind"];
+}
+
+const SCENARIOS: Scenario[] = [
+  { name: "分割（含未對齊時間）", base: "penghu-trip", commands: [{ type: "split_clip", clipId: "clip-boat", at: 7.01, newClipId: "s-1" }], expect: "same" },
+  { name: "23.976 fps 分割", base: "vertical-23976", commands: [{ type: "split_clip", clipId: "clip-b", at: 341 * 1001 / 24000 + 0.01, newClipId: "s-1" }], expect: "same" },
+  { name: "分割有轉場的片段", base: "penghu-busy", commands: [{ type: "split_clip", clipId: "clip-boat", at: 5.2, newClipId: "s-1" }], expect: "same" },
+  { name: "刪除", base: "penghu-trip", commands: [{ type: "delete_clip", clipId: "clip-boat" }], expect: "same" },
+  { name: "刪除父圖層", base: "advanced", commands: [{ type: "delete_clip", clipId: "clip-plain" }], expect: "same" },
+  { name: "主軌波紋刪除（字幕、圖卡、註記一起移）", base: "penghu-busy", commands: [{ type: "ripple_delete_clip", clipId: "clip-boat" }], expect: "same" },
+  { name: "音訊軌波紋刪除", base: "penghu-trip", commands: [{ type: "ripple_delete_clip", clipId: "clip-music" }], expect: "same" },
+  { name: "移動拉開距離", base: "penghu-busy", commands: [{ type: "move_clip", clipId: "clip-sunset", timelineStart: 12.01 }], expect: "same" },
+  { name: "修剪開頭", base: "penghu-trip", commands: [{ type: "trim_clip_start", clipId: "clip-sunset", seconds: 2 }], expect: "same" },
+  { name: "修剪結尾", base: "penghu-busy", commands: [{ type: "trim_clip_end", clipId: "clip-boat", seconds: 1 }], expect: "same" },
+  { name: "修剪到比轉場短", base: "penghu-trip", commands: [{ type: "trim_clip_end", clipId: "clip-sunset", seconds: 9.6 }], expect: "same" },
+  {
+    name: "批次：修剪開頭＋往後移", base: "penghu-busy", expect: "same", commands: [{
+      type: "batch", label: "剪掉開頭", commands: [
+        { type: "trim_clip_start", clipId: "clip-boat", seconds: 1 },
+        { type: "move_clip", clipId: "clip-boat", timelineStart: 6 },
+      ],
+    }],
+  },
+  {
+    name: "批次：分割後刪掉右半", base: "penghu-busy", expect: "same", commands: [{
+      type: "batch", label: "剪掉結尾", commands: [
+        { type: "split_clip", clipId: "clip-boat", at: 9, newClipId: "s-1" },
+        { type: "delete_clip", clipId: "s-1" },
+      ],
+    }],
+  },
+  { name: "音量", base: "penghu-trip", commands: [{ type: "set_clip_volume", clipId: "clip-music", volume: 0.3 }], expect: "same" },
+  { name: "新增字幕", base: "penghu-trip", commands: [{ type: "add_caption", caption: { id: "c-new", text: "新字幕", start: 3, duration: 2 } }], expect: "same" },
+  {
+    name: "字幕加翻譯再移除、改時間", base: "penghu-trip", expect: "same", commands: [
+      { type: "update_caption", captionId: "caption-2", patch: { text: "坐船出海", translation: { text: "Boat trip", language: "en" } } },
+      { type: "update_caption", captionId: "caption-2", patch: { translation: null } },
+      { type: "update_caption", captionId: "caption-4", patch: { start: 0.1 } },
+    ],
+  },
+  { name: "刪除字幕", base: "penghu-trip", commands: [{ type: "delete_caption", captionId: "caption-3" }], expect: "same" },
+  { name: "字幕樣式", base: "penghu-trip", commands: [{ type: "set_caption_style", patch: { fontSize: 60, color: "#FFEE00", bold: false } }], expect: "same" },
+  { name: "有關鍵影格的片段不在手機切", base: "advanced", commands: [{ type: "split_clip", clipId: "clip-animated", at: 6, newClipId: "s-1" }], expect: "ours-stricter" },
+  { name: "鎖定軌不在手機改", base: "advanced", commands: [{ type: "delete_clip", clipId: "clip-locked" }], expect: "ours-stricter" },
+  { name: "移動造成重疊", base: "penghu-trip", commands: [{ type: "move_clip", clipId: "clip-sunset", timelineStart: 10 }], expect: "both-refuse" },
+  { name: "在片段邊界分割", base: "penghu-trip", commands: [{ type: "split_clip", clipId: "clip-boat", at: 5, newClipId: "s-1" }], expect: "both-refuse" },
+  { name: "空白字幕", base: "penghu-trip", commands: [{ type: "update_caption", captionId: "caption-1", patch: { text: " " } }], expect: "both-refuse" },
+];
+
+// ───────────── 隨機情境 ─────────────
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface ClipRef {
+  clip: JsonObject;
+  siblings: JsonObject[];
+}
+
+function clipsOf(doc: JsonObject): ClipRef[] {
+  return asObjects(doc.tracks).flatMap((track) => {
+    const siblings = asObjects(track.clips);
+    return siblings.map((clip) => ({ clip, siblings }));
+  });
+}
+
+function makeRandomCommand(random: () => number, doc: JsonObject, id: string): EditCommand {
+  const fps = doc.fps as number;
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const int = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
+  const clips = clipsOf(doc);
+  const captions = asObjects(doc.captions);
+  const maxEnd = Math.max(1, ...clips.map(({ clip }) => (clip.timelineStart as number) + (clip.duration as number)));
+  const frames = (seconds: number) => Math.round(seconds * fps);
+
+  const timeIn = (startTime: number, endTime: number): number => {
+    const roll = random();
+    if (roll < 0.35) return startTime + (endTime - startTime) * random();
+    if (roll < 0.65) return (frames(startTime) + int(1, Math.max(1, frames(endTime - startTime) - 1))) / fps;
+    if (roll < 0.75) return startTime;
+    if (roll < 0.85) return endTime;
+    if (roll < 0.92) return startTime + 0.4 / fps;
+    return startTime - 1 + random() * (endTime - startTime + 2);
+  };
+  const trimSeconds = (duration: number): number => pick([
+    () => duration * random(),
+    () => int(1, Math.max(1, frames(duration) - 1)) / fps,
+    () => 0.3 / fps,
+    () => duration,
+    () => duration + 0.5,
+    () => -0.1,
+  ])();
+
+  const roll = random();
+  if (clips.length && roll < 0.66) {
+    const { clip, siblings } = pick(clips);
+    const clipId = clip.id as string;
+    const startTime = clip.timelineStart as number;
+    const duration = clip.duration as number;
+    const op = random();
+    if (op < 0.22) return { type: "split_clip", clipId, at: timeIn(startTime, startTime + duration), newClipId: `${id}-split` };
+    if (op < 0.30) return { type: "delete_clip", clipId };
+    if (op < 0.38) return { type: "ripple_delete_clip", clipId };
+    if (op < 0.56) {
+      const ordered = [...siblings].sort((a, b) => (a.timelineStart as number) - (b.timelineStart as number));
+      const index = ordered.indexOf(clip);
+      const previous = ordered[index - 1];
+      const next = ordered[index + 1];
+      const target = pick([
+        () => random() * (maxEnd + 3) - 1,
+        () => (previous ? (previous.timelineStart as number) + (previous.duration as number) : 0),
+        () => (next ? (next.timelineStart as number) - duration : startTime + 1),
+        () => startTime + int(-3, 3) / fps,
+        () => startTime + (random() - 0.5) * 0.2,
+      ])();
+      return { type: "move_clip", clipId, timelineStart: target };
+    }
+    if (op < 0.68) return { type: "trim_clip_start", clipId, seconds: trimSeconds(duration) };
+    if (op < 0.80) return { type: "trim_clip_end", clipId, seconds: trimSeconds(duration) };
+    if (op < 0.85) return { type: "set_clip_volume", clipId, volume: pick([0, 0.25, 1, 1.5, 2, 2.2, -0.1]) };
+    if (op < 0.93) {
+      const seconds = int(1, Math.max(1, frames(duration) - 1)) / fps;
+      return {
+        type: "batch", label: "剪掉開頭", commands: [
+          { type: "trim_clip_start", clipId, seconds },
+          { type: "move_clip", clipId, timelineStart: startTime + seconds },
+        ],
+      };
+    }
+    return {
+      type: "batch", label: "剪掉結尾", commands: [
+        { type: "split_clip", clipId, at: timeIn(startTime, startTime + duration), newClipId: `${id}-tail` },
+        { type: "delete_clip", clipId: `${id}-tail` },
+      ],
+    };
+  }
+
+  const op = random();
+  const captionId = () => (captions.length && random() < 0.9 ? (pick(captions).id as string) : "caption-missing");
+  if (op < 0.3 || !captions.length) {
+    return {
+      type: "add_caption",
+      // 我們新增字幕時會對齊影格（Editkin 不會）；對照時給已對齊的時間，只比兩邊共同的語意。
+      caption: { id: `${id}-cap`, text: pick(["新字幕", "第二句", "Hello 世界", "😀 表情", "  "]), start: int(-3, frames(maxEnd)) / fps, duration: int(0, 120) / fps },
+    };
+  }
+  if (op < 0.7) {
+    const patch: Record<string, unknown> = {};
+    if (random() < 0.6) patch.text = pick(["改過", "Edited 字幕", "", "長長長長長長長長長長的一句"]);
+    if (random() < 0.3) patch.start = random() * maxEnd - 0.2;
+    if (random() < 0.3) patch.duration = pick([random() * 4, 0, 1 / fps, 0.4 / fps]);
+    if (random() < 0.3) patch.translation = pick([{ text: "Hi", language: "en" }, null, { text: "", language: "en" }, { text: "やあ", language: "ja" }]);
+    return { type: "update_caption", captionId: captionId(), patch };
+  }
+  if (op < 0.85) return { type: "delete_caption", captionId: captionId() };
+  const patch: Record<string, unknown> = {};
+  if (random() < 0.5) patch.fontSize = pick([24, 54, 72, 120, -1]);
+  if (random() < 0.4) patch.color = pick(["#FFFFFF", "#FFEE00", "#000000AA"]);
+  if (random() < 0.3) patch.outlineWidth = int(0, 8);
+  if (random() < 0.3) patch.alignment = pick([1, 2, 5, 8, 9, 10]);
+  if (random() < 0.3) patch.marginV = int(0, 300);
+  if (random() < 0.3) patch.bold = random() < 0.5;
+  if (random() < 0.3) patch.italic = random() < 0.5;
+  if (random() < 0.2) patch.backgroundColor = pick(["#00000000", "#00000080"]);
+  if (random() < 0.2) patch.fontFamily = pick(["Noto Sans TC", "Noto Serif TC"]);
+  if (!Object.keys(patch).length) patch.fontSize = 48;
+  return { type: "set_caption_style", patch };
+}
+
+// ───────────── 主程式 ─────────────
+
+const counts = { same: 0, "both-refuse": 0, "ours-stricter": 0, mismatch: 0 };
+const stricterReasons = new Map<string, number>();
+const mismatches: string[] = [];
+
+function record(outcome: Outcome, where: string, command: EditCommand): void {
+  counts[outcome.kind] += 1;
+  if (outcome.kind === "ours-stricter") stricterReasons.set(outcome.reason, (stricterReasons.get(outcome.reason) ?? 0) + 1);
+  if (outcome.kind === "mismatch") mismatches.push(`${where}\n    指令：${JSON.stringify(command)}\n    ${outcome.detail}`);
+}
+
+let scenarioFailures = 0;
+for (const scenario of SCENARIOS) {
+  let state = start(scenario.base);
+  const kinds: Outcome["kind"][] = [];
+  for (const command of scenario.commands) {
+    const { outcome, next } = step(state, command);
+    kinds.push(outcome.kind);
+    if (outcome.kind === "mismatch") mismatches.push(`固定情境「${scenario.name}」\n    指令：${JSON.stringify(command)}\n    ${outcome.detail}`);
+    state = next;
+  }
+  const ok = kinds.every((kind) => kind === scenario.expect);
+  if (!ok) {
+    scenarioFailures += 1;
+    console.log(`✗ ${scenario.name}：預期 ${scenario.expect}，實際 ${kinds.join("、")}`);
+  }
+}
+
+const startedAt = Date.now();
+for (const base of Object.keys(BASES)) {
+  for (let seed = 1; seed <= SEEDS; seed += 1) {
+    const random = mulberry32(seed * 7919 + base.length);
+    let state = start(base);
+    for (let index = 0; index < STEPS; index += 1) {
+      const command = makeRandomCommand(random, state.ours, `r${seed}-${index}`);
+      const { outcome, next } = step(state, command);
+      record(outcome, `隨機 ${base} seed=${seed} 第 ${index + 1} 步`, command);
+      state = next;
+    }
+  }
+}
+const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+const total = counts.same + counts["both-refuse"] + counts["ours-stricter"] + counts.mismatch;
+const reasonText = [...stricterReasons.entries()].sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason} ${count}`).join("、") || "無";
+
+const lines = [
+  `Editkin 對照測試（Editkin 0.15.0-preview，commit ${commit}）`,
+  `固定情境：${SCENARIOS.length} 個，${scenarioFailures ? `${scenarioFailures} 個不符預期` : "全部符合預期"}`,
+  `隨機情境：${total} 步（${Object.keys(BASES).length} 份專案 × ${SEEDS} 組 × ${STEPS} 步，${seconds} 秒）`,
+  `  兩邊結果相同、且 Editkin 打得開：${counts.same}`,
+  `  兩邊都拒絕：${counts["both-refuse"]}`,
+  `  手機刻意更保守（Editkin 允許、手機拒絕）：${counts["ours-stricter"]}（${reasonText}）`,
+  `  不一致：${mismatches.length}`,
+];
+console.log(lines.join("\n"));
+if (mismatches.length) {
+  console.log("\n前 10 個不一致：");
+  for (const item of mismatches.slice(0, 10)) console.log(`  ${item}`);
+}
+if (process.env.GITHUB_STEP_SUMMARY) {
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Editkin 對照測試\n\n${lines.map((line) => `- ${line.trim()}`).join("\n")}\n`);
+}
+// 刻意保守的比例過高代表隨機情境大多被擋下、沒測到東西，也算失敗。
+const meaningful = counts.same >= total * 0.3;
+if (!meaningful) console.log(`\n相同結果只佔 ${counts.same}/${total}，隨機情境沒有測到足夠的成功案例。`);
+process.exit(mismatches.length || scenarioFailures || !meaningful ? 1 : 0);

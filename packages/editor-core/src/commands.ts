@@ -1,0 +1,72 @@
+export interface CaptionInput {
+  id?: string;
+  text: string;
+  start: number;
+  duration: number;
+}
+
+export interface CaptionPatch {
+  text?: string;
+  start?: number;
+  duration?: number;
+  /** null = 移除第二行翻譯 */
+  translation?: { text: string; language: string } | null;
+}
+
+export interface CaptionStylePatch {
+  fontFamily?: string;
+  fontSize?: number;
+  color?: string;
+  outlineColor?: string;
+  outlineWidth?: number;
+  alignment?: number;
+  marginV?: number;
+  bold?: boolean;
+  italic?: boolean;
+  backgroundColor?: string;
+}
+
+/**
+ * 指令名稱與參數刻意沿用 Editkin 0.15 的 EditorCommand（src/domain/commandTypes.ts），
+ * 讓對照測試能把同一筆指令同時丟給 Editkin 與我們，逐欄比對結果。時間單位一律是秒（Editkin 的存法）。
+ */
+export type EditCommand =
+  | { type: "split_clip"; clipId: string; at: number; newClipId?: string }
+  | { type: "delete_clip"; clipId: string }
+  | { type: "ripple_delete_clip"; clipId: string }
+  | { type: "move_clip"; clipId: string; timelineStart: number }
+  | { type: "trim_clip_start"; clipId: string; seconds: number }
+  | { type: "trim_clip_end"; clipId: string; seconds: number }
+  | { type: "set_clip_volume"; clipId: string; volume: number }
+  | { type: "add_caption"; caption: CaptionInput }
+  | { type: "update_caption"; captionId: string; patch: CaptionPatch }
+  | { type: "delete_caption"; captionId: string }
+  | { type: "set_caption_style"; patch: CaptionStylePatch }
+  | { type: "batch"; label: string; commands: EditCommand[] };
+
+const LABELS: Record<EditCommand["type"], string> = {
+  split_clip: "分割片段",
+  delete_clip: "刪除片段",
+  ripple_delete_clip: "波紋刪除",
+  move_clip: "移動片段",
+  trim_clip_start: "修剪開頭",
+  trim_clip_end: "修剪結尾",
+  set_clip_volume: "調整音量",
+  add_caption: "新增字幕",
+  update_caption: "修改字幕",
+  delete_caption: "刪除字幕",
+  set_caption_style: "字幕樣式",
+  batch: "多個動作",
+};
+
+export function commandLabel(command: EditCommand): string {
+  return command.type === "batch" ? command.label : LABELS[command.type];
+}
+
+export class EditError extends Error {
+  /** code：給程式判斷（UI 顯示方式、對照測試分類）；detail：擋下的具體原因，例如 keyframes、locked-track。 */
+  constructor(message: string, readonly code: string = "EDIT_REFUSED", readonly detail?: string) {
+    super(message);
+    this.name = "EditError";
+  }
+}

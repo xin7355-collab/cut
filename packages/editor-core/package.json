@@ -1,0 +1,14 @@
+{
+  "name": "@cut/editor-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "接力剪剪輯核心：直接修改 Editkin 原始文件（只動看得懂的欄位），語意對齊 Editkin 0.15 指令",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "dependencies": {
+    "@cut/project-adapter": "0.1.0"
+  }
+}

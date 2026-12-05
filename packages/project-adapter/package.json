@@ -1,0 +1,12 @@
+{
+  "name": "@cut/project-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Editkin .editkin.json 轉接層：容錯解析、逐位元組還原、欄位盤點、規則檢查",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "types": "./src/index.ts"
+}

@@ -1,0 +1,518 @@
+import {
+  alignTime, analyzeClip, asObjects, captionIsReferenced, editabilityOf, isFiniteNumber, isKnownKey, isObject, newErrors,
+  validateEditable, type ClipAnalysis, type Issue, type JsonObject, type JsonValue,
+} from "@cut/project-adapter";
+import { EditError, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type EditCommand } from "./commands";
+
+/** Editkin 0.15 的時間容差（fastCommands.ts／timelineCommands.ts 的 EPSILON）。 */
+const EPSILON = 1e-6;
+
+export interface ApplyOptions {
+  /** 測試或對照用：指定新片段／字幕 id 的產生方式。 */
+  idFactory?: (prefix: "clip" | "caption") => string;
+}
+
+export interface ApplyResult {
+  doc: JsonObject;
+  /** 補上自動產生的 id 後的指令：可以原樣重播，也能送進 Editkin 對照。 */
+  command: EditCommand;
+}
+
+type IdFactory = NonNullable<ApplyOptions["idFactory"]>;
+
+const issueCache = new WeakMap<JsonObject, Issue[]>();
+function issuesOf(doc: JsonObject): Issue[] {
+  let issues = issueCache.get(doc);
+  if (!issues) {
+    issues = validateEditable(doc);
+    issueCache.set(doc, issues);
+  }
+  return issues;
+}
+
+function defaultId(prefix: "clip" | "caption"): string {
+  return `${prefix}-${globalThis.crypto.randomUUID()}`;
+}
+
+/**
+ * 套用一個剪輯動作，回傳新文件。舊文件完全不變；沒改到的分支與舊文件共用同一個物件，
+ * 所以保留 100 步復原也只多存「改到的那幾條路徑」，不會吃光手機記憶體。
+ * 任何讓專案多出一個 Editkin 規則錯誤的結果都拒絕；原檔本來就有的問題不算（避免因為看不懂新版語意就整份不能改）。
+ */
+export function applyEdit(doc: JsonObject, command: EditCommand, options: ApplyOptions = {}): ApplyResult {
+  const idFactory = options.idFactory ?? defaultId;
+  let resolved: EditCommand;
+  let next: JsonObject;
+  if (command.type === "batch") {
+    if (!command.commands.length) throw new EditError("沒有要執行的動作");
+    // Editkin 的 batch 是逐一做完「原始動作」、最後才整理一次轉場（commands.ts commandInternal → normalizeCreativeTransitions）。
+    // 若每一步都先整理，「修剪開頭＋往後移」這種組合會在中間狀態誤刪右側轉場。
+    let current = doc;
+    const children: EditCommand[] = [];
+    for (const child of command.commands) {
+      if (child.type === "batch") throw new EditError("批次動作不能巢狀");
+      const result = applyRaw(current, child, idFactory);
+      current = result.doc;
+      children.push(result.command);
+    }
+    resolved = { ...command, commands: children };
+    next = settleTransitions(doc, current, "full");
+  } else {
+    const result = applyRaw(doc, command, idFactory);
+    resolved = result.command;
+    next = settleTransitions(doc, result.doc, SETTLE_MODE[command.type]);
+  }
+  const problems = newErrors(issuesOf(doc), issuesOf(next));
+  if (problems.length) throw new EditError(`這樣改 Editkin 會打不開：${problems[0]!.message}`, "WOULD_BREAK_EDITKIN");
+  return { doc: next, command: resolved };
+}
+
+/**
+ * 轉場整理方式，照 Editkin 0.15 每個指令實際走的路徑：
+ * - full：完整路徑（applyCommand → normalizeCreativeTransitions），相鄰容差半格、轉場長度不超過片段。
+ * - fast：快速路徑（fastCommands.ts clearBrokenTransitions），相鄰容差 1e-6、不重新夾長度。
+ * - none：不碰轉場。
+ */
+type SettleMode = "full" | "fast" | "none";
+const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
+  split_clip: "full",
+  delete_clip: "full",
+  ripple_delete_clip: "full",
+  move_clip: "fast",
+  trim_clip_start: "fast",
+  trim_clip_end: "fast",
+  set_clip_volume: "none",
+  add_caption: "none",
+  update_caption: "none",
+  delete_caption: "none",
+  set_caption_style: "none",
+};
+
+function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch" }>, idFactory: IdFactory): ApplyResult {
+  switch (command.type) {
+    case "split_clip": {
+      const newClipId = command.newClipId ?? idFactory("clip");
+      return { doc: splitClip(doc, command.clipId, command.at, newClipId), command: { ...command, newClipId } };
+    }
+    case "delete_clip":
+      return { doc: deleteClip(doc, command.clipId, false), command };
+    case "ripple_delete_clip":
+      return { doc: deleteClip(doc, command.clipId, true), command };
+    case "move_clip":
+      return { doc: moveClip(doc, command.clipId, command.timelineStart), command };
+    case "trim_clip_start":
+      return { doc: trimClip(doc, command.clipId, command.seconds, "start"), command };
+    case "trim_clip_end":
+      return { doc: trimClip(doc, command.clipId, command.seconds, "end"), command };
+    case "set_clip_volume":
+      return { doc: setVolume(doc, command.clipId, command.volume), command };
+    case "add_caption": {
+      const caption = { ...command.caption, id: command.caption.id ?? idFactory("caption") };
+      return { doc: addCaption(doc, caption), command: { type: "add_caption", caption } };
+    }
+    case "update_caption":
+      return { doc: updateCaption(doc, command.captionId, command.patch), command };
+    case "delete_caption":
+      return { doc: deleteCaption(doc, command.captionId), command };
+    case "set_caption_style":
+      return { doc: setCaptionStyle(doc, command.patch), command };
+  }
+}
+
+// ───────────── 共用 ─────────────
+
+/** 移除值為 undefined 的鍵：JSON.stringify 本來就會略過，這裡讓記憶體裡的文件也維持合法 JSON。 */
+function clean(value: Record<string, JsonValue | undefined>): JsonObject {
+  const result: JsonObject = {};
+  for (const [key, item] of Object.entries(value)) if (item !== undefined) result[key] = item;
+  return result;
+}
+
+function fpsOf(doc: JsonObject): number {
+  if (!isFiniteNumber(doc.fps) || doc.fps <= 0) throw new EditError("專案 fps 不合法，無法剪輯", "BAD_DATA");
+  return doc.fps;
+}
+
+function startOf(clip: JsonObject): number {
+  return isFiniteNumber(clip.timelineStart) ? clip.timelineStart : 0;
+}
+
+function endOf(clip: JsonObject): number {
+  return startOf(clip) + (isFiniteNumber(clip.duration) ? clip.duration : 0);
+}
+
+function sortByStart(clips: readonly JsonObject[]): JsonObject[] {
+  return [...clips].sort((a, b) => startOf(a) - startOf(b));
+}
+
+function num(value: JsonValue | undefined): number {
+  if (!isFiniteNumber(value)) throw new EditError("片段時間資料不完整，請在電腦上用 Editkin 檢查", "BAD_DATA");
+  return value;
+}
+
+/** 只整理「這次真的被換掉的軌道」：結構共享讓我們用物件參照就能判斷，沒動到的軌道一個位元組都不改。 */
+function settleTransitions(before: JsonObject, after: JsonObject, mode: SettleMode): JsonObject {
+  if (mode === "none" || after.tracks === before.tracks || !Array.isArray(after.tracks)) return after;
+  const beforeTracks = Array.isArray(before.tracks) ? before.tracks : [];
+  const fps = fpsOf(after);
+  let changed = false;
+  const tracks = after.tracks.map((track, index) => {
+    if (!isObject(track) || track === beforeTracks[index]) return track;
+    const clips = asObjects(track.clips);
+    const settled = mode === "full" ? normalizeTransitionsFull(clips, fps) : clearBrokenTransitions(clips);
+    if (settled === clips) return track;
+    changed = true;
+    return { ...track, clips: settled };
+  });
+  return changed ? { ...after, tracks } : after;
+}
+
+function withoutKeys(object: JsonObject, keys: readonly string[]): JsonObject {
+  const result: JsonObject = {};
+  for (const [key, value] of Object.entries(object)) if (!keys.includes(key)) result[key] = value;
+  return result;
+}
+
+/** Editkin 0.15 normalizeCreativeTransitions（commands.ts）。 */
+function normalizeTransitionsFull(clips: JsonObject[], fps: number): JsonObject[] {
+  const tolerance = 0.5 / fps;
+  const ordered = sortByStart(clips);
+  const replaced = new Map<JsonObject, JsonObject>();
+  ordered.forEach((clip, index) => {
+    if (!isObject(clip.creative)) return;
+    const previous = ordered[index - 1];
+    const next = ordered[index + 1];
+    const duration = isFiniteNumber(clip.duration) ? clip.duration : 0;
+    let creative = clip.creative;
+    const drop: string[] = [];
+    if (isObject(creative.transitionIn) && (!previous || Math.abs(endOf(previous) - startOf(clip)) > tolerance)) drop.push("transitionIn");
+    if (isObject(creative.transitionOut) && (!next || Math.abs(endOf(clip) - startOf(next)) > tolerance)) drop.push("transitionOut");
+    if (drop.length) creative = withoutKeys(creative, drop);
+    for (const key of ["transitionIn", "transitionOut"] as const) {
+      const transition: JsonValue | undefined = creative[key];
+      if (isObject(transition) && isFiniteNumber(transition.duration) && transition.duration > duration) {
+        creative = { ...creative, [key]: { ...transition, duration } };
+      }
+    }
+    if (creative !== clip.creative) replaced.set(clip, { ...clip, creative });
+  });
+  return replaced.size ? clips.map((clip) => replaced.get(clip) ?? clip) : clips;
+}
+
+/** Editkin 0.15 clearBrokenTransitions（fastCommands.ts）：依軌道現有順序判斷相鄰。 */
+function clearBrokenTransitions(clips: JsonObject[]): JsonObject[] {
+  let output = clips;
+  clips.forEach((clip, index) => {
+    if (!isObject(clip.creative)) return;
+    const previous = clips[index - 1];
+    const next = clips[index + 1];
+    const drop: string[] = [];
+    if (isObject(clip.creative.transitionIn) && (!previous || Math.abs(endOf(previous) - startOf(clip)) > EPSILON)) drop.push("transitionIn");
+    if (isObject(clip.creative.transitionOut) && (!next || Math.abs(endOf(clip) - startOf(next)) > EPSILON)) drop.push("transitionOut");
+    if (!drop.length) return;
+    if (output === clips) output = [...clips];
+    output[index] = { ...clip, creative: withoutKeys(clip.creative, drop) };
+  });
+  return output;
+}
+
+// ───────────── 片段 ─────────────
+
+interface Located {
+  trackIndex: number;
+  clipIndex: number;
+  track: JsonObject;
+  clip: JsonObject;
+  fps: number;
+  analysis: ClipAnalysis;
+}
+
+function locate(doc: JsonObject, clipId: string): Located {
+  const editable = editabilityOf(doc);
+  if (!editable.timeline) throw new EditError(editable.reasons[0] ?? "這份專案的時間軸只能檢視", "READ_ONLY");
+  const tracks = asObjects(doc.tracks);
+  for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
+    const track = tracks[trackIndex]!;
+    const clips = asObjects(track.clips);
+    const clipIndex = clips.findIndex((clip) => clip.id === clipId);
+    if (clipIndex >= 0) {
+      return { trackIndex, clipIndex, track, clip: clips[clipIndex]!, fps: fpsOf(doc), analysis: analyzeClip(doc, trackIndex, clipIndex) };
+    }
+  }
+  throw new EditError(`找不到片段：${clipId}`, "NOT_FOUND");
+}
+
+function requireAllowed(analysis: ClipAnalysis, allowed: boolean): void {
+  if (!allowed) throw new EditError(analysis.blockers[0]?.message ?? "這個片段不能在手機上這樣改", "BLOCKED", analysis.blockers[0]?.code);
+}
+
+function replaceTrackClips(doc: JsonObject, trackIndex: number, clips: JsonObject[]): JsonObject {
+  const tracks = [...(doc.tracks as JsonValue[])];
+  tracks[trackIndex] = { ...(tracks[trackIndex] as JsonObject), clips };
+  return { ...doc, tracks };
+}
+
+function clipIdExists(doc: JsonObject, id: string): boolean {
+  return asObjects(doc.tracks).some((track) => asObjects(track.clips).some((clip) => clip.id === id));
+}
+
+function splitClip(doc: JsonObject, clipId: string, at: number, newClipId: string): JsonObject {
+  const { trackIndex, clipIndex, track, clip, fps, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canRetime);
+  if (!newClipId.trim()) throw new EditError("新片段 id 不可空白");
+  const timelineStart = num(clip.timelineStart);
+  const duration = num(clip.duration);
+  const sourceStart = num(clip.sourceStart);
+  const splitAt = alignTime(at, fps);
+  if (splitAt <= timelineStart || splitAt >= timelineStart + duration) {
+    throw new EditError("分割位置必須在片段內部（把播放頭移到片段中間再分割）", "OUT_OF_RANGE");
+  }
+  if (clipIdExists(doc, newClipId)) throw new EditError(`新片段 id 已存在：${newClipId}`);
+  const leftDuration = alignTime(splitAt - timelineStart, fps);
+  const rightDuration = alignTime(duration - leftDuration, fps);
+  const creative = isObject(clip.creative) ? clip.creative : undefined;
+  const left = clean({ ...clip, duration: leftDuration, creative: creative ? withoutKeys(creative, ["transitionOut"]) : undefined });
+  // canRetime 已保證沒有關鍵影格、遮罩、表達式：切點的畫面狀態就是片段本身的 transform／color（Editkin animatedClipState 同結果）。
+  const right = clean({
+    ...left,
+    id: newClipId,
+    timelineStart: splitAt,
+    sourceStart: alignTime(sourceStart + leftDuration, fps),
+    duration: rightDuration,
+    transform: isObject(clip.transform) ? { ...clip.transform } : clip.transform,
+    color: isObject(clip.color) ? { ...clip.color } : clip.color,
+    creative: creative ? clean({
+      ...creative,
+      effectPresetIds: Array.isArray(creative.effectPresetIds) ? [...creative.effectPresetIds] : creative.effectPresetIds,
+      transitionIn: undefined,
+      transitionOut: isObject(creative.transitionOut) ? { ...creative.transitionOut } : undefined,
+    }) : undefined,
+    keyframes: Array.isArray(clip.keyframes) ? [] : clip.keyframes,
+  });
+  const clips = [...asObjects(track.clips)];
+  clips[clipIndex] = left;
+  clips.push(right);
+  return replaceTrackClips(doc, trackIndex, sortByStart(clips));
+}
+
+function deleteClip(doc: JsonObject, clipId: string, ripple: boolean): JsonObject {
+  const { trackIndex, track, clip, fps, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canDelete);
+  const rippleStart = alignTime(num(clip.timelineStart) + num(clip.duration), fps);
+  const rippleDuration = num(clip.duration);
+  const isMainVideo = track.id === "video-main";
+  if (ripple && isMainVideo && hasUnknownTimedContainers(doc)) {
+    throw new EditError("這份新版專案有手機不認識的時間元素（例如第二條字幕軌），波紋刪除可能讓它們錯位。請改用一般刪除，或在電腦上做。", "UNKNOWN_TIMED_CONTENT");
+  }
+  const shift = (value: number) => alignTime(Math.max(0, value - rippleDuration), fps);
+  const sourceTracks = asObjects(doc.tracks);
+  const tracks = sourceTracks.map((item, index) => {
+    const original = asObjects(item.clips);
+    let clips = index === trackIndex ? original.filter((candidate) => candidate.id !== clipId) : original;
+    // 刪掉後清掉其他片段指向它的父子／遮罩參照（Editkin 0.15 delete_clip 同樣處理），否則 Editkin 會拒開。
+    clips = mapIfChanged(clips, (candidate) => detachLayerReferences(candidate, clipId));
+    const affected = ripple && (isMainVideo ? item.locked !== true && item.kind !== "caption" : index === trackIndex);
+    if (affected) {
+      const shifted = mapIfChanged(clips, (candidate) => (isFiniteNumber(candidate.timelineStart) && candidate.timelineStart + EPSILON >= rippleStart
+        ? { ...candidate, timelineStart: shift(candidate.timelineStart) }
+        : candidate));
+      clips = shifted === clips ? clips : sortByStart(shifted);
+    }
+    return clips === original ? item : { ...item, clips };
+  });
+  let next: JsonObject = { ...doc, tracks };
+  if (ripple && isMainVideo) next = rippleProjectLevel(next, rippleStart, shift);
+  return next;
+}
+
+function mapIfChanged(items: JsonObject[], transform: (item: JsonObject) => JsonObject): JsonObject[] {
+  let output = items;
+  items.forEach((item, index) => {
+    const mapped = transform(item);
+    if (mapped === item) return;
+    if (output === items) output = [...items];
+    output[index] = mapped;
+  });
+  return output;
+}
+
+function detachLayerReferences(clip: JsonObject, removedId: string): JsonObject {
+  if (!isObject(clip.layer)) return clip;
+  const layer = clip.layer;
+  const drop: string[] = [];
+  if (layer.parentClipId === removedId) drop.push("parentClipId");
+  if (isObject(layer.trackMatte) && layer.trackMatte.sourceClipId === removedId) drop.push("trackMatte");
+  return drop.length ? { ...clip, layer: withoutKeys(layer, drop) } : clip;
+}
+
+/** Editkin 0.15 ripple_delete_clip：主視訊軌的波紋刪除會一起移動字幕、動態圖卡與導演台註記。 */
+function rippleProjectLevel(doc: JsonObject, rippleStart: number, shift: (value: number) => number): JsonObject {
+  const later = (value: JsonValue | undefined): value is number => isFiniteNumber(value) && value + EPSILON >= rippleStart;
+  const next: JsonObject = { ...doc };
+  if (Array.isArray(doc.captions)) {
+    const captions = mapIfChanged(asObjects(doc.captions), (caption) => (later(caption.start) ? { ...caption, start: shift(caption.start) } : caption));
+    if (captions !== asObjects(doc.captions)) next.captions = captions;
+  }
+  if (Array.isArray(doc.motionGraphics)) {
+    const graphics = mapIfChanged(asObjects(doc.motionGraphics), (graphic) => (later(graphic.timelineStart) ? { ...graphic, timelineStart: shift(graphic.timelineStart) } : graphic));
+    if (graphics !== asObjects(doc.motionGraphics)) next.motionGraphics = graphics;
+  }
+  if (isObject(doc.director) && Array.isArray(doc.director.markers)) {
+    const original = asObjects(doc.director.markers);
+    const markers = mapIfChanged(original, (marker) => (later(marker.time) ? { ...marker, time: shift(marker.time) } : marker));
+    if (markers !== original) next.director = { ...doc.director, markers };
+  }
+  return next;
+}
+
+/**
+ * 最上層有不認識的陣列或物件（新版 Editkin 的新功能，例如 0.31 起的第二字幕軌），
+ * 裡面可能有我們不會一起位移的時間點；波紋刪除主軌會讓它們錯位，所以擋下。
+ * 不看 schemaVersion：新版不一定會升版號。
+ */
+function hasUnknownTimedContainers(doc: JsonObject): boolean {
+  return Object.entries(doc).some(([key, value]) => !isKnownKey("project", key) && (Array.isArray(value) || isObject(value)));
+}
+
+function moveClip(doc: JsonObject, clipId: string, timelineStart: number): JsonObject {
+  const { trackIndex, track, clip, fps, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canMove);
+  const aligned = alignTime(timelineStart, fps);
+  if (!Number.isFinite(aligned)) throw new EditError("移動位置不合法", "OUT_OF_RANGE");
+  if (aligned < 0) throw new EditError("片段不能移到 0 秒以前", "OUT_OF_RANGE");
+  const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? { ...clip, timelineStart: aligned } : candidate));
+  return replaceTrackClips(doc, trackIndex, sortByStart(clips));
+}
+
+function trimClip(doc: JsonObject, clipId: string, rawSeconds: number, edge: "start" | "end"): JsonObject {
+  const { trackIndex, track, clip, fps, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canRetime);
+  const duration = num(clip.duration);
+  const seconds = alignTime(rawSeconds, fps);
+  if (!(seconds > 0 && seconds < duration)) throw new EditError("剪掉的長度必須大於 0、而且比片段短", "OUT_OF_RANGE");
+  const nextDuration = alignTime(duration - seconds, fps);
+  let creative = isObject(clip.creative) ? clip.creative : undefined;
+  if (creative) {
+    for (const key of ["transitionIn", "transitionOut"] as const) {
+      const transition: JsonValue | undefined = creative[key];
+      if (isObject(transition) && isFiniteNumber(transition.duration) && transition.duration > nextDuration) {
+        creative = { ...creative, [key]: { ...transition, duration: nextDuration } };
+      }
+    }
+  }
+  const updated = clean({
+    ...clip,
+    sourceStart: edge === "start" ? alignTime(num(clip.sourceStart) + seconds, fps) : clip.sourceStart,
+    duration: nextDuration,
+    creative,
+    // 沒有關鍵影格（canRetime 已保證）：新起點的畫面狀態就是片段本身（Editkin 也會寫回一份 transform／color 副本）。
+    transform: edge === "start" && isObject(clip.transform) ? { ...clip.transform } : clip.transform,
+    color: edge === "start" && isObject(clip.color) ? { ...clip.color } : clip.color,
+  });
+  const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? updated : candidate));
+  return replaceTrackClips(doc, trackIndex, clips);
+}
+
+function setVolume(doc: JsonObject, clipId: string, volume: number): JsonObject {
+  const { trackIndex, track, clip, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canMove);
+  if (!Number.isFinite(volume) || volume < 0 || volume > 2) throw new EditError("音量必須介於 0% 與 200%", "OUT_OF_RANGE");
+  const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? { ...clip, volume } : candidate));
+  return replaceTrackClips(doc, trackIndex, clips);
+}
+
+// ───────────── 字幕 ─────────────
+
+function editableCaptions(doc: JsonObject): JsonObject[] {
+  const editable = editabilityOf(doc);
+  if (!editable.captions) throw new EditError(editable.reasons.find((reason) => reason.includes("字幕")) ?? "這份專案的字幕只能檢視", "READ_ONLY");
+  return asObjects(doc.captions);
+}
+
+function sortCaptions(captions: readonly JsonObject[]): JsonObject[] {
+  const startOfCaption = (caption: JsonObject) => (isFiniteNumber(caption.start) ? caption.start : 0);
+  return [...captions].sort((a, b) => startOfCaption(a) - startOfCaption(b));
+}
+
+function checkCaptionText(text: string): void {
+  if (!text.trim()) throw new EditError("字幕不可空白（要刪掉請按刪除）", "EMPTY_TEXT");
+}
+
+function checkCaptionTiming(start: number, duration: number): void {
+  if (!Number.isFinite(start) || start < 0) throw new EditError("字幕開始時間不能早於 0 秒", "OUT_OF_RANGE");
+  if (!Number.isFinite(duration) || duration <= 0) throw new EditError("字幕長度至少要 1 格", "OUT_OF_RANGE");
+}
+
+function addCaption(doc: JsonObject, caption: CaptionInput & { id: string }): JsonObject {
+  const captions = editableCaptions(doc);
+  checkCaptionText(caption.text);
+  if (captions.some((item) => item.id === caption.id)) throw new EditError(`字幕 id 已存在：${caption.id}`);
+  const fps = fpsOf(doc);
+  // Editkin 的 add_caption 不對齊影格；這裡先對齊，避免手機手勢產生 1.0333333 這類卡在兩格之間的時間。
+  const start = alignTime(caption.start, fps);
+  const duration = alignTime(caption.duration, fps);
+  checkCaptionTiming(start, duration);
+  return { ...doc, captions: sortCaptions([...captions, { id: caption.id, text: caption.text, start, duration }]) };
+}
+
+function updateCaption(doc: JsonObject, captionId: string, patch: CaptionPatch): JsonObject {
+  const captions = editableCaptions(doc);
+  const index = captions.findIndex((item) => item.id === captionId);
+  if (index < 0) throw new EditError(`找不到字幕：${captionId}`, "NOT_FOUND");
+  if (patch.text !== undefined) checkCaptionText(patch.text);
+  if (patch.translation && (!patch.translation.text.trim() || !patch.translation.language.trim())) {
+    throw new EditError("第二行翻譯不可空白（要移除請清空後按移除）", "EMPTY_TEXT");
+  }
+  const fps = fpsOf(doc);
+  const current = captions[index]!;
+  const start = patch.start === undefined ? current.start : alignTime(patch.start, fps);
+  const duration = patch.duration === undefined ? current.duration : alignTime(patch.duration, fps);
+  if (patch.start !== undefined || patch.duration !== undefined) checkCaptionTiming(start as number, duration as number);
+  const updated = clean({
+    ...current,
+    text: patch.text ?? current.text,
+    start,
+    duration,
+    translation: patch.translation === undefined ? current.translation : patch.translation === null ? undefined : { ...patch.translation },
+  });
+  const next = [...captions];
+  next[index] = updated;
+  return { ...doc, captions: sortCaptions(next) };
+}
+
+function deleteCaption(doc: JsonObject, captionId: string): JsonObject {
+  const captions = editableCaptions(doc);
+  if (!captions.some((item) => item.id === captionId)) throw new EditError(`找不到字幕：${captionId}`, "NOT_FOUND");
+  if (captionIsReferenced(doc, captionId).length) throw new EditError("這句字幕被其他新版元素參照，請在電腦上刪除。", "BLOCKED");
+  return { ...doc, captions: captions.filter((item) => item.id !== captionId) };
+}
+
+const STYLE_RULES: Record<keyof CaptionStylePatch, (value: unknown) => boolean> = {
+  fontFamily: (value) => typeof value === "string" && value.trim().length > 0,
+  fontSize: (value) => isFiniteNumber(value) && value > 0 && value <= 400,
+  color: isHexColor,
+  outlineColor: isHexColor,
+  outlineWidth: (value) => isFiniteNumber(value) && value >= 0 && value <= 40,
+  alignment: (value) => isFiniteNumber(value) && Number.isInteger(value) && value >= 1 && value <= 9,
+  marginV: (value) => isFiniteNumber(value) && value >= 0,
+  bold: (value) => typeof value === "boolean",
+  italic: (value) => typeof value === "boolean",
+  backgroundColor: isHexColor,
+};
+
+function isHexColor(value: unknown): boolean {
+  return typeof value === "string" && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(value);
+}
+
+function setCaptionStyle(doc: JsonObject, patch: CaptionStylePatch): JsonObject {
+  const editable = editabilityOf(doc);
+  if (!editable.captionStyle || !isObject(doc.captionStyle)) throw new EditError("這份專案的字幕樣式只能檢視", "READ_ONLY");
+  const entries = Object.entries(patch).filter(([, value]) => value !== undefined) as Array<[keyof CaptionStylePatch, JsonValue]>;
+  if (!entries.length) throw new EditError("沒有要修改的樣式");
+  for (const [key, value] of entries) {
+    const rule = STYLE_RULES[key];
+    if (!rule) throw new EditError(`不支援的字幕樣式欄位：${String(key)}`);
+    if (!rule(value)) throw new EditError(`字幕樣式「${String(key)}」的值不合法`, "OUT_OF_RANGE");
+  }
+  return { ...doc, captionStyle: { ...doc.captionStyle, ...Object.fromEntries(entries) } };
+}

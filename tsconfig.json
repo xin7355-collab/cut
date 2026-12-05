@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": [
+      "node",
+      "vite/client",
+      "vite-plugin-pwa/client"
+    ]
+  },
+  "include": [
+    "packages/*/src",
+    "apps/web/src",
+    "apps/web/e2e",
+    "apps/web/vite.config.ts",
+    "apps/web/playwright.config.ts",
+    "tools/**/*.ts",
+    "vitest.config.ts"
+  ]
+}

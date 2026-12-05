@@ -1,0 +1,32 @@
+{
+  "name": "@cut/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "接力剪手機網頁（PWA）：本機模式，打開 Editkin 專案檔、改字幕與片段、存回新檔",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@cut/editor-core": "0.1.0",
+    "@cut/project-adapter": "0.1.0",
+    "dexie": "4.4.7",
+    "dexie-react-hooks": "4.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.1",
+    "vite-plugin-pwa": "2.0.0",
+    "workbox-window": "7.4.1"
+  }
+}

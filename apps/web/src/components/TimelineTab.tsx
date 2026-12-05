@@ -1,0 +1,316 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { alignTime, formatClock, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
+import type { SessionController } from "../state/useSession";
+import { Button, Card, Help, useNativeChange } from "./ui";
+
+const RULER_HEIGHT = 22;
+const ROW_HEIGHT = 48;
+const CAPTION_ROW_HEIGHT = 40;
+const ZOOM_LEVELS = [2, 4, 8, 16, 32, 64, 128, 256, 512];
+const EPSILON = 1e-6;
+
+interface TimelineProps {
+  controller: SessionController;
+  view: ProjectView;
+  playhead: number;
+  setPlayhead: (seconds: number) => void;
+  selectedClipId: string | null;
+  setSelectedClipId: (id: string | null) => void;
+  openCaption: (id: string) => void;
+}
+
+function frameOf(seconds: number, fps: number): number {
+  return Math.round(seconds * fps);
+}
+
+/** 剪接點：片段與字幕的頭尾。手機上用「跳到上／下一個剪接點」比用手指拖更準。 */
+function editPoints(view: ProjectView): number[] {
+  const points = new Set<number>([0, view.duration]);
+  for (const track of view.tracks) for (const clip of track.clips) points.add(clip.start).add(clip.end);
+  for (const caption of view.captions) points.add(caption.start).add(caption.end);
+  return [...points].sort((a, b) => a - b);
+}
+
+function rulerStep(pps: number): number {
+  return [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((step) => step * pps >= 64) ?? 1200;
+}
+
+function fitZoom(duration: number, width: number): number {
+  const ideal = (Math.max(width, 280) * 1.5) / Math.max(duration, 1);
+  return ZOOM_LEVELS.reduce((best, level) => (Math.abs(Math.log(level / ideal)) < Math.abs(Math.log(best / ideal)) ? level : best), ZOOM_LEVELS[0]!);
+}
+
+export function TimelineTab(props: TimelineProps) {
+  const { view, playhead, setPlayhead, controller } = props;
+  const fps = view.fps;
+  const [zoom, setZoom] = useState(() => fitZoom(view.duration, typeof window === "undefined" ? 360 : window.innerWidth));
+  const points = useMemo(() => editPoints(view), [view]);
+  const selected = useMemo(() => {
+    for (const track of view.tracks) {
+      const clip = track.clips.find((item) => item.id === props.selectedClipId);
+      if (clip) return { clip, track };
+    }
+    return null;
+  }, [view, props.selectedClipId]);
+
+  const stepFrames = (frames: number) => setPlayhead(Math.min(view.duration, Math.max(0, (frameOf(playhead, fps) + frames) / fps)));
+  const jump = (direction: -1 | 1) => {
+    const current = alignTime(playhead, fps);
+    const target = direction < 0 ? [...points].reverse().find((point) => point < current - EPSILON) : points.find((point) => point > current + EPSILON);
+    if (target !== undefined) setPlayhead(target);
+  };
+  const zoomIndex = ZOOM_LEVELS.indexOf(zoom);
+
+  return (
+    <Card className="space-y-3 px-0 pb-3">
+      <div className="px-4">
+        <div className="flex items-baseline justify-between">
+          <div className="font-mono text-3xl tabular-nums" data-testid="timecode">{formatTimecode(alignTime(playhead, fps), fps)}</div>
+          <div className="font-mono text-sm text-slate-400 tabular-nums">/ {formatTimecode(view.duration, fps)}</div>
+        </div>
+        {/* 窄螢幕（iPhone SE 320px）六顆按鈕也要排成一列：拿掉左右內距、不換行。 */}
+        <div className="mt-2 grid grid-cols-6 gap-1 [&>button]:whitespace-nowrap [&>button]:px-0! [&>button]:text-sm!">
+          <Button aria-label="上一個剪接點" onClick={() => jump(-1)}>⇤</Button>
+          <Button aria-label="往前 1 秒" onClick={() => stepFrames(-Math.round(fps))}>-1秒</Button>
+          <Button aria-label="往前 1 格" onClick={() => stepFrames(-1)}>-1格</Button>
+          <Button aria-label="往後 1 格" onClick={() => stepFrames(1)}>+1格</Button>
+          <Button aria-label="往後 1 秒" onClick={() => stepFrames(Math.round(fps))}>+1秒</Button>
+          <Button aria-label="下一個剪接點" onClick={() => jump(1)}>⇥</Button>
+        </div>
+      </div>
+      <Timeline {...props} pps={zoom} />
+      <div className="flex items-center justify-between gap-2 px-4">
+        <Button tone="ghost" aria-label="縮小時間軸" disabled={zoomIndex <= 0} onClick={() => setZoom(ZOOM_LEVELS[zoomIndex - 1] ?? zoom)}>－</Button>
+        <span className="text-xs text-slate-400">左右滑動時間軸移動播放頭</span>
+        <Button tone="ghost" aria-label="放大時間軸" disabled={zoomIndex >= ZOOM_LEVELS.length - 1} onClick={() => setZoom(ZOOM_LEVELS[zoomIndex + 1] ?? zoom)}>＋</Button>
+      </div>
+      <div className="px-4">
+        {selected ? (
+          <ClipPanel key={selected.clip.id} controller={controller} view={view} clip={selected.clip} playhead={alignTime(playhead, fps)} onDeleted={() => props.setSelectedClipId(null)} />
+        ) : (
+          <p className="rounded-xl bg-slate-800/50 p-3 text-sm text-slate-300">點時間軸上的片段來分割、修剪、移動或刪除；點紫色字幕方塊可以改字幕。</p>
+        )}
+      </div>
+      {!view.editable.timeline ? <p className="px-4 text-sm text-amber-300">⛔ {view.editable.reasons[0]}</p> : null}
+    </Card>
+  );
+}
+
+function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelectedClipId, openCaption }: TimelineProps & { pps: number }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
+  const frame = useRef(0);
+  // 只有使用者真的在滑（手指移動、滾輪、鍵盤）時，捲動才代表「移動播放頭」。
+  // 轉向、Safari 工具列收合、鍵盤彈出、內容變短都會讓瀏覽器自己改捲動位置，那些不能反過來改播放頭。
+  const gesture = useRef({ active: false, touching: false, idle: undefined as ReturnType<typeof setTimeout> | undefined });
+
+  useEffect(() => () => clearTimeout(gesture.current.idle), []);
+
+  /** 手指放開後慣性捲動還會持續一陣子：最後一次捲動後 250ms 才算滑完。 */
+  const settleSoon = () => {
+    const state = gesture.current;
+    clearTimeout(state.idle);
+    state.idle = setTimeout(() => {
+      if (!state.touching) state.active = false;
+    }, 250);
+  };
+  const startGesture = () => {
+    gesture.current.active = true;
+    settleSoon();
+  };
+
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const update = () => setWidth(element.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element || !width) return;
+    const target = playhead * pps;
+    if (Math.abs(element.scrollLeft - target) >= 1) element.scrollLeft = target;
+  }, [playhead, pps, width]);
+
+  const onScroll = () => {
+    if (gesture.current.active && !gesture.current.touching) settleSoon();
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      const element = scroller.current;
+      if (!element) return;
+      const expected = playheadRef.current * pps;
+      // 不到 1 像素的差距不算：否則「+1 格」在縮小的時間軸上會被捲動位置吃掉。
+      if (Math.abs(element.scrollLeft - expected) < 1) return;
+      if (!gesture.current.active) {
+        element.scrollLeft = expected;
+        return;
+      }
+      setPlayhead(Math.min(view.duration, Math.max(0, element.scrollLeft / pps)));
+    });
+  };
+
+  const tracks = view.tracks.filter((track) => track.kind !== "caption" || track.clips.length);
+  const content = Math.max(view.duration, 0.5) * pps;
+  const step = rulerStep(pps);
+  const ticks = Array.from({ length: Math.floor(view.duration / step) + 1 }, (_, index) => index * step);
+
+  return (
+    <div className="relative select-none">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        onTouchStart={() => {
+          gesture.current.touching = true;
+        }}
+        onTouchMove={() => {
+          gesture.current.active = true;
+          clearTimeout(gesture.current.idle);
+        }}
+        onTouchEnd={() => {
+          gesture.current.touching = false;
+          settleSoon();
+        }}
+        onTouchCancel={() => {
+          gesture.current.touching = false;
+          settleSoon();
+        }}
+        onWheel={startGesture}
+        onKeyDown={startGesture}
+        className="no-scrollbar overflow-x-auto overscroll-x-contain"
+        data-testid="timeline-scroller"
+      >
+        <div style={{ width: content + width, paddingLeft: width / 2, boxSizing: "border-box" }}>
+          <div className="relative" style={{ width: content }}>
+            <div className="relative border-b border-slate-800" style={{ height: RULER_HEIGHT }}>
+              {ticks.map((tick) => (
+                <span key={tick} className="absolute top-0 h-full border-l border-slate-700 pl-1 text-[10px] text-slate-500" style={{ left: tick * pps }}>{formatClock(tick)}</span>
+              ))}
+            </div>
+            {tracks.map((track) => (
+              <div key={track.id} className="relative border-b border-slate-800/70" style={{ height: ROW_HEIGHT }}>
+                {track.clips.map((clip) => (
+                  <ClipBlock key={clip.id} clip={clip} pps={pps} kind={track.kind} locked={track.locked} name={view.assetById.get(clip.assetId)?.name ?? clip.assetId} selected={clip.id === selectedClipId} onSelect={() => setSelectedClipId(clip.id === selectedClipId ? null : clip.id)} />
+                ))}
+              </div>
+            ))}
+            <div className="relative" style={{ height: CAPTION_ROW_HEIGHT }}>
+              {view.captions.map((caption) => (
+                <button
+                  key={caption.id}
+                  type="button"
+                  className="absolute top-1 bottom-1 overflow-hidden rounded-md bg-violet-700/90 px-1 text-left text-[11px] text-violet-50"
+                  style={{ left: caption.start * pps, width: Math.max(3, caption.duration * pps) }}
+                  onClick={() => openCaption(caption.id)}
+                  aria-label={`字幕：${caption.text}`}
+                >
+                  {caption.duration * pps > 24 ? <span className="block truncate">{caption.text}</span> : null}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="pointer-events-none absolute left-1 top-0">
+        {tracks.map((track, index) => (
+          <span key={track.id} className="absolute whitespace-nowrap rounded bg-slate-950/80 px-1 text-[10px] text-slate-300" style={{ top: RULER_HEIGHT + index * ROW_HEIGHT + 2 }}>
+            {track.kind === "audio" ? "♪" : "▶"} {track.name}{track.locked ? " 🔒" : ""}
+          </span>
+        ))}
+        <span className="absolute whitespace-nowrap rounded bg-slate-950/80 px-1 text-[10px] text-slate-300" style={{ top: RULER_HEIGHT + tracks.length * ROW_HEIGHT + 2 }}>字幕</span>
+      </div>
+      <div className="pointer-events-none absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]" />
+    </div>
+  );
+}
+
+function ClipBlock({ clip, pps, kind, locked, name, selected, onSelect }: { clip: ClipView; pps: number; kind: string; locked: boolean; name: string; selected: boolean; onSelect: () => void }) {
+  const color = kind === "audio" ? "bg-emerald-700/90 text-emerald-50" : kind === "video" ? "bg-sky-700/90 text-sky-50" : "bg-slate-600 text-slate-50";
+  const limited = !clip.analysis.canRetime;
+  return (
+    <button
+      type="button"
+      data-testid={`clip-${clip.id}`}
+      aria-pressed={selected}
+      aria-label={`片段：${name}`}
+      onClick={onSelect}
+      className={`absolute top-1 bottom-1 overflow-hidden rounded-md px-1 text-left text-[11px] leading-tight ${color} ${selected ? "z-10 ring-2 ring-white" : ""} ${locked ? "opacity-50" : ""} ${limited ? "border border-dashed border-amber-300/80" : ""}`}
+      style={{ left: clip.start * pps, width: Math.max(2, clip.duration * pps) }}
+    >
+      {clip.transitionIn ? <span className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-amber-300/90 to-transparent" /> : null}
+      {clip.transitionOut ? <span className="absolute inset-y-0 right-0 w-1.5 bg-gradient-to-l from-amber-300/90 to-transparent" /> : null}
+      {clip.duration * pps > 30 ? <span className="block truncate pt-0.5">{name}</span> : null}
+      {clip.duration * pps > 60 ? <span className="block truncate opacity-80">{formatClock(clip.duration)}</span> : null}
+    </button>
+  );
+}
+
+function ClipPanel({ controller, view, clip, playhead, onDeleted }: { controller: SessionController; view: ProjectView; clip: ClipView; playhead: number; onDeleted: () => void }) {
+  const fps = view.fps;
+  const analysis = clip.analysis;
+  const inside = playhead > clip.start + EPSILON && playhead < clip.end - EPSILON;
+  const [volume, setVolume] = useState(Math.round(clip.volume * 100));
+  const volumeRef = useNativeChange<HTMLInputElement>((value) => {
+    const next = Number(value) / 100;
+    if (Math.abs(next - clip.volume) > EPSILON) controller.edit({ type: "set_clip_volume", clipId: clip.id, volume: next });
+  });
+  useLayoutEffect(() => setVolume(Math.round(clip.volume * 100)), [clip.volume]);
+  const asset = view.assetById.get(clip.assetId);
+  const outside = "把播放頭移到片段中間";
+
+  const run = (command: Parameters<SessionController["edit"]>[0]) => controller.edit(command);
+  const remove = (ripple: boolean) => {
+    if (run({ type: ripple ? "ripple_delete_clip" : "delete_clip", clipId: clip.id })) onDeleted();
+  };
+
+  return (
+    <div className="space-y-3" data-testid="clip-panel">
+      <div>
+        <div className="font-medium">{asset?.name ?? clip.assetId}</div>
+        <div className="font-mono text-xs text-slate-400 tabular-nums">
+          {formatTimecode(clip.start, fps)} → {formatTimecode(clip.end, fps)}（{formatClock(clip.duration)}）・素材 {formatClock(clip.sourceStart)} 起
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Button tone="primary" disabled={!analysis.canRetime || !inside} title={inside ? undefined : outside} onClick={() => run({ type: "split_clip", clipId: clip.id, at: playhead })}>在播放頭分割</Button>
+        <Button disabled={!analysis.canMove} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: playhead })}>移到播放頭</Button>
+        <Button
+          disabled={!analysis.canRetime || !inside}
+          onClick={() => run({
+            type: "batch",
+            label: "剪掉播放頭之前",
+            commands: [
+              { type: "trim_clip_start", clipId: clip.id, seconds: playhead - clip.start },
+              { type: "move_clip", clipId: clip.id, timelineStart: playhead },
+            ],
+          })}
+        >剪掉播放頭之前</Button>
+        <Button disabled={!analysis.canRetime || !inside} onClick={() => run({ type: "trim_clip_end", clipId: clip.id, seconds: clip.end - playhead })}>剪掉播放頭之後</Button>
+        <Button disabled={!analysis.canMove || frameOf(clip.start, fps) < 1} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: (frameOf(clip.start, fps) - 1) / fps })}>往前 1 格</Button>
+        <Button disabled={!analysis.canMove} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: (frameOf(clip.start, fps) + 1) / fps })}>往後 1 格</Button>
+        <Button tone="danger" disabled={!analysis.canDelete} onClick={() => remove(false)}>刪除（留空隙）</Button>
+        <Button tone="danger" disabled={!analysis.canDelete} onClick={() => remove(true)}>刪除並補位</Button>
+      </div>
+      <label className="block text-sm">
+        <span className="flex justify-between text-slate-300"><span>音量</span><span className="tabular-nums">{volume}%</span></span>
+        <input ref={volumeRef} type="range" min={0} max={200} step={5} value={volume} disabled={!analysis.canMove} onChange={(event) => setVolume(Number(event.target.value))} className="w-full accent-amber-400" aria-label="音量" />
+      </label>
+      {analysis.blockers.length ? (
+        <div className="rounded-xl bg-amber-950/40 p-3 text-sm text-amber-200">
+          <div className="mb-1 font-medium">有些動作要在電腦上做：</div>
+          <ul className="list-disc space-y-1 pl-5">{analysis.blockers.map((blocker) => <li key={blocker.code}>{blocker.message}</li>)}</ul>
+        </div>
+      ) : null}
+      {analysis.templateBound ? <p className="text-xs text-slate-400">這個片段套用了電影模板；手機上改過後，電腦上的「移除模板」可能無法完整還原它的效果。</p> : null}
+      <Help summary="「刪除（留空隙）」和「刪除並補位」差在哪？">
+        <p>留空隙：只拿掉這個片段，後面的東西位置不變。</p>
+        <p>補位：後面的片段往前補上；如果是主畫面軌，字幕、動態圖卡、導演台註記也會一起往前移（和 Editkin 的波紋刪除相同）。</p>
+      </Help>
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+# Playwright 產物
+apps/web/test-results/
+apps/web/playwright-report/
+# 對照測試時下載的 Editkin 原始碼（GPL，只在本機／CI 暫存，不進 repo）
+.oracle/
+# 本機暫存
+.tmp/

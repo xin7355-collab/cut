@@ -1,0 +1,381 @@
+import { describe, expect, it } from "vitest";
+import {
+  alignTime, asObjects, isObject, parseEditkinText, serializeEditkin, toFrame, validateEditable, type JsonObject,
+} from "@cut/project-adapter";
+import { fixtureText } from "@cut/project-adapter/testing";
+import { applyEdit, EditError, type EditCommand } from "./index";
+
+function load(name: string): JsonObject {
+  const parsed = parseEditkinText(fixtureText(`${name}.editkin.json`));
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.doc;
+}
+
+function sequentialIds() {
+  let count = 0;
+  return (prefix: "clip" | "caption") => `${prefix}-test-${++count}`;
+}
+
+function edit(doc: JsonObject, command: EditCommand): JsonObject {
+  return applyEdit(doc, command, { idFactory: sequentialIds() }).doc;
+}
+
+function track(doc: JsonObject, id: string): JsonObject {
+  const found = asObjects(doc.tracks).find((item) => item.id === id);
+  if (!found) throw new Error(`no track ${id}`);
+  return found;
+}
+
+function clip(doc: JsonObject, id: string): JsonObject {
+  for (const item of asObjects(doc.tracks)) {
+    const found = asObjects(item.clips).find((candidate) => candidate.id === id);
+    if (found) return found;
+  }
+  throw new Error(`no clip ${id}`);
+}
+
+function clipIds(doc: JsonObject, trackId: string): string[] {
+  return asObjects(track(doc, trackId).clips).map((item) => String(item.id));
+}
+
+function creative(doc: JsonObject, id: string): JsonObject | undefined {
+  const value = clip(doc, id).creative;
+  return isObject(value) ? value : undefined;
+}
+
+function errorCode(run: () => unknown): string {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof EditError) return error.code;
+    throw error;
+  }
+  throw new Error("expected EditError");
+}
+
+function errorsOf(doc: JsonObject): string[] {
+  return validateEditable(doc).filter((issue) => issue.level === "error").map((issue) => issue.key);
+}
+
+describe("split_clip", () => {
+  it("切開片段：轉場跟著正確的一半走、時間對齊影格、原文件不變", () => {
+    const doc = load("penghu-trip");
+    const before = serializeEditkin(doc);
+    const result = applyEdit(doc, { type: "split_clip", clipId: "clip-boat", at: 7.01 }, { idFactory: sequentialIds() });
+    const next = result.doc;
+    expect(result.command).toEqual({ type: "split_clip", clipId: "clip-boat", at: 7.01, newClipId: "clip-test-1" });
+    expect(clipIds(next, "video-main")).toEqual(["clip-beach", "clip-boat", "clip-test-1", "clip-sunset"]);
+    expect(clip(next, "clip-boat")).toMatchObject({ timelineStart: 5, sourceStart: 0, duration: 2 });
+    expect(clip(next, "clip-test-1")).toMatchObject({ timelineStart: 7, sourceStart: 2, duration: 4, trackId: "video-main", assetId: "asset-boat" });
+    expect(creative(next, "clip-boat")).toEqual({ effectPresetIds: [] });
+    expect(creative(next, "clip-test-1")).toEqual({ effectPresetIds: [], transitionOut: { presetId: "cross_dissolve", duration: 0.5 } });
+    expect(creative(next, "clip-sunset")?.transitionIn).toEqual({ presetId: "cross_dissolve", duration: 0.5 });
+    // 右半段的欄位順序與原片段相同（Editkin 也是 {...clip} 展開）。
+    expect(Object.keys(clip(next, "clip-test-1"))).toEqual(Object.keys(clip(doc, "clip-boat")));
+    expect(serializeEditkin(doc)).toBe(before);
+    expect(errorsOf(next)).toEqual([]);
+  });
+
+  it("沒改到的軌道、字幕、素材與原文件共用同一個物件（100 步復原不會吃光記憶體）", () => {
+    const doc = load("penghu-trip");
+    const next = edit(doc, { type: "split_clip", clipId: "clip-boat", at: 7 });
+    expect(track(next, "audio-main")).toBe(track(doc, "audio-main"));
+    expect(next.captions).toBe(doc.captions);
+    expect(next.assets).toBe(doc.assets);
+    expect(clip(next, "clip-beach")).toBe(clip(doc, "clip-beach"));
+  });
+
+  it("23.976 fps：切點、左右長度、素材起點都落在整數影格", () => {
+    const doc = load("vertical-23976");
+    const fps = doc.fps as number;
+    const at = (241 + 100) * 1001 / 24000;
+    const next = edit(doc, { type: "split_clip", clipId: "clip-b", at: at + 0.01 });
+    const left = clip(next, "clip-b");
+    const right = clip(next, "clip-test-1");
+    for (const value of [left.duration, right.timelineStart, right.sourceStart, right.duration] as number[]) {
+      expect(alignTime(value, fps)).toBe(value);
+    }
+    expect(toFrame(left.duration as number, fps)).toBe(100);
+    expect(toFrame(right.timelineStart as number, fps)).toBe(341);
+    expect(toFrame(right.sourceStart as number, fps)).toBe(100);
+    expect(toFrame(right.duration as number, fps)).toBe(260);
+    expect(errorsOf(next)).toEqual([]);
+  });
+
+  it("切點在邊界、片段有動畫／鎖定／新版欄位／被參照時拒絕", () => {
+    const penghu = load("penghu-trip");
+    expect(errorCode(() => edit(penghu, { type: "split_clip", clipId: "clip-boat", at: 5 }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(penghu, { type: "split_clip", clipId: "clip-boat", at: 11 }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(penghu, { type: "split_clip", clipId: "clip-boat", at: 5.01 }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(penghu, { type: "split_clip", clipId: "clip-nope", at: 6 }))).toBe("NOT_FOUND");
+    expect(() => edit(penghu, { type: "split_clip", clipId: "clip-boat", at: 7, newClipId: "clip-sunset" })).toThrow("已存在");
+    const advanced = load("advanced");
+    expect(errorCode(() => edit(advanced, { type: "split_clip", clipId: "clip-animated", at: 6 }))).toBe("BLOCKED");
+    expect(errorCode(() => edit(advanced, { type: "split_clip", clipId: "clip-locked", at: 1 }))).toBe("BLOCKED");
+    const newer = load("newer-schema");
+    expect(errorCode(() => edit(newer, { type: "split_clip", clipId: "clip-speed", at: 4 }))).toBe("BLOCKED");
+    expect(errorCode(() => edit(newer, { type: "split_clip", clipId: "clip-cutout", at: 7 }))).toBe("BLOCKED");
+    // 新版文件裡的普通片段照樣能切。
+    expect(clipIds(edit(newer, { type: "split_clip", clipId: "clip-normal", at: 1 }), "video-main")).toEqual(["clip-normal", "clip-test-1", "clip-speed", "clip-cutout"]);
+  });
+});
+
+describe("delete_clip", () => {
+  it("刪除後鄰居失去不再相鄰的轉場，其餘欄位與順序不變", () => {
+    const doc = load("penghu-trip");
+    const next = edit(doc, { type: "delete_clip", clipId: "clip-boat" });
+    expect(clipIds(next, "video-main")).toEqual(["clip-beach", "clip-sunset"]);
+    expect(creative(next, "clip-sunset")).toEqual({ lookPresetId: "warm_film", effectPresetIds: [] });
+    expect(clip(next, "clip-sunset").timelineStart).toBe(11);
+    expect(next.captions).toBe(doc.captions);
+  });
+
+  it("刪除父圖層時清掉子圖層的 parentClipId（否則 Editkin 拒開）", () => {
+    const doc = load("advanced");
+    const next = edit(doc, { type: "delete_clip", clipId: "clip-plain" });
+    expect(clip(next, "clip-logo").layer).toEqual({ enabled: true, blendMode: "normal", role: "content" });
+    expect(errorsOf(next)).toEqual([]);
+  });
+
+  it("被未知位置參照的片段不能刪；有新版欄位的片段可以刪，新版資料原封保留", () => {
+    const doc = load("newer-schema");
+    expect(errorCode(() => edit(doc, { type: "delete_clip", clipId: "clip-cutout" }))).toBe("BLOCKED");
+    const next = edit(doc, { type: "delete_clip", clipId: "clip-speed" });
+    expect(clipIds(next, "video-main")).toEqual(["clip-normal", "clip-cutout"]);
+    expect(next.cutouts).toBe(doc.cutouts);
+    expect(next.captionTracks).toBe(doc.captionTracks);
+    expect(next.schemaVersion).toBe(9);
+  });
+
+  it("鎖定軌道上的片段不能刪", () => {
+    expect(errorCode(() => edit(load("advanced"), { type: "delete_clip", clipId: "clip-locked" }))).toBe("BLOCKED");
+  });
+});
+
+describe("ripple_delete_clip", () => {
+  function withExtras(doc: JsonObject): JsonObject {
+    return {
+      ...doc,
+      motionGraphics: [{ id: "mg-1", timelineStart: 15, duration: 2 }],
+      director: { ...(doc.director as JsonObject), markers: [{ id: "m-1", time: 12 }, { id: "m-0", time: 3 }] },
+    };
+  }
+
+  it("主視訊軌：後面的片段、字幕、圖卡、導演註記一起往前補；鎖定軌與更早的元素不動", () => {
+    const doc = withExtras(load("penghu-trip"));
+    const next = edit(doc, { type: "ripple_delete_clip", clipId: "clip-boat" });
+    expect(clipIds(next, "video-main")).toEqual(["clip-beach", "clip-sunset"]);
+    expect(clip(next, "clip-sunset").timelineStart).toBe(5);
+    // 與 Editkin 相同：只看相鄰，所以 sunset 的入場轉場保留（beach 剛好接在前面）。
+    expect(creative(next, "clip-sunset")?.transitionIn).toEqual({ presetId: "cross_dissolve", duration: 0.5 });
+    expect(clip(next, "clip-music").timelineStart).toBe(0);
+    expect(asObjects(next.captions).map((caption) => [caption.id, caption.start])).toEqual([
+      ["caption-1", 0.5], ["caption-2", 5.5], ["caption-3", 5.5], ["caption-4", 12],
+    ]);
+    expect(asObjects(next.motionGraphics)[0]!.timelineStart).toBe(9);
+    expect(asObjects((next.director as JsonObject).markers).map((marker) => marker.time)).toEqual([6, 3]);
+  });
+
+  it("非主軌只移動自己那一軌", () => {
+    const doc = load("penghu-trip");
+    const extra = { ...clip(doc, "clip-music"), id: "clip-music-2", timelineStart: 30, duration: 5 };
+    const audio = track(doc, "audio-main");
+    const tracks = asObjects(doc.tracks).map((item) => (item === audio ? { ...audio, clips: [...asObjects(audio.clips), extra] } : item));
+    const next = edit({ ...doc, tracks }, { type: "ripple_delete_clip", clipId: "clip-music" });
+    expect(clip(next, "clip-music-2").timelineStart).toBe(9);
+    expect(clip(next, "clip-sunset").timelineStart).toBe(11);
+    expect(next.captions).toBe(doc.captions);
+  });
+
+  it("位移後在其他軌造成重疊時拒絕，而不是交出 Editkin 打不開的檔案", () => {
+    const doc = load("penghu-trip");
+    const base = clip(doc, "clip-beach");
+    const overlay = {
+      id: "video-overlay", name: "疊加", kind: "video", locked: false, muted: false,
+      clips: [
+        { ...base, id: "ov-1", trackId: "video-overlay", timelineStart: 2, duration: 2 },
+        { ...base, id: "ov-2", trackId: "video-overlay", timelineStart: 6, duration: 2 },
+      ],
+    };
+    const withOverlay = { ...doc, tracks: [...asObjects(doc.tracks), overlay] };
+    expect(errorsOf(withOverlay)).toEqual([]);
+    expect(errorCode(() => edit(withOverlay, { type: "ripple_delete_clip", clipId: "clip-beach" }))).toBe("WOULD_BREAK_EDITKIN");
+  });
+
+  it("新版專案有不認識的時間容器時，主軌波紋刪除改為拒絕", () => {
+    expect(errorCode(() => edit(load("newer-schema"), { type: "ripple_delete_clip", clipId: "clip-normal" }))).toBe("UNKNOWN_TIMED_CONTENT");
+  });
+});
+
+describe("move_clip", () => {
+  it("拉開距離後兩側轉場都移除（Editkin 快速路徑規則）", () => {
+    const doc = load("penghu-trip");
+    const next = edit(doc, { type: "move_clip", clipId: "clip-sunset", timelineStart: 12.01 });
+    expect(clip(next, "clip-sunset").timelineStart).toBe(12);
+    expect(creative(next, "clip-sunset")).toEqual({ lookPresetId: "warm_film", effectPresetIds: [] });
+    expect(creative(next, "clip-boat")).toEqual({ effectPresetIds: [] });
+  });
+
+  it("移到 0 秒前或撞到別的片段時拒絕", () => {
+    const doc = load("penghu-trip");
+    expect(errorCode(() => edit(doc, { type: "move_clip", clipId: "clip-beach", timelineStart: -1 }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, { type: "move_clip", clipId: "clip-sunset", timelineStart: 10 }))).toBe("WOULD_BREAK_EDITKIN");
+    expect(errorCode(() => edit(doc, { type: "move_clip", clipId: "clip-sunset", timelineStart: Number.NaN }))).toBe("OUT_OF_RANGE");
+  });
+
+  it("有動畫或新版欄位的片段可以移動，欄位原封保留；鎖定軌不行", () => {
+    const advanced = load("advanced");
+    const moved = edit(advanced, { type: "move_clip", clipId: "clip-animated", timelineStart: 5 });
+    expect(clip(moved, "clip-animated").keyframes).toBe(clip(advanced, "clip-animated").keyframes);
+    expect(errorCode(() => edit(advanced, { type: "move_clip", clipId: "clip-locked", timelineStart: 5 }))).toBe("BLOCKED");
+    const newer = load("newer-schema");
+    const movedSpeed = edit(newer, { type: "move_clip", clipId: "clip-cutout", timelineStart: 9 });
+    expect(clip(movedSpeed, "clip-cutout").timelineStart).toBe(9);
+    expect(clip(movedSpeed, "clip-speed").speed).toBe(2);
+  });
+});
+
+describe("trim", () => {
+  it("修剪開頭：素材起點往後、位置不變，入場轉場保留", () => {
+    const next = edit(load("penghu-trip"), { type: "trim_clip_start", clipId: "clip-sunset", seconds: 2 });
+    expect(clip(next, "clip-sunset")).toMatchObject({ timelineStart: 11, sourceStart: 7, duration: 8 });
+    expect(creative(next, "clip-sunset")?.transitionIn).toEqual({ presetId: "cross_dissolve", duration: 0.5 });
+  });
+
+  it("修剪結尾留下空隙時，兩側轉場移除", () => {
+    const next = edit(load("penghu-trip"), { type: "trim_clip_end", clipId: "clip-boat", seconds: 1 });
+    expect(clip(next, "clip-boat")).toMatchObject({ timelineStart: 5, sourceStart: 0, duration: 5 });
+    expect(creative(next, "clip-boat")).toEqual({ effectPresetIds: [] });
+    expect(creative(next, "clip-sunset")?.transitionIn).toBeUndefined();
+  });
+
+  it("片段變得比轉場短時，轉場長度跟著縮", () => {
+    const next = edit(load("penghu-trip"), { type: "trim_clip_end", clipId: "clip-sunset", seconds: 9.6 });
+    expect(clip(next, "clip-sunset").duration).toBeCloseTo(0.4, 12);
+    expect(creative(next, "clip-sunset")?.transitionIn).toEqual({ presetId: "cross_dissolve", duration: clip(next, "clip-sunset").duration });
+  });
+
+  it("長度不合理或不足一格時拒絕", () => {
+    const doc = load("penghu-trip");
+    for (const seconds of [0, -1, 6, 7, 0.01]) {
+      expect(errorCode(() => edit(doc, { type: "trim_clip_start", clipId: "clip-boat", seconds }))).toBe("OUT_OF_RANGE");
+    }
+  });
+});
+
+describe("batch", () => {
+  it("修剪開頭＋往後移（保留畫面位置）：只在最後整理轉場，右側轉場不會被誤刪", () => {
+    const doc = load("penghu-trip");
+    const next = edit(doc, {
+      type: "batch",
+      label: "剪掉開頭",
+      commands: [
+        { type: "trim_clip_start", clipId: "clip-boat", seconds: 1 },
+        { type: "move_clip", clipId: "clip-boat", timelineStart: 6 },
+      ],
+    });
+    expect(clip(next, "clip-boat")).toMatchObject({ timelineStart: 6, sourceStart: 1, duration: 5 });
+    expect(creative(next, "clip-boat")?.transitionOut).toEqual({ presetId: "cross_dissolve", duration: 0.5 });
+    expect(creative(next, "clip-sunset")?.transitionIn).toEqual({ presetId: "cross_dissolve", duration: 0.5 });
+  });
+
+  it("任何一步失敗就整批不生效；空批次與巢狀批次拒絕", () => {
+    const doc = load("penghu-trip");
+    expect(errorCode(() => edit(doc, {
+      type: "batch", label: "x", commands: [
+        { type: "delete_clip", clipId: "clip-beach" },
+        { type: "move_clip", clipId: "clip-beach", timelineStart: 1 },
+      ],
+    }))).toBe("NOT_FOUND");
+    expect(() => edit(doc, { type: "batch", label: "x", commands: [] })).toThrow(EditError);
+    expect(() => edit(doc, { type: "batch", label: "x", commands: [{ type: "batch", label: "y", commands: [] }] })).toThrow("巢狀");
+  });
+});
+
+describe("set_clip_volume", () => {
+  it("改音量；超出 0–200% 拒絕", () => {
+    const doc = load("penghu-trip");
+    expect(clip(edit(doc, { type: "set_clip_volume", clipId: "clip-music", volume: 0.3 }), "clip-music").volume).toBe(0.3);
+    for (const volume of [-0.1, 2.5, Number.NaN]) {
+      expect(errorCode(() => edit(doc, { type: "set_clip_volume", clipId: "clip-music", volume }))).toBe("OUT_OF_RANGE");
+    }
+  });
+});
+
+describe("字幕", () => {
+  it("新增：時間對齊影格、依開始時間排序、自動產生 id", () => {
+    const doc = load("penghu-trip");
+    const result = applyEdit(doc, { type: "add_caption", caption: { text: "新字幕", start: 3.01, duration: 1.99 } }, { idFactory: sequentialIds() });
+    expect(result.command).toEqual({ type: "add_caption", caption: { id: "caption-test-1", text: "新字幕", start: 3.01, duration: 1.99 } });
+    expect(asObjects(result.doc.captions)[1]).toEqual({ id: "caption-test-1", text: "新字幕", start: 3, duration: 2 });
+    expect(result.doc.tracks).toBe(doc.tracks);
+  });
+
+  it("新增時空白、重複 id、時間不合法都拒絕", () => {
+    const doc = load("penghu-trip");
+    expect(errorCode(() => edit(doc, { type: "add_caption", caption: { text: "  ", start: 1, duration: 1 } }))).toBe("EMPTY_TEXT");
+    expect(() => edit(doc, { type: "add_caption", caption: { id: "caption-1", text: "a", start: 1, duration: 1 } })).toThrow("已存在");
+    expect(errorCode(() => edit(doc, { type: "add_caption", caption: { text: "a", start: -1, duration: 1 } }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, { type: "add_caption", caption: { text: "a", start: 1, duration: 0.01 } }))).toBe("OUT_OF_RANGE");
+  });
+
+  it("修改文字、加上再移除翻譯、改時間後重新排序", () => {
+    const doc = load("penghu-trip");
+    const withTranslation = edit(doc, { type: "update_caption", captionId: "caption-2", patch: { text: "坐船出海", translation: { text: "Boat trip", language: "en" } } });
+    const caption = asObjects(withTranslation.captions)[1]!;
+    expect(Object.keys(caption)).toEqual(["id", "text", "start", "duration", "translation"]);
+    expect(caption).toMatchObject({ text: "坐船出海", translation: { text: "Boat trip", language: "en" } });
+    const removed = edit(withTranslation, { type: "update_caption", captionId: "caption-2", patch: { translation: null } });
+    expect(Object.keys(asObjects(removed.captions)[1]!)).toEqual(["id", "text", "start", "duration"]);
+    const moved = edit(removed, { type: "update_caption", captionId: "caption-4", patch: { start: 0.1 } });
+    expect(asObjects(moved.captions).map((item) => item.id)).toEqual(["caption-4", "caption-1", "caption-2", "caption-3"]);
+    expect(errorCode(() => edit(doc, { type: "update_caption", captionId: "caption-2", patch: { text: "" } }))).toBe("EMPTY_TEXT");
+    expect(errorCode(() => edit(doc, { type: "update_caption", captionId: "nope", patch: { text: "a" } }))).toBe("NOT_FOUND");
+  });
+
+  it("刪除字幕", () => {
+    const next = edit(load("penghu-trip"), { type: "delete_caption", captionId: "caption-3" });
+    expect(asObjects(next.captions).map((item) => item.id)).toEqual(["caption-1", "caption-2", "caption-4"]);
+  });
+
+  it("字幕樣式：合併修改、欄位順序不變、不合法的值拒絕", () => {
+    const doc = load("penghu-trip");
+    const next = edit(doc, { type: "set_caption_style", patch: { fontSize: 60, color: "#FFEE00", bold: false } });
+    expect(Object.keys(next.captionStyle as JsonObject)).toEqual(Object.keys(doc.captionStyle as JsonObject));
+    expect(next.captionStyle).toMatchObject({ fontSize: 60, color: "#FFEE00", bold: false, outlineWidth: 4 });
+    expect(errorCode(() => edit(doc, { type: "set_caption_style", patch: { color: "red" } }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, { type: "set_caption_style", patch: { alignment: 10 } }))).toBe("OUT_OF_RANGE");
+    expect(() => edit(doc, { type: "set_caption_style", patch: {} })).toThrow(EditError);
+  });
+});
+
+describe("相容性保護", () => {
+  it("新版專案改一句字幕：輸出只差那一行，新版欄位一個位元組都不動", () => {
+    const text = fixtureText("newer-schema.editkin.json");
+    const parsed = parseEditkinText(text);
+    if (!parsed.ok) throw new Error(parsed.message);
+    const next = edit(parsed.doc, { type: "update_caption", captionId: "caption-1", patch: { text: "改過的字幕" } });
+    const out = serializeEditkin(next, parsed.formatting).split("\n");
+    const original = text.split("\n");
+    expect(out.length).toBe(original.length);
+    const changed = out.flatMap((line, index) => (line === original[index] ? [] : [index]));
+    expect(changed).toHaveLength(1);
+    expect(out[changed[0]!]).toContain("改過的字幕");
+  });
+
+  it("看不出版本的文件只能檢視", () => {
+    const doc = load("penghu-trip");
+    const { schemaVersion: _drop, ...unknown } = doc;
+    expect(errorCode(() => edit(unknown, { type: "move_clip", clipId: "clip-beach", timelineStart: 1 }))).toBe("READ_ONLY");
+    expect(errorCode(() => edit(unknown, { type: "update_caption", captionId: "caption-1", patch: { text: "a" } }))).toBe("READ_ONLY");
+  });
+
+  it("原檔本來就有的問題不擋其他修改，但不能製造新問題", () => {
+    const doc = load("penghu-trip");
+    const assets = asObjects(doc.assets).map((asset) => (asset.id === "asset-boat" ? { ...asset, duration: 3 } : asset));
+    const broken = { ...doc, assets };
+    expect(errorsOf(broken)).toEqual(["clip-bounds|clip-boat"]);
+    expect(() => edit(broken, { type: "update_caption", captionId: "caption-1", patch: { text: "照樣能改" } })).not.toThrow();
+    expect(errorCode(() => edit(doc, { type: "move_clip", clipId: "clip-boat", timelineStart: 3 }))).toBe("WOULD_BREAK_EDITKIN");
+  });
+});

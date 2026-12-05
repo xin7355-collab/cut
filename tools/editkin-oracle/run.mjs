@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// 對照測試啟動器：把 Editkin 0.15（GPL-3.0）原始碼下載到 .oracle/（已 gitignore，絕不 commit、不散布），
+// 再用 tsx 同時執行 Editkin 的 applyCommand 與我們的 applyEdit，比對結果。
+// 為什麼固定 commit：0.16 起 Editkin 閉源，公開原始碼凍結在這個 commit；版本一漂移，比對就沒有意義。
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const EDITKIN_COMMIT = "51b1e3172142fffcf8da1d7110377caa3b42f9f4";
+const EDITKIN_REPO = "https://github.com/Hao0321/Editkin.git";
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const oracleRoot = join(root, ".oracle");
+const editkinDir = join(oracleRoot, "editkin");
+
+function git(args, options = {}) {
+  return execFileSync("git", args, { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", ...options }).trim();
+}
+
+function retry(label, run) {
+  // 網路失敗時指數退避重試（2/4/8/16 秒），避免 CI 偶發斷線就整個紅燈。
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return run();
+    } catch (error) {
+      if (attempt >= 4) throw new Error(`${label} 失敗（已重試 4 次）：${error.message}`);
+      const seconds = 2 ** (attempt + 1);
+      console.warn(`${label} 失敗，${seconds} 秒後重試…`);
+      execFileSync("sleep", [String(seconds)]);
+    }
+  }
+}
+
+mkdirSync(oracleRoot, { recursive: true });
+if (!existsSync(join(editkinDir, ".git"))) {
+  // EDITKIN_SRC 可以指向本機已有的 clone（離線或省流量時用）。
+  const source = process.env.EDITKIN_SRC || EDITKIN_REPO;
+  console.log(`下載 Editkin 原始碼：${source}`);
+  retry("git clone", () => git(["clone", "--quiet", "--filter=blob:none", "--no-checkout", source, editkinDir]));
+}
+if (git(["rev-parse", "HEAD"], { cwd: editkinDir }) !== EDITKIN_COMMIT) {
+  retry("git fetch", () => git(["fetch", "--quiet", "origin", EDITKIN_COMMIT], { cwd: editkinDir }));
+  git(["checkout", "--quiet", "--force", EDITKIN_COMMIT], { cwd: editkinDir });
+}
+const head = git(["rev-parse", "HEAD"], { cwd: editkinDir });
+if (head !== EDITKIN_COMMIT) throw new Error(`Editkin 版本不對：${head}，預期 ${EDITKIN_COMMIT}`);
+
+// Editkin 剪輯核心唯一的外部套件是 zod；版本照 Editkin 自己的 package.json，只裝這一個（不跑任何安裝腳本）。
+const zodVersion = JSON.parse(readFileSync(join(editkinDir, "package.json"), "utf8")).dependencies.zod;
+const zodManifest = join(oracleRoot, "node_modules", "zod", "package.json");
+const installed = existsSync(zodManifest) ? JSON.parse(readFileSync(zodManifest, "utf8")).version : null;
+if (installed !== zodVersion) {
+  writeFileSync(join(oracleRoot, "package.json"), `${JSON.stringify({ private: true, description: "Editkin 對照測試暫存（不 commit）" }, null, 2)}\n`);
+  retry("npm install zod", () => execFileSync("npm", ["install", "--prefix", oracleRoot, "--no-save", "--no-package-lock", "--ignore-scripts", "--no-audit", "--no-fund", `zod@${zodVersion}`], { stdio: "inherit" }));
+}
+
+const result = spawnSync(process.execPath, ["--import", "tsx", join(root, "tools", "editkin-oracle", "compare.ts"), ...process.argv.slice(2)], {
+  cwd: root,
+  stdio: "inherit",
+  env: {
+    ...process.env,
+    ORACLE_EDITKIN_DIR: editkinDir,
+    ORACLE_EDITKIN_COMMIT: EDITKIN_COMMIT,
+    // Editkin 的程式碼要用它自己的 tsconfig 編譯（我們的 verbatimModuleSyntax 會讓它的純型別 import 在執行期出錯）。
+    TSX_TSCONFIG_PATH: join(editkinDir, "tsconfig.json"),
+    NODE_NO_WARNINGS: "1",
+  },
+});
+process.exit(result.status ?? 1);

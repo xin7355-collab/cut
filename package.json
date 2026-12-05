@@ -1,0 +1,31 @@
+{
+  "name": "cut-relay",
+  "private": true,
+  "type": "module",
+  "description": "接力剪：與 Editkin 相容的手機接力剪輯工具（非官方）",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "fixtures": "tsx tools/fixtures/build-fixtures.ts",
+    "oracle": "node tools/editkin-oracle/run.mjs",
+    "db:test": "bash supabase/tests/run.sh",
+    "dev": "npm run dev -w @cut/web",
+    "build": "npm run build -w @cut/web",
+    "e2e": "npm run e2e -w @cut/web",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

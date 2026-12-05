@@ -1,0 +1,240 @@
+import { asObjects, isFiniteNumber, isObject, num, str, type JsonObject } from "./json";
+import { analyzeClip, captionIsReferenced, type ClipAnalysis } from "./analysis";
+import { schemaStatusOf, type SchemaStatus } from "./format";
+
+export type AssetKind = "video" | "audio" | "image" | "other";
+
+export interface AssetView {
+  id: string;
+  name: string;
+  kind: AssetKind;
+  duration: number | null;
+  /** 只取檔名，不顯示完整路徑（路徑常含電腦使用者名稱）。 */
+  fileName: string;
+  width: number | null;
+  height: number | null;
+  isComposition: boolean;
+}
+
+export interface ClipView {
+  id: string;
+  assetId: string;
+  trackId: string;
+  start: number;
+  sourceStart: number;
+  duration: number;
+  end: number;
+  volume: number;
+  transitionIn: boolean;
+  transitionOut: boolean;
+  analysis: ClipAnalysis;
+}
+
+export interface TrackView {
+  index: number;
+  id: string;
+  name: string;
+  kind: string;
+  locked: boolean;
+  muted: boolean;
+  clips: ClipView[];
+}
+
+export interface CaptionView {
+  index: number;
+  id: string;
+  text: string;
+  start: number;
+  duration: number;
+  end: number;
+  translation: { text: string; language: string } | null;
+  templateOwned: boolean;
+  deletable: boolean;
+}
+
+export interface CaptionStyleView {
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  outlineColor: string;
+  outlineWidth: number;
+  alignment: number;
+  marginV: number;
+  bold: boolean;
+  italic: boolean;
+  backgroundColor: string;
+}
+
+export interface Editability {
+  timeline: boolean;
+  captions: boolean;
+  captionStyle: boolean;
+  reasons: string[];
+}
+
+export interface ProjectView {
+  id: string;
+  name: string;
+  fps: number;
+  width: number;
+  height: number;
+  revision: number | null;
+  schemaVersion: number | null;
+  schemaStatus: SchemaStatus;
+  duration: number;
+  assets: AssetView[];
+  assetById: Map<string, AssetView>;
+  tracks: TrackView[];
+  captions: CaptionView[];
+  captionStyle: CaptionStyleView | null;
+  editable: Editability;
+}
+
+export function fileNameFromUri(uri: string): string {
+  let value = uri;
+  if (/^file:\/\//i.test(value)) {
+    try {
+      value = decodeURIComponent(new URL(value).pathname);
+    } catch {
+      /* 保留原字串 */
+    }
+  }
+  const parts = value.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) ?? value;
+}
+
+function assetKind(value: unknown): AssetKind {
+  return value === "video" || value === "audio" || value === "image" ? value : "other";
+}
+
+/**
+ * 判斷時間軸／字幕／字幕樣式能不能改。剪輯核心每個動作都會呼叫，所以不建整份畫面資料。
+ */
+export function editabilityOf(doc: JsonObject): Editability {
+  const { status } = schemaStatusOf(doc.schemaVersion);
+  const reasons: string[] = [];
+  const tracksRaw = doc.tracks;
+  const timelineShapeOk = Array.isArray(tracksRaw) && asObjects(tracksRaw).every((track) => typeof track.id === "string" && Array.isArray(track.clips));
+  if (!timelineShapeOk) reasons.push("軌道結構與已知格式不同，時間軸只能檢視。");
+  if (status === "unknown") reasons.push("找不到可辨識的 schemaVersion，只能檢視。");
+  const captionsOk = Array.isArray(doc.captions);
+  if (!captionsOk) reasons.push("沒有找到字幕清單（新版可能改了字幕結構），字幕只能檢視。");
+  const styleOk = isObject(doc.captionStyle);
+  if (!styleOk) reasons.push("沒有找到字幕樣式，樣式只能檢視。");
+  return {
+    timeline: timelineShapeOk && status !== "unknown",
+    captions: captionsOk && status !== "unknown",
+    captionStyle: styleOk && status !== "unknown",
+    reasons,
+  };
+}
+
+export function buildView(doc: JsonObject): ProjectView {
+  const { schemaVersion, status } = schemaStatusOf(doc.schemaVersion);
+  const fps = num(doc.fps) ?? 30;
+  const editable = editabilityOf(doc);
+  const tracksRaw = doc.tracks;
+
+  const assets = asObjects(doc.assets).map((asset): AssetView => {
+    const uri = str(asset.uri) ?? "";
+    return {
+      id: str(asset.id) ?? "",
+      name: str(asset.name) ?? fileNameFromUri(uri),
+      kind: assetKind(asset.kind),
+      duration: num(asset.duration) ?? null,
+      fileName: fileNameFromUri(uri),
+      width: num(asset.width) ?? null,
+      height: num(asset.height) ?? null,
+      isComposition: typeof asset.compositionId === "string",
+    };
+  });
+  const assetById = new Map(assets.map((asset) => [asset.id, asset]));
+
+  const tracks = asObjects(tracksRaw).map((track, trackIndex): TrackView => ({
+    index: trackIndex,
+    id: str(track.id) ?? `#${trackIndex}`,
+    name: str(track.name) ?? `軌道 ${trackIndex + 1}`,
+    kind: str(track.kind) ?? "unknown",
+    locked: track.locked === true,
+    muted: track.muted === true,
+    clips: asObjects(track.clips).map((clip, clipIndex): ClipView => {
+      const start = num(clip.timelineStart) ?? 0;
+      const duration = num(clip.duration) ?? 0;
+      const creative = isObject(clip.creative) ? clip.creative : undefined;
+      return {
+        id: str(clip.id) ?? `#${trackIndex}.${clipIndex}`,
+        assetId: str(clip.assetId) ?? "",
+        trackId: str(clip.trackId) ?? "",
+        start,
+        sourceStart: num(clip.sourceStart) ?? 0,
+        duration,
+        end: start + duration,
+        volume: num(clip.volume) ?? 1,
+        transitionIn: Boolean(creative?.transitionIn),
+        transitionOut: Boolean(creative?.transitionOut),
+        analysis: analyzeClip(doc, trackIndex, clipIndex),
+      };
+    }),
+  }));
+
+  const captions = asObjects(doc.captions).map((caption, index): CaptionView => {
+    const start = num(caption.start) ?? 0;
+    const duration = num(caption.duration) ?? 0;
+    const translation = isObject(caption.translation) && typeof caption.translation.text === "string" && typeof caption.translation.language === "string"
+      ? { text: caption.translation.text, language: caption.translation.language }
+      : null;
+    const id = str(caption.id) ?? `#${index}`;
+    return {
+      index,
+      id,
+      text: str(caption.text) ?? "",
+      start,
+      duration,
+      end: start + duration,
+      translation,
+      templateOwned: isObject(caption.templateOwner),
+      deletable: editable.captions && captionIsReferenced(doc, id).length === 0,
+    };
+  });
+
+  let captionStyle: CaptionStyleView | null = null;
+  if (isObject(doc.captionStyle)) {
+    const style = doc.captionStyle;
+    captionStyle = {
+      fontFamily: str(style.fontFamily) ?? "Noto Sans TC",
+      fontSize: num(style.fontSize) ?? 54,
+      color: str(style.color) ?? "#FFFFFF",
+      outlineColor: str(style.outlineColor) ?? "#000000",
+      outlineWidth: num(style.outlineWidth) ?? 0,
+      alignment: num(style.alignment) ?? 2,
+      marginV: num(style.marginV) ?? 72,
+      bold: style.bold === true,
+      italic: style.italic === true,
+      backgroundColor: str(style.backgroundColor) ?? "#00000000",
+    };
+  }
+
+  const ends = [
+    ...tracks.flatMap((track) => track.clips.map((clip) => clip.end)),
+    ...captions.map((caption) => caption.end),
+    ...asObjects(doc.motionGraphics).map((graphic) => (num(graphic.timelineStart) ?? 0) + (num(graphic.duration) ?? 0)),
+  ].filter(isFiniteNumber);
+
+  return {
+    id: str(doc.id) ?? "",
+    name: str(doc.name) ?? "未命名影片",
+    fps,
+    width: num(doc.width) ?? 1920,
+    height: num(doc.height) ?? 1080,
+    revision: num(doc.revision) ?? null,
+    schemaVersion,
+    schemaStatus: status,
+    duration: ends.length ? Math.max(...ends) : 0,
+    assets,
+    assetById,
+    tracks,
+    captions,
+    captionStyle,
+    editable,
+  };
+}

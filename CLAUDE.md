@@ -1,0 +1,85 @@
+# 專案工作守則（給 Claude Code）
+
+## 1. 溝通
+- 一律用繁體中文（台灣用語）回覆、寫註解、寫 commit 訊息。
+- 我主要用 iPhone 操作，沒有電腦。步驟以手機能完成為準；要我去設定頁時直接給網址。
+- 回報要誠實：哪些驗過、哪些沒驗到，分開講清楚。不確定的事實先查證再講。
+- 我說「只是先問問題」時，只回答，不動手改東西。
+
+## 2. 長期授權：以下不用再問我
+- 做完直接合併到 main 並推上去，不需要我同意：
+  在指定分支開發 → rebase 到最新 main → fast-forward 合併 → push main → 分支也同步推。
+  網路失敗重試最多 4 次（間隔 2/4/8/16 秒）；遠端有新 commit 就 fetch + rebase 再推。
+- 部署用的分支（例如 gh-pages）也可以直接推。
+- 改工作流、加套件、新增檔案、重構——直接做。
+- 不要開 Pull Request，除非我明確要求。
+
+## 3. 連這些也直接做，不用先問
+- 刪除：Issue、Release、分支、檔案；force push；改寫 git 歷史。
+- 花錢：開付費方案、呼叫付費 API。
+- 改公開程度：repo 公開／私人切換、網站權限。
+- 做了不可逆的事（刪除、force push、會產生費用的動作），完成後在回覆裡明確列出來。
+
+## 4. 隱私與安全
+- 我說過「不要上傳 GitHub」的東西永遠不 commit，做好打包給我下載。
+- 絕對不要把金鑰、Token 印出來（log、commit、回覆都不行）。金鑰放 repo Secrets；
+  程式用 HTTP 標頭傳，不放網址（網址會出現在錯誤訊息和記錄裡）。
+- repo 保持公開（公開 repo 的 Actions 分鐘數無上限；私人免費只有 2000 分鐘／月）。所以：
+  - README 精簡，不詳述這個軟體在做什麼；詳細說明放 docs/。
+  - 用 GitHub Issue 送的通知，標題和內文只寫數量，不寫內容——公開 Issue 會被搜尋引擎收錄。
+  - 網站加 `<meta name="robots" content="noindex, nofollow">`。
+- 用到付費 API 時提醒我設預算上限。
+
+## 5. 做事的方式
+- 先重現再修：修 bug 前用實際資料或真的瀏覽器（Playwright）重現，修完用同樣方法驗證。
+- 新功能附離線可跑的自我測試（例如 `python xxx.py selftest`），涵蓋邊界情況。
+- 不要默默失敗：
+  - 全部失敗時不交出空檔案；部分失敗要講幾個、哪幾個。
+  - 分清楚「還沒設定」（安靜等、不發失敗通知）和「真的壞掉」（紅燈、通知我）。
+  - 錯誤訊息要說我能做什麼，不是只丟 HTTP 代碼。
+- 註解寫「為什麼」與避開了什麼失敗情境，不重述程式在做什麼。
+- commit 訊息寫：問題、根本原因、怎麼修、怎麼驗證。
+- 不寫死外部 API 的模型名稱（常改名下架）；能自動挑就自動挑，也能用環境變數指定。
+  呼叫 AI 時用 skl 的 `ai-model-router`（只寫等級 fast／smart／best／auto，下架自動換、不合格自動升級）。
+- 範圍外的問題簡短提出，不擅自擴大範圍。
+- 裝了新技能（app-bootstrap）之後不要停在「裝好了」：先列出執行方案（每個新技能要拿來做什麼、會改哪些檔案、
+  技能需要的套件寫進哪個設定檔、怎麼驗證、有沒有費用），列完就直接做，不用等我回覆。需要我提供的東西
+  （金鑰、帳號、付款）或本守則沒授權的動作才先問我；我說「只裝不做」時才停。
+- 不留死碼；改名、搬檔後全專案搜一次舊名稱的殘留參照。
+- CLAUDE.md 每次對話都整份載入，控制在 200 行內：只跟某些檔案有關的細節放 `.claude/rules/`（開頭寫 `paths:`），
+  讀或改到那些檔案才載入。
+
+## 6. 選用：手機 PWA + GitHub Actions 類型的專案
+（新專案是同一種架構才需要這段，不是的話整段刪掉）
+- 前端每次改版都更新版本號（例如 `APP_VER`），手機上的舊頁面偵測到會自動重載。
+- iPhone 下載檔案用 `navigator.share({files:[f]})`，不要同時帶 `title`
+  （iOS 會只送出 title 文字、檔案被丟掉）；不支援再退回 `<a download>`。
+- 大檔上傳直接把 File 當 body 送（XHR 有進度條），不要先讀成 ArrayBuffer——1GB 在 iPhone 上必當。
+- 版面：一個分頁盡量一張卡；說明收進 `<details>`；選項多用下拉，不用一排排按鈕。
+- GitHub Actions：
+  - 長工作每做完一個就存進度，不要整批做完才存（被逾時砍掉會全部白做、無限重來）。
+  - 發佈結果的步驟加 `if: always()`。
+  - 設時間預算，估不下就留到下一輪。
+  - 「抓下來」和「處理成功」分兩段記：成功才標記完成，失敗的下一輪自動重試。
+  - 預設 shell 是 `bash -e -o pipefail`：`tee` 到的資料夾要先 `mkdir -p`。
+- 大檔暫存用 GitHub Release 附件（單檔上限 2 GiB、不進 git 歷史），repo 只放小標記檔觸發工作流。
+
+## 7. 本專案資訊
+- 用途：「接力剪」——與 Editkin 相容（非官方）的手機剪輯工具：電腦存的 `.editkin.json` 在 iPhone 上改字幕、切片段，
+  存成新檔帶回電腦用 Editkin 輸出。研究與計畫在 `docs/`（PROJECT_AUDIT、COMPATIBILITY、ARCHITECTURE、IMPLEMENTATION_PLAN）。
+- 主要檔案：
+  - `packages/project-adapter/`：讀檔、判斷版本、盤點未知欄位（`known.ts` 是 Editkin 0.15 的欄位清單）、規則檢查、照原檔排版寫回。
+  - `packages/editor-core/`：剪輯指令（名稱刻意對齊 Editkin 的 `EditorCommand`，方便對照與將來交給 Editkin MCP 重播）、復原／重做、存出。
+  - `apps/web/`：手機 PWA（本機模式，不連任何伺服器）；E2E 在 `apps/web/e2e/`（`npm run e2e`）。
+  - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
+  - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
+  - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。
+- 需要的 Secrets：目前無。Phase 1 起 Supabase URL／anon key 放 Actions Variables（anon key 本來就公開，安全靠 RLS）；
+  `service_role` 與 R2 金鑰只放伺服器端，絕不進前端。
+- 部署在哪：https://xin7355-collab.github.io/cut/（`Deploy web page` 工作流，push main 時跑）；`CI Quality Gate` 跑型別、單元、資料庫、E2E。
+- 特別注意：
+  - Editkin 0.16 起閉源，EULA 禁止反組譯、禁止用它的程式或內建素材做競爭軟體：格式資訊只能來自 0.15 GPL 原始碼、
+    官方 Release Notes、使用者自己的專案檔。不要把 Editkin 的程式碼複製進來（本 repo 是 MIT）；名稱、圖示用自己的。
+  - 原檔永遠不覆蓋；不認得的欄位原封保留；改完只擋「新出現的錯誤」。
+  - 和 Editkin 0.34 的相容性還沒實測：介面與文件都不能宣稱已整合（實測步驟在 `docs/COMPATIBILITY.md` §6）。
+  - 改剪輯規則要補單元測試；改 `apps/web` 的行為要補 E2E。

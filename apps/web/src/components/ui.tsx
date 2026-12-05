@@ -1,0 +1,79 @@
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+
+type Tone = "primary" | "neutral" | "danger" | "ghost";
+
+const TONES: Record<Tone, string> = {
+  primary: "bg-amber-500 text-slate-950 active:bg-amber-400 disabled:bg-slate-700 disabled:text-slate-400",
+  neutral: "bg-slate-800 text-slate-100 active:bg-slate-700 disabled:text-slate-500",
+  danger: "bg-rose-900/70 text-rose-100 active:bg-rose-800 disabled:bg-slate-800 disabled:text-slate-500",
+  ghost: "bg-transparent text-slate-300 active:bg-slate-800 disabled:text-slate-600",
+};
+
+export function Button({ tone = "neutral", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone }) {
+  return (
+    <button
+      type="button"
+      className={`min-h-11 rounded-xl px-3 text-[15px] font-medium transition-colors disabled:cursor-not-allowed ${TONES[tone]} ${className}`}
+      {...props}
+    />
+  );
+}
+
+export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <section className={`rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-lg ${className}`}>{children}</section>;
+}
+
+export function Help({ summary, children }: { summary: string; children: ReactNode }) {
+  return (
+    <details className="group rounded-xl bg-slate-800/50 px-3 py-2 text-sm text-slate-300">
+      <summary className="cursor-pointer list-none py-1 font-medium text-slate-200 marker:hidden">
+        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+        {summary}
+      </summary>
+      <div className="space-y-2 pt-2 leading-relaxed">{children}</div>
+    </details>
+  );
+}
+
+export function Stat({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="rounded-xl bg-slate-800/60 px-3 py-2">
+      <div className="text-xs text-slate-400">{label}</div>
+      <div className="font-medium text-slate-100">{value}</div>
+    </div>
+  );
+}
+
+/**
+ * 原生 change 事件：range 放開手指、color 選色器關閉時才觸發一次。
+ * React 的 onChange 其實是 input 事件，拖一下就會觸發幾十次，每次都變成一筆復原紀錄。
+ */
+export function useNativeChange<T extends HTMLInputElement | HTMLSelectElement>(handler: (value: string) => void) {
+  const ref = useRef<T>(null);
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const listener = () => latest.current(element.value);
+    element.addEventListener("change", listener);
+    return () => element.removeEventListener("change", listener);
+  }, []);
+  return ref;
+}
+
+export function Icon({ name, className = "h-6 w-6" }: { name: "folder" | "timeline" | "caption" | "share" | "undo" | "redo"; className?: string }) {
+  const paths: Record<typeof name, ReactNode> = {
+    folder: <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h9A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" />,
+    timeline: <><rect x="3" y="5" width="11" height="4" rx="1" /><rect x="8" y="11" width="13" height="4" rx="1" /><rect x="3" y="17" width="8" height="3" rx="1" /><path d="M12 3v18" /></>,
+    caption: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 13h4M13 13h4M7 16h7" /></>,
+    share: <><path d="M12 3v12M8 7l4-4 4 4" /><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" /></>,
+    undo: <><path d="M9 14 4 9l5-5" /><path d="M4 9h11a5 5 0 0 1 0 10h-3" /></>,
+    redo: <><path d="m15 14 5-5-5-5" /><path d="M20 9H9a5 5 0 0 0 0 10h3" /></>,
+  };
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      {paths[name]}
+    </svg>
+  );
+}

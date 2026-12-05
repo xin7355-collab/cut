@@ -1,0 +1,339 @@
+{
+  "schemaVersion": 8,
+  "revision": 3,
+  "id": "project-進階效果",
+  "name": "進階效果",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "editorialProfile": "travel",
+  "colorManagement": {
+    "mode": "rec709",
+    "workingSpace": "ACEScct",
+    "outputTransform": "rec709_sdr",
+    "configId": "studio-config-v4.0.0_aces-v2.0_ocio-v2.5"
+  },
+  "assets": [
+    {
+      "id": "asset-main",
+      "name": "main.mp4",
+      "kind": "video",
+      "uri": "/Users/editor/main.mp4",
+      "duration": 30,
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": "asset-logo",
+      "name": "logo.png",
+      "kind": "image",
+      "uri": "/Users/editor/logo.png",
+      "duration": 30,
+      "width": 512,
+      "height": 512
+    }
+  ],
+  "compositions": [],
+  "tracks": [
+    {
+      "id": "video-main",
+      "name": "主畫面",
+      "kind": "video",
+      "locked": false,
+      "muted": false,
+      "clips": [
+        {
+          "id": "clip-plain",
+          "assetId": "asset-main",
+          "trackId": "video-main",
+          "timelineStart": 0,
+          "sourceStart": 0,
+          "duration": 4,
+          "volume": 1,
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "rotation": 0,
+            "opacity": 1
+          },
+          "color": {
+            "brightness": 0,
+            "contrast": 1,
+            "saturation": 1,
+            "hue": 0,
+            "exposure": 0,
+            "temperature": 0,
+            "tint": 0,
+            "whiteBalanceRed": 0,
+            "whiteBalanceGreen": 0,
+            "whiteBalanceBlue": 0,
+            "pivot": 0.5,
+            "shadows": 0,
+            "highlights": 0,
+            "blacks": 0,
+            "whites": 0
+          },
+          "keyframes": [],
+          "layer": {
+            "enabled": true,
+            "blendMode": "normal",
+            "role": "content"
+          },
+          "expressions": {}
+        },
+        {
+          "id": "clip-animated",
+          "assetId": "asset-main",
+          "trackId": "video-main",
+          "timelineStart": 4,
+          "sourceStart": 4,
+          "duration": 6,
+          "volume": 1,
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "rotation": 0,
+            "opacity": 1
+          },
+          "color": {
+            "brightness": 0,
+            "contrast": 1,
+            "saturation": 1,
+            "hue": 0,
+            "exposure": 0,
+            "temperature": 0,
+            "tint": 0,
+            "whiteBalanceRed": 0,
+            "whiteBalanceGreen": 0,
+            "whiteBalanceBlue": 0,
+            "pivot": 0.5,
+            "shadows": 0,
+            "highlights": 0,
+            "blacks": 0,
+            "whites": 0
+          },
+          "keyframes": [
+            {
+              "id": "kf-1",
+              "time": 0,
+              "transform": {
+                "x": 0,
+                "y": 0,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1
+              },
+              "color": {
+                "brightness": 0,
+                "contrast": 1,
+                "saturation": 1,
+                "hue": 0,
+                "exposure": 0,
+                "temperature": 0,
+                "tint": 0,
+                "whiteBalanceRed": 0,
+                "whiteBalanceGreen": 0,
+                "whiteBalanceBlue": 0,
+                "pivot": 0.5,
+                "shadows": 0,
+                "highlights": 0,
+                "blacks": 0,
+                "whites": 0
+              },
+              "easing": "linear"
+            },
+            {
+              "id": "kf-2",
+              "time": 2,
+              "transform": {
+                "x": 0,
+                "y": 0,
+                "scale": 1.2,
+                "rotation": 0,
+                "opacity": 1
+              },
+              "color": {
+                "brightness": 0,
+                "contrast": 1,
+                "saturation": 1,
+                "hue": 0,
+                "exposure": 0,
+                "temperature": 0,
+                "tint": 0,
+                "whiteBalanceRed": 0,
+                "whiteBalanceGreen": 0,
+                "whiteBalanceBlue": 0,
+                "pivot": 0.5,
+                "shadows": 0,
+                "highlights": 0,
+                "blacks": 0,
+                "whites": 0
+              },
+              "easing": "ease_out"
+            }
+          ],
+          "layer": {
+            "enabled": true,
+            "blendMode": "normal",
+            "role": "content"
+          },
+          "expressions": {}
+        }
+      ]
+    },
+    {
+      "id": "video-overlay",
+      "name": "疊加",
+      "kind": "video",
+      "locked": false,
+      "muted": false,
+      "clips": [
+        {
+          "id": "clip-logo",
+          "assetId": "asset-logo",
+          "trackId": "video-overlay",
+          "timelineStart": 1,
+          "sourceStart": 0,
+          "duration": 3,
+          "volume": 1,
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "rotation": 0,
+            "opacity": 1
+          },
+          "color": {
+            "brightness": 0,
+            "contrast": 1,
+            "saturation": 1,
+            "hue": 0,
+            "exposure": 0,
+            "temperature": 0,
+            "tint": 0,
+            "whiteBalanceRed": 0,
+            "whiteBalanceGreen": 0,
+            "whiteBalanceBlue": 0,
+            "pivot": 0.5,
+            "shadows": 0,
+            "highlights": 0,
+            "blacks": 0,
+            "whites": 0
+          },
+          "keyframes": [],
+          "layer": {
+            "enabled": true,
+            "blendMode": "normal",
+            "role": "content",
+            "parentClipId": "clip-plain"
+          },
+          "expressions": {}
+        }
+      ]
+    },
+    {
+      "id": "video-locked",
+      "name": "鎖定軌",
+      "kind": "video",
+      "locked": true,
+      "muted": false,
+      "clips": [
+        {
+          "id": "clip-locked",
+          "assetId": "asset-main",
+          "trackId": "video-locked",
+          "timelineStart": 0,
+          "sourceStart": 6.666666666666667,
+          "duration": 2,
+          "volume": 1,
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "rotation": 0,
+            "opacity": 1
+          },
+          "color": {
+            "brightness": 0,
+            "contrast": 1,
+            "saturation": 1,
+            "hue": 0,
+            "exposure": 0,
+            "temperature": 0,
+            "tint": 0,
+            "whiteBalanceRed": 0,
+            "whiteBalanceGreen": 0,
+            "whiteBalanceBlue": 0,
+            "pivot": 0.5,
+            "shadows": 0,
+            "highlights": 0,
+            "blacks": 0,
+            "whites": 0
+          },
+          "keyframes": [],
+          "layer": {
+            "enabled": true,
+            "blendMode": "normal",
+            "role": "content"
+          },
+          "expressions": {}
+        }
+      ]
+    },
+    {
+      "id": "audio-main",
+      "name": "聲音",
+      "kind": "audio",
+      "locked": false,
+      "muted": false,
+      "clips": []
+    },
+    {
+      "id": "caption-main",
+      "name": "字幕",
+      "kind": "caption",
+      "locked": false,
+      "muted": false,
+      "clips": []
+    }
+  ],
+  "captions": [
+    {
+      "id": "caption-x",
+      "text": "進階效果示範",
+      "start": 0,
+      "duration": 2
+    }
+  ],
+  "captionStyle": {
+    "presetId": "clean_caption",
+    "fontFamily": "Noto Sans TC",
+    "fontSize": 54,
+    "color": "#FFFFFF",
+    "outlineColor": "#000000",
+    "outlineWidth": 4,
+    "alignment": 2,
+    "marginV": 72,
+    "bold": true,
+    "italic": false,
+    "shadow": 1,
+    "backgroundColor": "#00000000",
+    "letterSpacing": 0,
+    "translationFontFamily": "Noto Sans TC",
+    "translationFontSize": 36,
+    "translationColor": "#DCE8FF",
+    "translationBold": true,
+    "translationItalic": false
+  },
+  "motionTracks": [],
+  "motionGraphics": [],
+  "director": {
+    "schema": "editkin.director-console/v1",
+    "reviewState": "draft",
+    "markers": [],
+    "updatedAt": "2026-12-04T09:30:00.000Z"
+  },
+  "updatedAt": "2026-12-04T09:30:00.000Z"
+}

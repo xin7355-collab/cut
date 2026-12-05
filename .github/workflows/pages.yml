@@ -1,0 +1,85 @@
+name: Deploy web page
+
+'on':
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 連續推送時只保留最後一次部署；進行中的部署不中斷，避免網站停在半套狀態。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      enabled: ${{ steps.pages.outputs.enabled }}
+    steps:
+      # 「還沒開 Pages」是還沒設定，不是壞掉：只留提示、跳過部署，不讓工作流變紅燈。
+      - name: Check GitHub Pages is enabled
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages 尚未開啟，略過部署。到 https://github.com/${GITHUB_REPOSITORY}/settings/pages 把 Source 設為 GitHub Actions。"
+          fi
+
+      # 這個工作流有 pages／id-token 權限，但不 git push：不把 token 留在 .git/config。
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Test before deploy
+        run: |
+          npm run typecheck
+          npm test
+
+      # 版本號帶 commit 與執行編號：手動重新部署時 commit 不變，也要讓手機上的舊頁面換新。
+      - name: Build
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}/
+        run: |
+          APP_VERSION="$(node -p "require('./apps/web/package.json').version")+${GITHUB_SHA::7}.${GITHUB_RUN_NUMBER}" npm run build
+          grep -q 'noindex, nofollow' apps/web/dist/index.html
+          test -f apps/web/dist/sw.js
+          test -f apps/web/dist/manifest.webmanifest
+
+      - name: Upload artifact
+        if: steps.pages.outputs.enabled == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/dist
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

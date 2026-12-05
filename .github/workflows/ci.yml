@@ -1,0 +1,110 @@
+name: CI Quality Gate
+
+'on':
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一個分支連續推送時只跑最新的一次，省排隊時間。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 型別檢查、單元測試、建置
+    # 釘 24.04：ubuntu-latest 換新版時，鎖定版本的 Playwright 可能還不支援，E2E 會裝不了瀏覽器。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      # --ignore-scripts：不執行套件自帶的安裝腳本（供應鏈攻擊最常見的入口）。
+      # 鎖檔裡只有 esbuild（平台執行檔已由 @esbuild/* 套件提供）與 macOS 專用的 fsevents 有安裝腳本。
+      - name: Install dependencies (lockfile only)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Built page must stay out of search engines
+        run: grep -q 'noindex, nofollow' apps/web/dist/index.html
+
+  db:
+    name: 資料庫（權限、編輯鎖、版本衝突、併發）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # runner 映像檔通常已內建 PostgreSQL；沒有才安裝。測試只開暫時的資料庫，不連任何正式環境、不需要金鑰。
+      - name: Ensure PostgreSQL binaries
+        run: |
+          if ! ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1; then
+            sudo apt-get update -q && sudo apt-get install -y -q postgresql
+          fi
+
+      - name: Run database tests on a throwaway PostgreSQL
+        run: bash supabase/tests/run.sh
+
+  e2e:
+    name: 手機網頁 E2E（Playwright，iPhone 尺寸）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: .
+
+      - name: Install Chromium (version pinned by package-lock.json)
+        run: npx playwright install --with-deps chromium
+
+      # 預設不錄 trace（很吃 CPU）；要除錯時在本機用 --trace on 重跑那一個測試。
+      - name: Run E2E tests
+        run: npx playwright test --trace off
+
+      - name: Upload report (only when failed)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 7

@@ -1,0 +1,262 @@
+# 系統架構
+
+標示方式同 [PROJECT_AUDIT.md](PROJECT_AUDIT.md)：【已確認】【尚待驗證】【無法取得】【建議替代方案】。
+
+## 1. 核心原則
+
+- 手機只改「專案檔」（一份 JSON 文字），不碰影片。影片永遠在電腦上由 Editkin 輸出。
+- 直接修改 Editkin 原生的專案檔，不轉成另一種格式再轉回來（理由見 §5 的 D2）。
+- 原檔永遠不覆蓋。每次交回電腦都是新檔，或雲端的新版本。
+- 看不懂就不改。不認得的欄位原封保留；會被它影響的動作直接擋下。
+
+## 2. 資料怎麼流動
+
+### 現在：本機模式（不需要帳號）
+
+1. 電腦：Editkin 存檔 → `.editkin.json`。
+2. 用 iCloud 雲碟、AirDrop 或通訊軟體，把檔案傳到 iPhone。
+3. iPhone：接力剪讀檔。資料只存在手機（IndexedDB），不上傳。
+4. iPhone：剪輯。每個動作都可以復原；重新整理或關掉 App 也能接著改。
+5. iPhone：「匯出」存成新檔：「名稱（接力 年月日-時分）.editkin.json」。
+6. 把新檔傳回電腦，用 Editkin 打開、輸出 MP4。
+
+### 之後：雲端模式（Phase 1～6，資料庫已寫好）
+
+1. 電腦端把專案檔上傳成第 1 版（`create_project`）。
+2. 手機登入 → 專案列表 → 取得編輯鎖（`acquire_editor_lock`）。拿不到就進唯讀模式。
+3. 手機剪輯，同時做兩件事：
+   - 停手 2 秒就存進 IndexedDB；
+   - 每 30 秒延長一次鎖（`heartbeat_editor_lock`）。
+4. 手機存版（`save_version`），要帶「我是根據第幾版改的」。
+   - 雲端已經有更新的版本 → 回 `VERSION_CONFLICT`，一個字都不寫，不覆蓋。
+5. 手機釋放編輯鎖（`release_editor_lock`）。
+6. 電腦端取最新版，二擇一：
+   - 寫成新檔，放在原檔旁邊；
+   - 或用「指令重播」交給 Editkin 自己套用（[COMPATIBILITY.md](COMPATIBILITY.md) §2-B）。
+7. 電腦用 Editkin 輸出 MP4。
+
+## 3. 模組
+
+| 路徑 | 負責什麼 |
+|---|---|
+| `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回 |
+| `packages/editor-core` | 11 種剪輯動作（名稱對齊 Editkin）、復原／重做、準備存出 |
+| `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
+| `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
+| `supabase/tests` | 在暫時的 PostgreSQL 上測權限、鎖、衝突、併發 |
+| `tools/editkin-oracle` | 和 Editkin 0.15 的真程式對照 |
+| `tools/fixtures` | 產生測試用的範例專案（全部是自製的假資料） |
+
+兩個 `packages/` 沒有任何外部相依。將來電腦端（Node）直接共用同一套程式，不會有兩份規則。
+
+### 規格 §7.3 的 Adapter 介面對照
+
+| 規格 | 本專案 |
+|---|---|
+| `detectFormat` | `parseEditkinText`：檢查大小、JSON、必要欄位，判定版本 |
+| `importProject` → `NormalizedProject` | 不轉換。`buildView` 產生畫面用的唯讀檢視（見 D2） |
+| `exportProject(project, targetVersion)` | `prepareExport` + `serializeEditkin`。只寫回原本的版本，不做版本轉換 |
+| `validateProject` | `validateEditable` + `newErrors`：只擋「改完才出現的錯誤」 |
+| `getCapabilities` | `editabilityOf`（整份）、`analyzeClip`（每個片段能做哪些動作） |
+
+## 4. 資料庫（Phase 1，已寫好、未部署）
+
+檔案：`supabase/migrations/20261205000000_relay_foundation.sql`
+
+### 資料表
+
+| 表 | 內容 |
+|---|---|
+| `projects` | 專案：擁有者、名稱、目前版本號、回收桶時間 |
+| `project_versions` | 每一版的**原文**、sha256、大小、來源（電腦／手機／還原）、根據哪一版 |
+| `editor_locks` | 每個專案最多一把編輯鎖：誰、哪個工作階段、何時到期 |
+
+- App 對三張表都只能「讀自己的」（RLS）。
+- 寫入一律走下面的函式，不能直接改表。
+
+### 函式（App 透過 Supabase 的 RPC 呼叫）
+
+| 函式 | 做什麼 |
+|---|---|
+| `create_project` | 上傳專案檔成為第 1 版 |
+| `acquire_editor_lock` | 取得編輯鎖（90 秒）；被占用時回傳是哪台裝置拿著 |
+| `heartbeat_editor_lock` | 延長鎖 |
+| `release_editor_lock` | 釋放鎖 |
+| `save_version` | 存新版：檢查鎖與版本號、同內容不重複存、斷線重送不會存兩次 |
+| `trash_project`／`restore_project` | 丟進回收桶／從回收桶還原 |
+| `purge_project` | 永久刪除（只能刪回收桶裡的） |
+
+- 鎖與版本號在**同一個交易**裡檢查，並先鎖住專案那一列（`for update`）。
+  - 測試：12 台同時用同一版存檔，剛好 1 台成功、11 台收到衝突。
+  - 拿掉 `for update` 時，這個測試會失敗。
+- 「還原到某一版」＝ 把舊版內容存成新的一版（`save_version`，來源填 `restore`），不改寫歷史。
+  - Phase 5 再加伺服器端的 `restore_version`，手機就不必先下載、再上傳整份內容。
+
+### 錯誤代碼（使用者看得到「可以怎麼做」）
+
+PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`，說明使用者可以怎麼做。
+
+| 代碼 | HTTP | 意思 | 使用者該做什麼 |
+|---|---|---|---|
+| `NOT_SIGNED_IN` | 401 | 沒登入 | 重新登入 |
+| `INVALID_INPUT` | 400 | 參數錯 | 更新 App |
+| `NOT_FOUND` | 404 | 專案不存在或不是你的 | 重新整理列表 |
+| `VERSION_CONFLICT` | 409 | 雲端已有更新的版本 | 載入雲端版；自己的修改另存一份 |
+| `NOT_IN_TRASH` | 409 | 只能永久刪除回收桶裡的專案 | 先丟進回收桶 |
+| `PROJECT_TRASHED` | 410 | 專案在回收桶 | 先還原 |
+| `BODY_TOO_LARGE` | 413 | 超過 64 MiB | 確認選的是專案檔 |
+| `INVALID_BODY` | 422 | 不是 JSON 物件 | 確認選的是專案檔 |
+| `LOCK_LOST` | 423 | 編輯鎖過期且被別台拿走 | 重新取得鎖；先載入新版 |
+| `QUOTA_EXCEEDED` | 507 | 超過個人容量 | 清回收桶或刪舊專案 |
+
+規格 §6.4 的代碼對照：
+
+- `UNAUTHORIZED` 對應 `NOT_SIGNED_IN`。
+- `FORBIDDEN` 和 `PROJECT_NOT_FOUND` 合併成 `NOT_FOUND`，刻意不讓別人知道某個專案「存在但不是你的」。
+- `LOCKED_BY_OTHER_DEVICE` 不是錯誤：`acquire_editor_lock` 回傳 `acquired = false` 和拿鎖的裝置名稱。
+- `ASSET_NOT_READY`、`HASH_MISMATCH`、`STORAGE_UNAVAILABLE` 屬於素材，Phase 2 再加。
+
+### 容量與保留政策
+
+- 每個專案永遠保留：
+  - 第 1 版；
+  - 目前版本；
+  - 30 天內從電腦上傳的版本。
+- 其他版本只留最近 50 版，而且合計不超過 128 MiB。
+- 每位使用者的原文合計上限 300 MiB，超過就拒存（`QUOTA_EXCEEDED`）。
+  - 原因：Supabase 免費資料庫只有 500 MB，滿了整個資料庫會變唯讀。
+- 實際佔用會比較小：PostgreSQL 會自動壓縮大段文字（TOAST），JSON 通常壓得很小。
+  - 300 MiB 是用「未壓縮大小」算的，是保守值。
+- 【尚待驗證】真實 v0.34 專案檔有多大。如果每份動輒數 MB，版本原文應該改放 R2（10 GB 免費），資料庫只留索引。
+- 回收桶滿 30 天自動永久刪除。部署時要排程（[Supabase Cron](https://supabase.com/docs/guides/cron/install)）：
+
+  ```sql
+  create extension if not exists pg_cron with schema pg_catalog;
+  select cron.schedule('cut-purge-trash', '23 3 * * *', $$select private.purge_trashed_projects()$$);
+  ```
+
+## 5. 和規格不同的決定（CTO 判斷）
+
+### D1：版本內容存「原文」，不存 jsonb
+
+- jsonb 會重排欄位、去掉重複鍵、改寫數字格式。這會破壞兩件事：
+  - 檔案「逐位元組不變」；
+  - 未知欄位的順序與寫法。
+- 也省下手機和伺服器解析 64 MiB JSON 的成本。
+- 代價：沒辦法在資料庫裡查詢專案內部的欄位。需要的摘要（名稱、版本號、Editkin revision）在存檔時另外抽出來存。
+
+### D2：直接修改原生格式，不轉成規格 §7.1 的「共用專案資料格式」
+
+- 規格 §7.1 的格式用整數影格和自訂欄位。Editkin 實際用浮點秒，還有幾十種我們不認得的欄位。
+- 轉過去再轉回來，必定會漂移：
+  - 23.976 fps 的秒數換算有誤差；
+  - 不認得的欄位放不進新格式。
+- 所以只在畫面上產生「唯讀檢視」，真正的修改直接作用在原生文件上，只改必要的路徑。
+- 規格 §7.1 視為示意，不照做。
+
+### D3：資料表先只做 3 張
+
+規格列了 projects、versions、devices、members、assets、sync_events 等表。
+
+- `devices`：用「工作階段 id ＋ 裝置名稱」代替，不需要先註冊裝置。
+- `project_members`：你是唯一使用者，先不做；要多人時再加。
+- `assets`：Phase 2 和 R2 一起設計。
+- `sync_events`：版本表本身就是同步紀錄。
+
+### D4：用資料庫函式（RPC）代替自己寫 REST API
+
+- 規格 §6 要 `/api/v1/...` 的 REST ＋ Edge Functions。
+- 改用 Supabase 自動提供的 RPC，好處有三個：
+  - 鎖和版本檢查在同一個資料庫交易裡完成，不會有「兩台都以為沒人鎖」的空隙；
+  - 少一層要維護、要計費的伺服器；
+  - 權限由資料庫統一把關。
+- Edge Functions 只留給「R2 上傳網址簽名」：R2 金鑰不能放前端。
+
+### D5：單一編輯鎖 ＋ 版本號，不做即時多人協作
+
+- 和規格 §8.1 相同。
+- 鎖 90 秒、每 30 秒延長、逾時可被別台接手。
+- 鎖被接手後，原本那台存檔會收到 `LOCK_LOST`，不會蓋掉。
+
+### D6：電腦端先不做「需要安裝的同步程式」
+
+規格 §10 要 Node.js 的桌面同步代理。
+
+- 問題一：Windows 安裝檔沒有程式碼簽章時，SmartScreen 會擋。Editkin 自己的安裝檔也沒簽章（Release Notes）。
+- 問題二：你沒有電腦開發環境，難以維護一支常駐程式。
+- 建議順序：
+  1. 檔案接力（現在可用）。
+  2. 【建議替代方案】同一個網頁 App 在電腦的 Chrome／Edge 開啟，用瀏覽器的資料夾存取功能（File System Access API）直接讀寫工作資料夾。免安裝、免簽章。【尚待驗證】Safari 和 Firefox 目前不支援選資料夾，實作前再查一次 MDN 相容表。
+  3. 指令重播：交給 Editkin 的 MCP（[COMPATIBILITY.md](COMPATIBILITY.md) §2-B）。
+  4. 以上都不行，才做 Node.js 同步程式。
+
+### D7：手機網頁先只有本機模式
+
+- 雲端模式需要你的 Supabase 帳號（和之後的 Cloudflare 帳號）。
+- 本機模式先讓你現在就能用。
+- 雲端模式上線後，本機模式保留為備案（例如 Supabase 被暫停時）。
+
+### D8：手機上沒有影片預覽
+
+- 素材在電腦裡，專案檔裡只有路徑。
+- Editkin 的代理檔在它自己的快取裡，格式沒公開。
+- Phase 2 由電腦端另做低解析代理檔上傳 R2，手機才有畫面。
+
+## 6. 安全
+
+- 前端不放任何密鑰。
+  - 雲端模式的前端只會有 Supabase 的 anon key。它本來就設計成公開，安全靠 RLS。
+  - R2 金鑰只放在 Edge Function 的環境變數。
+- 資料庫：
+  - 三張表都開 RLS，只能讀自己的；
+  - 寫入只能走函式，函式都設 `search_path = ''`，防止被換掉同名物件；
+  - 函式只開放給已登入的使用者，`anon` 和 `public` 都收回了執行權限。
+- 網頁：
+  - 加 `noindex, nofollow`；
+  - 本機模式不連任何外部伺服器。
+- CI：
+  - 安裝套件時不執行套件自帶的腳本（`--ignore-scripts`）；
+  - checkout 不保留 token；
+  - 工作流程權限只有讀取。
+- 格式報告只有欄位名稱、型別、數量，**不含**字幕、檔名、路徑或數值。有 E2E 測試確認。
+
+## 7. 低資源防禦準則對照
+
+| 準則 | 做法 |
+|---|---|
+| 記憶體（OOM） | 讀檔前先看大小，超過 64 MiB 不讀；用字元數先擋，不額外複製大字串；復原紀錄用結構共享（100 步只多存改到的路徑） |
+| 資料庫併發 | PostgreSQL 交易內 `for update`；斷線重送冪等（同一版內容、同作者不會存兩次）；衝突回明確代碼 |
+| API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試 |
+| 金鑰 | 不進前端、不進 repo；放 Supabase／GitHub Secrets |
+| iPhone 儲存 | 7 天未使用會被清：提醒加到主畫面，並申請 `persist()`；以存出的檔或雲端版本為準 |
+
+## 8. 免費額度（2026-12 查證）
+
+### Supabase 免費方案
+
+| 項目 | 內容 |
+|---|---|
+| 資料庫容量 | 每個專案 500 MB |
+| 免費專案數 | 最多 2 個 |
+| 閒置暫停 | 一週沒有活動會被暫停 |
+| 恢復條件 | 資料庫 ≤ 1 GB 才能自行恢復 |
+
+- 對策：被暫停時，App 要顯示「雲端已暫停，到 Supabase 後台恢復」，本機模式照常可用。不用排程硬打 API 的方式規避暫停。
+- 出處：
+  - [Pricing](https://supabase.com/pricing)
+  - [Database size](https://supabase.com/docs/guides/platform/database-size)
+  - [Free project pausing](https://supabase.com/kb/faqs/platform/free-project-pausing)
+  - [Billing](https://supabase.com/docs/guides/platform/billing-on-supabase)
+  - [0.5 GB per project](https://supabase.com/changelog/33121-relaxing-database-size-limit-on-free-plan-0-5-gb-database-size-per-project)
+
+### Cloudflare R2
+
+| 項目 | 免費額度 | 超過後 |
+|---|---|---|
+| 標準儲存 | 每月 10 GB | 每 GB 每月 US$0.015 |
+| Class A 操作（寫入類） | 每月 100 萬次 | 每百萬次 US$4.50 |
+| Class B 操作（讀取類） | 每月 1000 萬次 | 每百萬次 US$0.36 |
+| 下載流量 | 免費 | 免費 |
+
+- 出處：[R2 pricing](https://developers.cloudflare.com/r2/pricing/)
+- 【尚待驗證】開通 R2 可能要先綁定付款方式。綁了就要設帳單通知，或預算上限。

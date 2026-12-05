@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { parseEditkinText } from "./format";
+import { buildView, fileNameFromUri } from "./view";
+import { alignTime, formatTimecode, toFrame } from "./time";
+import { fixtureText } from "./testing";
+
+function view(name: string) {
+  const result = parseEditkinText(fixtureText(name));
+  if (!result.ok) throw new Error(result.message);
+  return buildView(result.doc);
+}
+
+describe("buildView", () => {
+  it("澎湖專案：長度、軌道、字幕、可編輯", () => {
+    const project = view("penghu-trip.editkin.json");
+    expect(project.name).toBe("澎湖旅遊紀錄");
+    expect(project.duration).toBe(21);
+    expect(project.tracks.map((track) => track.clips.length)).toEqual([3, 1, 0]);
+    expect(project.captions.map((caption) => caption.text)).toEqual(["第一天抵達澎湖", "搭船出海去", "七美的夕陽", "明年見！"]);
+    expect(project.editable).toMatchObject({ timeline: true, captions: true, captionStyle: true });
+    expect(project.assetById.get("asset-beach")?.fileName).toBe("IMG_0001.MOV");
+  });
+
+  it("23.976fps 保留原始影格率", () => {
+    const project = view("vertical-23976.editkin.json");
+    expect(project.fps).toBe(24000 / 1001);
+    expect(toFrame(project.tracks[0]!.clips[1]!.start, project.fps)).toBe(241);
+    expect(project.assetById.get("asset-b")?.fileName).toBe("B 002.mp4");
+  });
+});
+
+describe("time", () => {
+  it("alignTime 與 Editkin 公式相同", () => {
+    expect(alignTime(1.0166, 30)).toBe(1);
+    expect(alignTime(1.02, 30)).toBe(31 / 30);
+    expect(alignTime(241 / (24000 / 1001), 24000 / 1001)).toBe(241 / (24000 / 1001));
+  });
+
+  it("timecode 顯示", () => {
+    expect(formatTimecode(0, 30)).toBe("00:00:00");
+    expect(formatTimecode(65.5, 30)).toBe("01:05:15");
+    expect(formatTimecode(3725, 30)).toBe("1:02:05:00");
+    const fps = 24000 / 1001;
+    expect(formatTimecode(24 / fps, fps)).toBe("00:01:00");
+    expect(formatTimecode(23 / fps, fps)).toBe("00:00:23");
+  });
+
+  it("檔名取法：Windows 路徑、POSIX、file URL", () => {
+    expect(fileNameFromUri("D:\\a\\b\\c.MOV")).toBe("c.MOV");
+    expect(fileNameFromUri("/x/y.mp4")).toBe("y.mp4");
+    expect(fileNameFromUri("file:///Volumes/A/B%20C.mp4")).toBe("B C.mp4");
+    expect(fileNameFromUri("plain.mp4")).toBe("plain.mp4");
+  });
+});
