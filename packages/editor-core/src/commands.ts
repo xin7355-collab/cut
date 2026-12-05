@@ -13,6 +13,12 @@ export interface CaptionPatch {
   translation?: { text: string; language: string } | null;
 }
 
+/** smart_cut_clip 要保留的一段：片段裡的秒數（0 = 片段開頭），不是時間軸、也不是素材的時間（Editkin 的 SmartCutKeepRange）。 */
+export interface KeepRange {
+  start: number;
+  end: number;
+}
+
 export interface CaptionStylePatch {
   fontFamily?: string;
   fontSize?: number;
@@ -38,6 +44,8 @@ export type EditCommand =
   | { type: "trim_clip_start"; clipId: string; seconds: number }
   | { type: "trim_clip_end"; clipId: string; seconds: number }
   | { type: "set_clip_volume"; clipId: string; volume: number }
+  /** 只留下 keepRanges，中間剪掉、後面往前補；segmentIds 第一個必須是原片段 id（Editkin 的規則），不給就自動產生。 */
+  | { type: "smart_cut_clip"; clipId: string; keepRanges: KeepRange[]; segmentIds?: string[] }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
   | { type: "delete_caption"; captionId: string }
@@ -52,6 +60,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   trim_clip_start: "修剪開頭",
   trim_clip_end: "修剪結尾",
   set_clip_volume: "調整音量",
+  smart_cut_clip: "剪掉不要的段落",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
   delete_caption: "刪除字幕",

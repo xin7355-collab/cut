@@ -2,7 +2,7 @@ import {
   alignTime, analyzeClip, asObjects, captionIsReferenced, editabilityOf, isFiniteNumber, isKnownKey, isObject, newErrors,
   validateEditable, type ClipAnalysis, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
-import { EditError, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type EditCommand } from "./commands";
+import { EditError, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type EditCommand, type KeepRange } from "./commands";
 
 /** Editkin 0.15 的時間容差（fastCommands.ts／timelineCommands.ts 的 EPSILON）。 */
 const EPSILON = 1e-6;
@@ -82,6 +82,7 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   trim_clip_start: "fast",
   trim_clip_end: "fast",
   set_clip_volume: "none",
+  smart_cut_clip: "full",
   add_caption: "none",
   update_caption: "none",
   delete_caption: "none",
@@ -106,6 +107,10 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
       return { doc: trimClip(doc, command.clipId, command.seconds, "end"), command };
     case "set_clip_volume":
       return { doc: setVolume(doc, command.clipId, command.volume), command };
+    case "smart_cut_clip": {
+      const segmentIds = command.segmentIds ?? command.keepRanges.map((_, index) => (index === 0 ? command.clipId : idFactory("clip")));
+      return { doc: smartCutClip(doc, command.clipId, command.keepRanges, segmentIds), command: { ...command, segmentIds } };
+    }
     case "add_caption": {
       const caption = { ...command.caption, id: command.caption.id ?? idFactory("caption") };
       return { doc: addCaption(doc, caption), command: { type: "add_caption", caption } };
@@ -419,6 +424,92 @@ function setVolume(doc: JsonObject, clipId: string, volume: number): JsonObject 
   if (!Number.isFinite(volume) || volume < 0 || volume > 2) throw new EditError("音量必須介於 0% 與 200%", "OUT_OF_RANGE");
   const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? { ...clip, volume } : candidate));
   return replaceTrackClips(doc, trackIndex, clips);
+}
+
+/**
+ * Editkin 0.15 smart_cut_clip（smartCut.ts）的語意，自己實作：只留 ranges（片段內的秒數），依序接在原位置，
+ * 剪掉的長度讓「所有軌道」上原片段之後的片段往前補，字幕照保留的部分重新對應時間（落在剪掉範圍的縮短，短於一格就刪掉）。
+ * 和 Editkin 一樣：同一段時間有其他片段（例如背景音樂）就不做——那些片段不會跟著剪，剪完會對不上畫面。
+ */
+function smartCutClip(doc: JsonObject, clipId: string, keepRanges: readonly KeepRange[], segmentIds: readonly string[]): JsonObject {
+  const { trackIndex, clip, fps, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canRetime);
+  // Editkin 會把原片段的轉場複製到每一小段（共用同一個物件），結果每一刀都有轉場：先擋下，介面會先移除轉場再剪。
+  if (isObject(clip.creative) && (isObject(clip.creative.transitionIn) || isObject(clip.creative.transitionOut))) {
+    throw new EditError("片段有轉場：先移除轉場再自動剪，不然每一刀都會有轉場。", "BLOCKED", "transitions");
+  }
+  if (hasUnknownTimedContainers(doc)) {
+    throw new EditError("這份新版專案有手機不認識的時間元素（例如第二條字幕軌），自動剪可能讓它們錯位。請在電腦上做。", "UNKNOWN_TIMED_CONTENT");
+  }
+  if (!editabilityOf(doc).captions) throw new EditError("這份專案的字幕只能檢視，自動剪會改到字幕時間，請在電腦上做。", "READ_ONLY");
+  if (!keepRanges.length || segmentIds.length !== keepRanges.length || segmentIds[0] !== clipId) {
+    throw new EditError("要保留的範圍和片段 id 對不起來");
+  }
+  if (new Set(segmentIds).size !== segmentIds.length || segmentIds.slice(1).some((id) => !id.trim() || clipIdExists(doc, id))) {
+    throw new EditError("新片段 id 重複或已經存在");
+  }
+  const tolerance = 0.5 / fps;
+  const duration = num(clip.duration);
+  const ranges = keepRanges.map((range) => ({ start: alignTime(range.start, fps), end: alignTime(range.end, fps) }));
+  ranges.forEach((range, index) => {
+    if (!Number.isFinite(range.start) || !Number.isFinite(range.end) || range.start < 0 || range.end <= range.start
+      || range.end > duration + tolerance || (index > 0 && range.start < ranges[index - 1]!.end - tolerance)) {
+      throw new EditError("要保留的範圍必須由前到後、互不重疊，而且在片段裡面", "OUT_OF_RANGE");
+    }
+  });
+  const clipStart = num(clip.timelineStart);
+  const clipEnd = clipStart + duration;
+  for (const other of asObjects(doc.tracks).flatMap((track) => asObjects(track.clips))) {
+    if (other.id !== clipId && startOf(other) < clipEnd - EPSILON && clipStart < endOf(other) - EPSILON) {
+      throw new EditError("同一段時間還有其他片段（例如背景音樂）：先移開它再自動剪，不然剪完會對不上畫面。", "OVERLAPPING_CLIPS");
+    }
+  }
+
+  const sourceStart = num(clip.sourceStart);
+  let cursor = clipStart;
+  const segments = ranges.map((range, index) => {
+    const segmentDuration = alignTime(range.end - range.start, fps);
+    // canRetime 已保證沒有關鍵影格、遮罩、表達式：每一段的畫面狀態就是片段本身的 transform／color（Editkin animatedClipState 同結果）。
+    const segment = clean({
+      ...clip,
+      id: segmentIds[index]!,
+      timelineStart: cursor,
+      sourceStart: alignTime(sourceStart + range.start, fps),
+      duration: segmentDuration,
+      transform: isObject(clip.transform) ? { ...clip.transform } : clip.transform,
+      color: isObject(clip.color) ? { ...clip.color } : clip.color,
+      keyframes: Array.isArray(clip.keyframes) ? [] : clip.keyframes,
+    });
+    cursor = alignTime(cursor + segmentDuration, fps);
+    return segment;
+  });
+  const removed = alignTime(duration - (cursor - clipStart), fps);
+  const kept = new Set(segmentIds);
+  const tracks = asObjects(doc.tracks).map((track, index) => {
+    const original = asObjects(track.clips);
+    let clips = index === trackIndex ? sortByStart([...original.filter((item) => item.id !== clipId), ...segments]) : original;
+    // Editkin 這裡用半格的容差、而且所有軌道都移（鎖定的也是），跟波紋刪除不同。
+    if (removed > 0) {
+      clips = mapIfChanged(clips, (item) => (!kept.has(item.id as string) && isFiniteNumber(item.timelineStart) && item.timelineStart >= clipEnd - tolerance
+        ? { ...item, timelineStart: alignTime(item.timelineStart - removed, fps) }
+        : item));
+    }
+    return clips === original ? track : { ...track, clips };
+  });
+
+  const keptBefore = (relative: number) => ranges.reduce((sum, range) => sum + Math.max(0, Math.min(relative, range.end) - range.start), 0);
+  const mapTime = (time: number) => {
+    if (time <= clipStart) return time;
+    if (time >= clipEnd) return alignTime(time - removed, fps);
+    return alignTime(clipStart + keptBefore(time - clipStart), fps);
+  };
+  const captions = sortCaptions(asObjects(doc.captions).flatMap((caption) => {
+    const start = mapTime(num(caption.start));
+    const end = mapTime(num(caption.start) + num(caption.duration));
+    const captionDuration = alignTime(end - start, fps);
+    return captionDuration >= 1 / fps ? [{ ...caption, start, duration: captionDuration }] : [];
+  }));
+  return { ...doc, tracks, captions };
 }
 
 // ───────────── 字幕 ─────────────

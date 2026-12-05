@@ -274,6 +274,21 @@ const SCENARIOS: Scenario[] = [
   { name: "移動造成重疊", base: "penghu-trip", commands: [{ type: "move_clip", clipId: "clip-sunset", timelineStart: 10 }], expect: "both-refuse" },
   { name: "在片段邊界分割", base: "penghu-trip", commands: [{ type: "split_clip", clipId: "clip-boat", at: 5, newClipId: "s-1" }], expect: "both-refuse" },
   { name: "空白字幕", base: "penghu-trip", commands: [{ type: "update_caption", captionId: "caption-1", patch: { text: " " } }], expect: "both-refuse" },
+  // 自動剪掉空白（smart_cut_clip）：手機專案第二支 clip-p4 在 4.2667～11.7667 秒，前後各有一支、字幕跨在剪掉的地方。
+  {
+    name: "自動剪空白：後面的片段與字幕往前補", base: "phone-made", commands: [
+      { type: "add_caption", caption: { id: "c-a", text: "剪掉前", start: 3, duration: 2 } },
+      { type: "add_caption", caption: { id: "c-b", text: "跨過剪掉的地方", start: 6, duration: 2 } },
+      { type: "add_caption", caption: { id: "c-c", text: "整句在剪掉的範圍", start: 6.9, duration: 0.3 } },
+      { type: "add_caption", caption: { id: "c-d", text: "後面那支", start: 12, duration: 1 } },
+      { type: "smart_cut_clip", clipId: "clip-p4", keepRanges: [{ start: 0.5, end: 2.01 }, { start: 3, end: 7 }], segmentIds: ["clip-p4", "cut-2"] },
+    ], expect: "same",
+  },
+  { name: "自動剪空白：只留中間一段（頭尾都剪）", base: "phone-made", commands: [{ type: "smart_cut_clip", clipId: "clip-p6", keepRanges: [{ start: 0.4, end: 2.5 }], segmentIds: ["clip-p6"] }], expect: "same" },
+  { name: "自動剪空白：同時段有背景音樂", base: "penghu-trip", commands: [{ type: "smart_cut_clip", clipId: "clip-boat", keepRanges: [{ start: 0, end: 1 }, { start: 2, end: 3 }], segmentIds: ["clip-boat", "cut-2"] }], expect: "both-refuse" },
+  { name: "自動剪空白：範圍超出片段", base: "phone-made", commands: [{ type: "smart_cut_clip", clipId: "clip-p2", keepRanges: [{ start: 1, end: 9 }], segmentIds: ["clip-p2"] }], expect: "both-refuse" },
+  { name: "自動剪空白：第一段 id 不是原片段", base: "phone-made", commands: [{ type: "smart_cut_clip", clipId: "clip-p2", keepRanges: [{ start: 1, end: 2 }], segmentIds: ["other"] }], expect: "both-refuse" },
+  { name: "自動剪空白：範圍重疊", base: "phone-made", commands: [{ type: "smart_cut_clip", clipId: "clip-p2", keepRanges: [{ start: 0, end: 2 }, { start: 1, end: 3 }], segmentIds: ["clip-p2", "cut-2"] }], expect: "both-refuse" },
   // Editkin 的 applyCommand 本身不檢查樣式值，是入口的指令檢查只收 1–9；這條確保對照一直走真實入口。
   { name: "字幕對齊值超出 1–9", base: "penghu-trip", commands: [{ type: "set_caption_style", patch: { alignment: 10 } }], expect: "both-refuse" },
 ];
@@ -372,6 +387,19 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
         { type: "delete_clip", clipId: `${id}-tail` },
       ],
     };
+  }
+
+  if (clips.length && roll < 0.74) {
+    // 自動剪掉空白：1～3 段要保留的範圍，偶爾故意給超出片段、負數、重複點或錯的 id，確認兩邊拒絕的情況一致。
+    const { clip } = pick(clips);
+    const clipId = clip.id as string;
+    const duration = clip.duration as number;
+    const point = () => pick([() => random() * duration, () => int(0, frames(duration)) / fps, () => duration + 0.3, () => -0.1, () => duration])();
+    const points = Array.from({ length: int(1, 3) * 2 }, point).sort((a, b) => a - b);
+    const keepRanges = [];
+    for (let index = 0; index < points.length; index += 2) keepRanges.push({ start: points[index]!, end: points[index + 1]! });
+    const segmentIds = keepRanges.map((_, index) => (index === 0 ? (random() < 0.95 ? clipId : `${id}-wrong`) : `${id}-keep-${index}`));
+    return { type: "smart_cut_clip", clipId, keepRanges, segmentIds };
   }
 
   const op = random();

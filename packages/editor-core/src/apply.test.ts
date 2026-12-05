@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  alignTime, asObjects, isObject, parseEditkinText, serializeEditkin, toFrame, validateEditable, type JsonObject,
+  alignTime, asObjects, createPhoneProject, isObject, parseEditkinText, serializeEditkin, toFrame, validateEditable, type JsonObject,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import { applyEdit, EditError, type EditCommand } from "./index";
@@ -299,6 +299,73 @@ describe("set_clip_volume", () => {
     for (const volume of [-0.1, 2.5, Number.NaN]) {
       expect(errorCode(() => edit(doc, { type: "set_clip_volume", clipId: "clip-music", volume }))).toBe("OUT_OF_RANGE");
     }
+  });
+});
+
+describe("smart_cut_clip（自動剪掉空白）", () => {
+  /** 三支影片接在主軌：a 0～4 秒、b 4～11 秒、c 11～14 秒（30 fps）。 */
+  function phone(): JsonObject {
+    let next = 0;
+    const doc = createPhoneProject([
+      { name: "a.MOV", duration: 4, width: 1920, height: 1080 },
+      { name: "b.MOV", duration: 7, width: 1920, height: 1080 },
+      { name: "c.MOV", duration: 3, width: 1920, height: 1080 },
+    ], { name: "測試", newId: () => `n${++next}` }).doc;
+    const captions = [
+      { id: "before", text: "前一支", start: 1, duration: 2 },
+      { id: "across", text: "跨過剪掉的地方", start: 5, duration: 3 },
+      { id: "gone", text: "整句被剪掉", start: 6.2, duration: 0.5 },
+      { id: "after", text: "後一支", start: 12, duration: 1 },
+    ];
+    return { ...doc, captions };
+  }
+  const B = "clip-n4";
+
+  it("只留要的範圍、依序接在原位置；後面的片段與字幕往前補，被剪掉的字幕縮短或刪掉；原文件不變", () => {
+    const doc = phone();
+    const before = JSON.stringify(doc);
+    // 片段內 0.5～2 秒、3～6 秒：剪掉開頭 0.5、中間 1、結尾 1，共 2.5 秒。
+    const { doc: next, command } = applyEdit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0.5, end: 2 }, { start: 3, end: 6 }] }, { idFactory: sequentialIds() });
+    expect(JSON.stringify(doc)).toBe(before);
+    expect(command).toMatchObject({ segmentIds: [B, "clip-test-1"] });
+    const segments = [clip(next, B), clip(next, "clip-test-1")];
+    expect(segments.map((item) => [item.timelineStart, item.sourceStart, item.duration])).toEqual([[4, 0.5, 1.5], [5.5, 3, 3]]);
+    expect(clip(next, "clip-n6").timelineStart).toBe(8.5);
+    expect(clipIds(next, "video-main")).toEqual(["clip-n2", B, "clip-test-1", "clip-n6"]);
+    const captions = asObjects(next.captions).map((item) => [item.id, item.start, item.duration]);
+    // across 原本 5～8 秒＝片段內 1～4 秒：保留 1～2、3～4，新時間 4.5～6.5。
+    expect(captions).toEqual([["before", 1, 2], ["across", 4.5, 2], ["after", 9.5, 1]]);
+    expect(errorsOf(next)).toEqual([]);
+  });
+
+  it("同一段時間有背景音樂、片段有轉場、範圍不合法、id 對不上時拒絕", () => {
+    const doc = phone();
+    const withMusic: JsonObject = {
+      ...doc,
+      assets: [...asObjects(doc.assets), { id: "music", name: "m.mp3", kind: "audio", uri: "m.mp3", duration: 30 }],
+      tracks: asObjects(doc.tracks).map((item) => (item.id === "audio-main"
+        ? { ...item, clips: [{ ...clip(doc, B), id: "music-clip", assetId: "music", trackId: "audio-main", timelineStart: 0, sourceStart: 0, duration: 14 }] }
+        : item)),
+    };
+    expect(errorCode(() => edit(withMusic, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0, end: 1 }] }))).toBe("OVERLAPPING_CLIPS");
+    const withTransition: JsonObject = {
+      ...doc,
+      tracks: asObjects(doc.tracks).map((item) => (item.id === "video-main"
+        ? { ...item, clips: asObjects(item.clips).map((candidate) => (candidate.id === B ? { ...candidate, creative: { effectPresetIds: [], transitionIn: { presetId: "luma_fade", duration: 0.5 } } } : candidate)) }
+        : item)),
+    };
+    expect(errorCode(() => edit(withTransition, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0, end: 1 }] }))).toBe("BLOCKED");
+    expect(errorCode(() => edit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 2, end: 1 }] }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0, end: 8 }] }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0, end: 2 }, { start: 1, end: 3 }] }))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [] }))).toBe("EDIT_REFUSED");
+    expect(errorCode(() => edit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0, end: 1 }], segmentIds: ["other"] }))).toBe("EDIT_REFUSED");
+    expect(errorCode(() => edit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0, end: 1 }, { start: 2, end: 3 }], segmentIds: [B, "clip-n2"] }))).toBe("EDIT_REFUSED");
+  });
+
+  it("新版專案有不認識的時間容器時拒絕（會跟著錯位）", () => {
+    const doc = { ...phone(), captionTracks: [{ id: "second", captions: [] }] };
+    expect(errorCode(() => edit(doc, { type: "smart_cut_clip", clipId: B, keepRanges: [{ start: 0, end: 1 }] }))).toBe("UNKNOWN_TIMED_CONTENT");
   });
 });
 
