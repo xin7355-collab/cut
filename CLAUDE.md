@@ -76,7 +76,8 @@
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。
 - 需要的 Secrets：目前無。Phase 1 起 Supabase URL／anon key 放 Actions Variables（anon key 本來就公開，安全靠 RLS）；
   `service_role` 與 R2 金鑰只放伺服器端，絕不進前端。
-- 部署在哪：https://xin7355-collab.github.io/cut/（`Deploy web page` 工作流，push main 時跑）；`CI Quality Gate` 跑型別、單元、資料庫、E2E。
+- 部署在哪：https://xin7355-collab.github.io/cut/（`Deploy web page` 工作流，push main 時跑；部署完自動等新版本號上線，
+  再對正式網址跑完整 E2E）；`CI Quality Gate` 跑型別、單元、資料庫、E2E。這個開發環境連不到 github.io，線上驗證看 Actions 結果。
 - 特別注意：
   - Editkin 0.16 起閉源，EULA 禁止反組譯、禁止用它的程式或內建素材做競爭軟體：格式資訊只能來自 0.15 GPL 原始碼、
     官方 Release Notes、使用者自己的專案檔。不要把 Editkin 的程式碼複製進來（本 repo 是 MIT）；名稱、圖示用自己的。
