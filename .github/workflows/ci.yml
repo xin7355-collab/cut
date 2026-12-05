@@ -101,7 +101,7 @@ jobs:
 
       - name: Upload report (only when failed)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: e2e-report
           path: |

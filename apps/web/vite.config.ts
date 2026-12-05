@@ -18,12 +18,19 @@ function gitSha(): string {
 // GitHub Pages 的網址是 /cut/；E2E 與本機預覽用同一個路徑，避免「本機好好的、上線後資源 404」。
 const base = process.env.BASE_PATH ?? "/cut/";
 const appVersion = process.env.APP_VERSION ?? `${pkg.version}+${gitSha()}`;
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" };
 
 export default defineConfig({
   base,
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
   build: { target: ["es2022", "safari16"], sourcemap: false },
   plugins: [
+    {
+      // 版本號也寫進 index.html：部署後的檢查用 curl 就能確認正式網址已經換成新版，
+      // 不會在 CDN 還給舊頁面時，就對舊版跑測試而誤判通過。
+      name: "app-version-meta",
+      transformIndexHtml: (html) => html.replace("%APP_VERSION%", appVersion.replace(/[&"<>]/g, (char) => HTML_ESCAPES[char] ?? char)),
+    },
     react(),
     tailwindcss(),
     VitePWA({

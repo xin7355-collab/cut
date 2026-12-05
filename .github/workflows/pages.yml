@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       enabled: ${{ steps.pages.outputs.enabled }}
+      version: ${{ steps.build.outputs.version }}
     steps:
       # 「還沒開 Pages」是還沒設定，不是壞掉：只留提示、跳過部署，不讓工作流變紅燈。
       - name: Check GitHub Pages is enabled
@@ -57,17 +58,21 @@ jobs:
 
       # 版本號帶 commit 與執行編號：手動重新部署時 commit 不變，也要讓手機上的舊頁面換新。
       - name: Build
+        id: build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
         run: |
-          APP_VERSION="$(node -p "require('./apps/web/package.json').version")+${GITHUB_SHA::7}.${GITHUB_RUN_NUMBER}" npm run build
+          APP_VERSION="$(node -p "require('./apps/web/package.json').version")+${GITHUB_SHA::7}.${GITHUB_RUN_NUMBER}"
+          APP_VERSION="$APP_VERSION" npm run build
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          grep -qF "content=\"$APP_VERSION\"" apps/web/dist/index.html
           grep -q 'noindex, nofollow' apps/web/dist/index.html
           test -f apps/web/dist/sw.js
           test -f apps/web/dist/manifest.webmanifest
 
       - name: Upload artifact
         if: steps.pages.outputs.enabled == 'true'
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: apps/web/dist
 
@@ -76,10 +81,74 @@ jobs:
     if: needs.build.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+
+  # 部署成功不代表網站能用：對正式網址跑一次完整的手機 E2E（模擬 iPhone 13）。
+  # 失敗＝真的壞掉，會紅燈；網址、版本號都來自前面的工作，不經過任何使用者輸入。
+  smoke:
+    name: 上線後檢查正式網址（iPhone 尺寸）
+    needs: [build, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: .
+
+      - name: Install Chromium (version pinned by package-lock.json)
+        run: npx playwright install --with-deps chromium
+
+      # CDN 可能還回舊頁面幾十秒：等 index.html 的版本號變成這次的，才開始測（帶不同參數避開快取）。
+      - name: Wait until the new version is live
+        env:
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+          APP_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 15 "${PAGE_URL}?v=${GITHUB_RUN_ID}-${attempt}" | grep -qF "content=\"${APP_VERSION}\""; then
+              echo "新版已上線：${APP_VERSION}"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::部署完成 5 分鐘後，${PAGE_URL} 仍不是新版（${APP_VERSION}）。請到 Actions 重跑這個工作流程；一直如此就檢查 Settings → Pages 的 Source 是否為 GitHub Actions。"
+          exit 1
+
+      - name: Run E2E against the live site
+        env:
+          E2E_BASE_URL: ${{ needs.deploy.outputs.page_url }}
+        run: npx playwright test --trace off
+
+      - name: Upload report (only when failed)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: live-e2e-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 7

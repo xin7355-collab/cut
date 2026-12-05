@@ -51,6 +51,10 @@ test("首頁：不被搜尋引擎收錄、有 PWA 設定、手機畫面不溢出
   await page.goto("./");
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
   await expect(page.locator('link[rel="manifest"]')).toHaveCount(1);
+  // index.html 的版本號（部署檢查靠它判斷新版是否上線）要和畫面上顯示的一致。
+  const version = await page.locator('meta[name="app-version"]').getAttribute("content");
+  expect(version, "index.html 要帶版本號").toMatch(/^\d+\.\d+\.\d+\+\S+$/);
+  await expect(page.getByText(`版本 ${version}`)).toBeVisible();
   await expect(page.getByRole("heading", { name: "開啟 Editkin 專案" })).toBeVisible();
   await expect(nav(page, "時間軸")).toBeDisabled();
   await expectNoHorizontalOverflow(page);
