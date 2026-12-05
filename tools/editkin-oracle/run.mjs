@@ -3,7 +3,7 @@
 // 再用 tsx 同時執行 Editkin 的 applyCommand 與我們的 applyEdit，比對結果。
 // 為什麼固定 commit：0.16 起 Editkin 閉源，公開原始碼凍結在這個 commit；版本一漂移，比對就沒有意義。
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,14 +36,24 @@ if (!existsSync(join(editkinDir, ".git"))) {
   // EDITKIN_SRC 可以指向本機已有的 clone（離線或省流量時用）。
   const source = process.env.EDITKIN_SRC || EDITKIN_REPO;
   console.log(`下載 Editkin 原始碼：${source}`);
-  retry("git clone", () => git(["clone", "--quiet", "--filter=blob:none", "--no-checkout", source, editkinDir]));
+  // 中途斷線會留下不完整的資料夾，下一次 clone 會因「資料夾已存在」失敗：每次重試前先清掉。
+  retry("git clone", () => {
+    rmSync(editkinDir, { recursive: true, force: true });
+    return git(["clone", "--quiet", "--filter=blob:none", "--no-checkout", source, editkinDir]);
+  });
 }
 if (git(["rev-parse", "HEAD"], { cwd: editkinDir }) !== EDITKIN_COMMIT) {
   retry("git fetch", () => git(["fetch", "--quiet", "origin", EDITKIN_COMMIT], { cwd: editkinDir }));
-  git(["checkout", "--quiet", "--force", EDITKIN_COMMIT], { cwd: editkinDir });
 }
+// 一定要 checkout：clone 用 --no-checkout，上游最新 commit 剛好就是固定的這個時，HEAD 已經對了、
+// 工作目錄卻是空的（第一次在 CI 跑就因此找不到 package.json）。已經取出時這步幾乎不花時間；
+// blob:none 會在這時才下載檔案內容，所以也要重試。
+retry("git checkout", () => git(["checkout", "--quiet", "--force", EDITKIN_COMMIT], { cwd: editkinDir }));
 const head = git(["rev-parse", "HEAD"], { cwd: editkinDir });
 if (head !== EDITKIN_COMMIT) throw new Error(`Editkin 版本不對：${head}，預期 ${EDITKIN_COMMIT}`);
+if (!existsSync(join(editkinDir, "package.json"))) {
+  throw new Error(`Editkin 原始碼沒有取出到 ${editkinDir}。請刪掉 .oracle/ 資料夾後重跑。`);
+}
 
 // Editkin 剪輯核心唯一的外部套件是 zod；版本照 Editkin 自己的 package.json，只裝這一個（不跑任何安裝腳本）。
 const zodVersion = JSON.parse(readFileSync(join(editkinDir, "package.json"), "utf8")).dependencies.zod;
