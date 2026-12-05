@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { alignTime } from "@cut/project-adapter";
 import {
-  ASR_MODELS, CAPTION_MAX_UNITS, SpeechDownsampler, approxDownload, asrDtypes, asrModel, asrModelFiles, chunksToCaptions, realTimeFactor, rms, speechReport,
-  speechWindowCount, splitCaptionText, textUnits, type SpeechChunk, type SpeechMetrics,
+  ASR_JSON_FILES, ASR_MODELS, CAPTION_MAX_UNITS, SpeechDownsampler, approxBytes, approxDownload, asrDownloadFiles, asrDtypes, asrFileUrl, asrModel, asrModelFiles,
+  chunksToCaptions, realTimeFactor, recoveryAfterCrash, rms, speechReport, speechWindowCount, splitCaptionText, textUnits,
+  type CrashRecord, type SpeechChunk, type SpeechMetrics,
 } from "./speech";
 import { toTaiwanTraditional } from "./zhConvert";
 
@@ -100,10 +101,11 @@ describe("rms 與視窗數", () => {
 });
 
 describe("模型與精度", () => {
-  it("WebGPU：編碼器 fp32、解碼器 q4；small 支援 fp16 才用 fp16；CPU 全部 q8", () => {
-    expect(asrDtypes("base", "webgpu", true)).toEqual({ encoder_model: "fp32", decoder_model_merged: "q4" });
-    expect(asrDtypes("small", "webgpu", true)).toEqual({ encoder_model: "fp16", decoder_model_merged: "q4" });
-    expect(asrDtypes("small", "webgpu", false)).toEqual({ encoder_model: "fp32", decoder_model_merged: "q4" });
+  it("WebGPU：解碼器 q4；支援 fp16 時編碼器一律 fp16（省一半），不支援用 fp32；CPU 全部 q8", () => {
+    for (const id of ["tiny", "base", "small"] as const) {
+      expect(asrDtypes(id, "webgpu", true)).toEqual({ encoder_model: "fp16", decoder_model_merged: "q4" });
+      expect(asrDtypes(id, "webgpu", false)).toEqual({ encoder_model: "fp32", decoder_model_merged: "q4" });
+    }
     expect(asrDtypes("tiny", "wasm", true)).toEqual({ encoder_model: "q8", decoder_model_merged: "q8" });
   });
 
@@ -118,11 +120,38 @@ describe("模型與精度", () => {
     for (const model of ASR_MODELS) expect(model.repo).toMatch(/^onnx-community\/whisper-[a-z]+$/);
     expect(asrModel("nope").id).toBe("base");
     expect(asrModel("small").repo).toBe("onnx-community/whisper-small");
-    // 選單上的下載量：只用 CPU 顯示 CPU 版；自動（先用顯示晶片）時 small 依支不支援 fp16 顯示範圍。
+    // 選單上的下載量：只用 CPU 顯示 CPU 版；自動（先用顯示晶片）時依支不支援 fp16 顯示範圍。
     expect(approxDownload(asrModel("base"), "wasm")).toBe(`約 ${asrModel("base").approxMB.wasm} MB`);
-    expect(approxDownload(asrModel("base"), "auto")).toBe(`約 ${asrModel("base").approxMB.webgpu} MB`);
-    expect(approxDownload(asrModel("small"), "auto")).toMatch(/^約 \d+～\d+ MB$/);
-    for (const model of ASR_MODELS) expect(model.approxMB.wasm).toBeLessThan(model.approxMB.webgpu);
+    expect(approxDownload(asrModel("base"), "auto")).toBe(`約 ${asrModel("base").approxMB.webgpuFp16}～${asrModel("base").approxMB.webgpu} MB`);
+    for (const model of ASR_MODELS) {
+      expect(model.approxMB.wasm).toBeLessThan(model.approxMB.webgpuFp16);
+      expect(model.approxMB.webgpuFp16).toBeLessThan(model.approxMB.webgpu);
+      expect(approxBytes(model, "webgpu", true)).toBe(model.approxMB.webgpuFp16 * 1024 * 1024);
+      expect(approxBytes(model, "wasm", true)).toBe(model.approxMB.wasm * 1024 * 1024);
+    }
+  });
+
+  it("下載清單：設定檔在前、模型檔在後；網址就是 transformers.js 快取用的鑰匙", () => {
+    expect(asrDownloadFiles(asrDtypes("tiny", "wasm", false))).toEqual([...ASR_JSON_FILES, "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"]);
+    expect(asrFileUrl("onnx-community/whisper-tiny", "onnx/encoder_model_fp16.onnx")).toBe("https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/encoder_model_fp16.onnx");
+  });
+});
+
+describe("中斷後的自動調整", () => {
+  const crash = (patch: Partial<CrashRecord>): CrashRecord => ({ model: "base", choice: "auto", device: "webgpu", stage: "load", hidden: false, ...patch });
+
+  it("在畫面上被關掉：先換 tiny（顯示晶片照用），tiny 也不行改只用 CPU，都試過就沒有更省的", () => {
+    expect(recoveryAfterCrash(crash({}))).toMatchObject({ model: "tiny", device: "auto" });
+    expect(recoveryAfterCrash(crash({ model: "small", stage: "recognize" }))).toMatchObject({ model: "tiny", device: "auto" });
+    expect(recoveryAfterCrash(crash({ model: "tiny" }))).toMatchObject({ model: "tiny", device: "wasm" });
+    expect(recoveryAfterCrash(crash({ model: "base", device: "wasm" }))).toMatchObject({ model: "tiny", device: "wasm" });
+    expect(recoveryAfterCrash(crash({ model: "tiny", device: "wasm" }))).toBeNull();
+  });
+
+  it("還沒決定運算方式就被關掉：照選單的選擇判斷；切到背景被關掉的不改設定", () => {
+    expect(recoveryAfterCrash(crash({ device: null, choice: "wasm", stage: "download" }))).toMatchObject({ model: "tiny", device: "wasm" });
+    expect(recoveryAfterCrash(crash({ device: null, choice: "auto", stage: "audio" }))).toMatchObject({ model: "tiny", device: "auto" });
+    expect(recoveryAfterCrash(crash({ hidden: true }))).toBeNull();
   });
 });
 
@@ -271,13 +300,14 @@ describe("繁體轉換與測試報告", () => {
     expect(realTimeFactor(1000, 0)).toBe(0);
     const metrics: SpeechMetrics = {
       appVersion: "0.3.0+abc", userAgent: "UA", model: "base", dtypes: asrDtypes("base", "webgpu", true), device: "webgpu", gpu: "apple", fp16: true,
-      cached: false, downloadedBytes: 150 * 1024 * 1024, extractMs: 2000, loadMs: 12_000, warmupMs: 3000, recognizeMs: 30_000, audioSeconds: 60, windows: 3,
+      cached: false, downloadedBytes: 150 * 1024 * 1024, downloadMs: 41_000, extractMs: 2000, loadMs: 12_000, warmupMs: 3000, recognizeMs: 30_000, audioSeconds: 60, windows: 3,
       captions: 2, skipped: 1, language: "zh",
     };
     const report = speechReport(metrics, [{ text: "你好", start: 0 }, { text: "世界", start: 61.25 }]);
-    expect(report).toContain("whisper-base（編碼器 fp32、解碼器 q4）");
+    expect(report).toContain("whisper-base（編碼器 fp16、解碼器 q4）");
     expect(report).toContain("WebGPU（顯示晶片）");
-    expect(report).toContain("第一次下載 150.0 MB");
+    expect(report).toContain("下載 150.0 MB，花了 41.0 秒");
+    expect(report).toContain("載入模型到記憶體：12.0 秒；準備顯示晶片 3.0 秒");
     expect(report).toContain("是聲音長度的 0.50 倍，比影片快 2.0 倍");
     expect(report).toContain("略過 1 句");
     expect(report).toContain("0:00.0 你好");

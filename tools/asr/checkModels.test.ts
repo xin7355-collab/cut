@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ASR_MODELS, type AsrModel } from "../../apps/web/src/media/speech";
-import { MODEL_JSON_FILES, checkModels, headFile, report, sizeAdvice, type CheckDeps } from "./checkModels";
+import { ASR_JSON_FILES, ASR_MODELS, type AsrModel } from "../../apps/web/src/media/speech";
+import { checkModels, headFile, report, sizeAdvice, type CheckDeps } from "./checkModels";
 
 const MB = 1024 * 1024;
 
@@ -68,31 +68,27 @@ describe("headFile", () => {
 });
 
 describe("checkModels", () => {
-  const tinyModel: AsrModel = { id: "tiny", label: "tiny", repo: "onnx-community/whisper-tiny", approxMB: { webgpu: 10, wasm: 4 } };
-  const smallModel: AsrModel = { id: "small", label: "small", repo: "onnx-community/whisper-small", approxMB: { webgpu: 30, wasm: 20 } };
+  const tinyModel: AsrModel = { id: "tiny", label: "tiny", repo: "onnx-community/whisper-tiny", approxMB: { webgpu: 10, webgpuFp16: 8, wasm: 4 } };
 
   it("檢查手機會下載的每個檔案：設定檔＋各組合的 onnx；同一個網址只問一次", async () => {
     const { deps, calls } = fakeHub((url) => (url.endsWith(".onnx") ? lfs(2 * MB) : small(100)));
     const result = await checkModels(deps, [tinyModel]);
     expect(result.missing).toEqual([]);
-    // tiny 的 fp16 組合和 WebGPU 用同樣的檔案：只列兩列（WebGPU、CPU）。
-    expect(result.rows.map((row) => row.variant.label)).toEqual(["WebGPU", "CPU（wasm）"]);
-    expect(result.rows[0]!.files).toEqual([...MODEL_JSON_FILES, "onnx/encoder_model.onnx", "onnx/decoder_model_merged_q4.onnx"]);
-    expect(result.rows[1]!.files.slice(-2)).toEqual(["onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"]);
+    expect(result.rows.map((row) => row.variant.label)).toEqual(["WebGPU", "WebGPU（支援 fp16）", "CPU（wasm）"]);
+    expect(result.rows[0]!.files).toEqual([...ASR_JSON_FILES, "onnx/encoder_model.onnx", "onnx/decoder_model_merged_q4.onnx"]);
+    expect(result.rows[1]!.files.slice(-2)).toEqual(["onnx/encoder_model_fp16.onnx", "onnx/decoder_model_merged_q4.onnx"]);
+    expect(result.rows[2]!.files.slice(-2)).toEqual(["onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"]);
     expect(new Set(calls).size).toBe(calls.length);
-    expect(result.requests).toBe(MODEL_JSON_FILES.length + 4);
+    // 設定檔＋5 個不同的 onnx（q4 解碼器兩種 WebGPU 組合共用）。
+    expect(result.requests).toBe(ASR_JSON_FILES.length + 5);
     expect(result.rows[0]!.bytes).toBe(4 * MB + 500);
   });
 
-  it("small 在支援 fp16 的手機用 fp16 編碼器：多列一個組合；有寫 webgpuFp16 才比較大小", async () => {
+  it("顯示晶片支援 fp16 時編碼器用 fp16，大小和 approxMB.webgpuFp16 比", async () => {
     const { deps } = fakeHub((url) => (url.endsWith(".onnx") ? lfs(MB) : small(1)));
-    const result = await checkModels(deps, [smallModel]);
-    const fp16 = result.rows.find((row) => row.variant.fp16)!;
-    expect(fp16.files).toContain("onnx/encoder_model_fp16.onnx");
-    expect(fp16.approxMB).toBeNull();
-    expect(sizeAdvice(fp16)).toBe("");
-    const withFp16 = await checkModels(deps, [{ ...smallModel, approxMB: { ...smallModel.approxMB, webgpuFp16: 9 } }]);
-    const row = withFp16.rows.find((item) => item.variant.fp16)!;
+    const result = await checkModels(deps, [{ ...tinyModel, approxMB: { ...tinyModel.approxMB, webgpuFp16: 9 } }]);
+    const row = result.rows.find((item) => item.variant.fp16)!;
+    expect(row.files).toContain("onnx/encoder_model_fp16.onnx");
     expect(row.approxMB).toBe(9);
     expect(sizeAdvice(row)).toBe("⚠️ 差超過三成：把 approxMB.webgpuFp16 改成 2");
   });
@@ -112,7 +108,7 @@ describe("checkModels", () => {
     const result = await checkModels(deps, [tinyModel]);
     // WebGPU 實際 4 MB、寫 10 MB → 提醒；CPU 實際 4 MB、寫 4 MB → 打勾。
     expect(sizeAdvice(result.rows[0]!)).toBe("⚠️ 差超過三成：把 approxMB.webgpu 改成 4");
-    expect(sizeAdvice(result.rows[1]!)).toBe("✅");
+    expect(sizeAdvice(result.rows.find((row) => row.variant.device === "wasm")!)).toBe("✅");
     const text = report(result);
     expect(text).toContain("| tiny | WebGPU | fp32／q4 | 4.0 MB | 10 MB |");
     expect(text).toContain("✅ 全部檔案都在");

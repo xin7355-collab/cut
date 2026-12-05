@@ -97,6 +97,8 @@ export function speechWindowCount(samples: number, chunkSeconds = SPEECH_CHUNK_S
 export type AsrDevice = "webgpu" | "wasm";
 export type AsrDtype = "fp32" | "fp16" | "q8" | "q4";
 export type AsrModelId = "tiny" | "base" | "small";
+/** 選單上的「運算方式」：auto 先試顯示晶片（WebGPU），不行再用 CPU。 */
+export type AsrDeviceChoice = "auto" | "wasm";
 
 export interface AsrModel {
   id: AsrModelId;
@@ -104,26 +106,32 @@ export interface AsrModel {
   /** Hugging Face 上的模型（transformers.js 官方轉好的 ONNX 版）。下架或改名時只改這裡。 */
   repo: string;
   /**
-   * 下載量（MB），只用來事先提醒。數字照 CI 的模型檢查（npm run asr:check）實際查到的大小；
-   * 和實際差超過三成，檢查結果會提醒改。webgpuFp16：顯示晶片支援 fp16 時的下載量（只有 small 會換檔，見 asrDtypes）。
+   * 下載量（MB），用來事先提醒、也當下載進度的分母。數字照 CI 的模型檢查（npm run asr:check）實際查到的大小；
+   * 和實際差超過三成，檢查結果會提醒改。webgpuFp16：顯示晶片支援 fp16 時的下載量（編碼器換成 fp16，見 asrDtypes）。
    */
-  approxMB: { webgpu: number; wasm: number; webgpuFp16?: number };
+  approxMB: { webgpu: number; wasm: number; webgpuFp16: number };
 }
 
 export const ASR_MODELS: readonly AsrModel[] = [
-  { id: "tiny", label: "tiny：最快、最不準", repo: "onnx-community/whisper-tiny", approxMB: { webgpu: 117, wasm: 42 } },
-  { id: "base", label: "base：先試這個", repo: "onnx-community/whisper-base", approxMB: { webgpu: 199, wasm: 76 } },
-  { id: "small", label: "small：比較準，檔案很大", repo: "onnx-community/whisper-small", approxMB: { webgpu: 561, webgpuFp16: 393, wasm: 240 } },
+  { id: "tiny", label: "tiny：最快、最省記憶體、最不準", repo: "onnx-community/whisper-tiny", approxMB: { webgpu: 117, webgpuFp16: 100, wasm: 42 } },
+  { id: "base", label: "base：先試這個", repo: "onnx-community/whisper-base", approxMB: { webgpu: 199, webgpuFp16: 158, wasm: 76 } },
+  { id: "small", label: "small：比較準，很吃記憶體", repo: "onnx-community/whisper-small", approxMB: { webgpu: 561, webgpuFp16: 393, wasm: 240 } },
 ];
 
 /**
- * 選單上顯示的大約下載量。「自動」先用顯示晶片，small 依支不支援 fp16 下載不同的檔，所以顯示範圍；
+ * 選單上顯示的大約下載量。「自動」先用顯示晶片，依支不支援 fp16 下載不同的檔，所以顯示範圍；
  * 背景執行緒用不了顯示晶片時會改下載比較小的 CPU 版，寧可說多不說少。
  */
-export function approxDownload(model: AsrModel, device: "auto" | "wasm"): string {
+export function approxDownload(model: AsrModel, device: AsrDeviceChoice): string {
   if (device === "wasm") return `約 ${model.approxMB.wasm} MB`;
   const { webgpu, webgpuFp16 } = model.approxMB;
-  return webgpuFp16 ? `約 ${webgpuFp16}～${webgpu} MB` : `約 ${webgpu} MB`;
+  return `約 ${webgpuFp16}～${webgpu} MB`;
+}
+
+/** 某個組合實際要下載的大約位元組數（下載進度的分母；伺服器沒說檔案多大時也有個數字可以比）。 */
+export function approxBytes(model: AsrModel, device: AsrDevice, fp16: boolean): number {
+  const mb = device === "wasm" ? model.approxMB.wasm : fp16 ? model.approxMB.webgpuFp16 : model.approxMB.webgpu;
+  return mb * 1024 * 1024;
 }
 
 export function asrModel(id: string): AsrModel {
@@ -136,20 +144,90 @@ export interface AsrDtypes {
 }
 
 /**
- * 每種運算方式用的精度，照 transformers.js 官方 Whisper 範例：
- * WebGPU 的編碼器用 fp32（fp16 在部分顯示晶片上會算歪）、解碼器用 q4；CPU（WASM）全部用 q8。
- * small 的 fp32 編碼器約 350 MB，手機記憶體吃不消：支援 fp16 時改用 fp16（約一半）。
+ * 每種運算方式用的精度，照 transformers.js 官方 Whisper WebGPU 範例：
+ * 解碼器用 q4（官方註明 fp16 會壞掉）；編碼器官方用 fp32、註明 fp16 也可以——
+ * 手機記憶體是瓶頸（iPhone 會直接把吃太多記憶體的網頁關掉），所以顯示晶片支援 fp16 時編碼器一律用 fp16（檔案小一半）。
+ * CPU（WASM）全部用 q8：檔案最小。
  */
-export function asrDtypes(model: AsrModelId, device: AsrDevice, fp16: boolean): AsrDtypes {
+export function asrDtypes(_model: AsrModelId, device: AsrDevice, fp16: boolean): AsrDtypes {
   if (device === "wasm") return { encoder_model: "q8", decoder_model_merged: "q8" };
-  return { encoder_model: model === "small" && fp16 ? "fp16" : "fp32", decoder_model_merged: "q4" };
+  return { encoder_model: fp16 ? "fp16" : "fp32", decoder_model_merged: "q4" };
 }
 
-/** transformers.js 存檔名的規則（onnx/<模組><後綴>.onnx），用來檢查手機裡是不是已經下載過。 */
+/** transformers.js 存檔名的規則（onnx/<模組><後綴>.onnx）。 */
 const DTYPE_SUFFIX: Record<AsrDtype, string> = { fp32: "", fp16: "_fp16", q8: "_quantized", q4: "_q4" };
 
 export function asrModelFiles(dtypes: AsrDtypes): string[] {
   return (Object.entries(dtypes) as [keyof AsrDtypes, AsrDtype][]).map(([module, dtype]) => `onnx/${module}${DTYPE_SUFFIX[dtype]}.onnx`);
+}
+
+/**
+ * transformers.js 建立 Whisper 辨識器時一定會抓的設定檔（用真的模型實測請求清單得到）。
+ * generation_config.json 在 transformers.js 裡算選用，但 Whisper 指定語言、時間戳記要靠它，少了就不能用，所以也當必要檔。
+ */
+export const ASR_JSON_FILES = ["config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json"] as const;
+
+/** 某個組合要下載的全部檔案：設定檔在前（小、快），模型檔在後。 */
+export function asrDownloadFiles(dtypes: AsrDtypes): string[] {
+  return [...ASR_JSON_FILES, ...asrModelFiles(dtypes)];
+}
+
+/**
+ * 檔案在 Hugging Face 上的網址。也是 transformers.js 存進瀏覽器快取（Cache API）時用的鑰匙：
+ * 我們先下載好存進去，transformers.js 就直接從快取拿，不會再下載一次。
+ */
+export function asrFileUrl(repo: string, file: string): string {
+  return `https://huggingface.co/${repo}/resolve/main/${file}`;
+}
+
+/** transformers.js 的快取名稱（env.cacheKey 的預設值）：要和它一致，它才找得到我們先下載好的檔案。 */
+export const ASR_CACHE_NAME = "transformers-cache";
+
+// ---------------------------------------------------------------- 中斷後怎麼辦
+
+/** 自動字幕跑到哪一段。iPhone 記憶體不夠時會直接把網頁關掉，網頁自己來不及說什麼：靠這個知道上次停在哪。 */
+export type SpeechStage = "audio" | "download" | "load" | "warmup" | "recognize";
+
+export const STAGE_NAMES: Record<SpeechStage, string> = {
+  audio: "讀取聲音",
+  download: "下載模型",
+  load: "載入模型到記憶體",
+  warmup: "準備顯示晶片",
+  recognize: "辨識",
+};
+
+export interface CrashRecord {
+  model: AsrModelId;
+  /** 選單上選的運算方式。 */
+  choice: AsrDeviceChoice;
+  /** 實際在用的運算方式；還沒決定（例如還在讀聲音）是 null。 */
+  device: AsrDevice | null;
+  stage: SpeechStage;
+  /** 中斷時網頁在背景（使用者切到別的 App）：多半是被系統收掉，不是記憶體不夠。 */
+  hidden: boolean;
+}
+
+export interface Recovery {
+  model: AsrModelId;
+  device: AsrDeviceChoice;
+  /** 給使用者看的：改了什麼、為什麼。 */
+  note: string;
+}
+
+/**
+ * 在畫面上被系統關掉（多半是記憶體不夠）之後，下一次自動改成比較省記憶體的組合：
+ * 先換小模型（顯示晶片照用：辨識時最吃記憶體的運算放在顯示晶片，網頁本身比較不會被關），
+ * 已經是 tiny 再改成只用 CPU（不同的程式路徑，排除顯示晶片的問題）；都試過就沒有更省的了，回傳 null。
+ * 在背景被關掉的不改設定：那是切到別的 App，不是設定的問題。
+ */
+export function recoveryAfterCrash(crash: CrashRecord): Recovery | null {
+  if (crash.hidden) return null;
+  const onCpu = crash.device === "wasm" || (crash.device === null && crash.choice === "wasm");
+  if (crash.model !== "tiny") {
+    return { model: "tiny", device: onCpu ? "wasm" : "auto", note: `已改用 tiny（最省記憶體的模型）${onCpu ? "、只用 CPU" : ""}` };
+  }
+  if (!onCpu) return { model: "tiny", device: "wasm", note: "已改成 tiny、只用 CPU（換一條程式路徑）" };
+  return null;
 }
 
 /** Whisper 的語言代碼；zh 辨識完再轉成台灣繁體（Whisper 的中文大多寫成簡體）。 */
@@ -348,6 +426,7 @@ export interface SpeechMetrics {
   /** 開始前手機裡已經有這個模型（不用下載）。 */
   cached: boolean;
   downloadedBytes: number;
+  downloadMs: number;
   extractMs: number;
   loadMs: number;
   warmupMs: number;
@@ -381,9 +460,9 @@ export function speechReport(metrics: SpeechMetrics, captions: readonly Pick<Cap
     `模型：whisper-${metrics.model}（編碼器 ${metrics.dtypes.encoder_model}、解碼器 ${metrics.dtypes.decoder_model_merged}）`,
     `運算：${metrics.device === "webgpu" ? "WebGPU（顯示晶片）" : "WASM（CPU）"}${metrics.fallbackReason ? `；WebGPU 沒用上：${metrics.fallbackReason}` : ""}`,
     ...(metrics.gpu ? [`顯示晶片：${metrics.gpu}${metrics.fp16 === undefined ? "" : metrics.fp16 ? "（支援 fp16）" : "（不支援 fp16）"}`] : []),
-    `模型來源：${metrics.cached ? "手機裡已經有（沒下載）" : `第一次下載 ${formatMB(metrics.downloadedBytes)}`}`,
+    `模型來源：${metrics.cached ? "手機裡已經有（沒下載）" : `下載 ${formatMB(metrics.downloadedBytes)}，花了 ${seconds(metrics.downloadMs)}`}`,
     `讀取聲音：${seconds(metrics.extractMs)}（聲音 ${metrics.audioSeconds.toFixed(1)} 秒、${metrics.windows} 段）`,
-    `載入模型：${seconds(metrics.loadMs)}${metrics.warmupMs ? `；準備顯示晶片 ${seconds(metrics.warmupMs)}` : ""}`,
+    `載入模型到記憶體：${seconds(metrics.loadMs)}${metrics.warmupMs ? `；準備顯示晶片 ${seconds(metrics.warmupMs)}` : ""}`,
     `辨識：${seconds(metrics.recognizeMs)}（是聲音長度的 ${factor.toFixed(2)} 倍${factor > 0 && factor < 1 ? `，比影片快 ${(1 / factor).toFixed(1)} 倍` : ""}）`,
     `字幕：${metrics.captions} 句${metrics.skipped ? `（略過 ${metrics.skipped} 句常見的幻聽句子）` : ""}；語言 ${metrics.language}`,
     "",

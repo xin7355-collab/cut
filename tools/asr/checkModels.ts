@@ -10,13 +10,7 @@
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ASR_MODELS, asrDtypes, asrModelFiles, type AsrDevice, type AsrModel } from "../../apps/web/src/media/speech";
-
-/**
- * transformers.js 建立 Whisper 辨識器時一定會抓的設定檔。generation_config.json 在 transformers.js 裡算選用，
- * 但 Whisper 指定語言、時間戳記要靠它（lang_to_id、no_timestamps_token_id），少了就不能用，所以也當必要檔。
- */
-export const MODEL_JSON_FILES = ["config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json"] as const;
+import { ASR_MODELS, asrDownloadFiles, asrDtypes, asrFileUrl, type AsrDevice, type AsrModel } from "../../apps/web/src/media/speech";
 
 export interface Variant {
   device: AsrDevice;
@@ -45,10 +39,6 @@ export interface HeadResult {
 }
 
 const RETRYABLE = (status: number) => status === 429 || status >= 500;
-
-function fileUrl(repo: string, file: string): string {
-  return `https://huggingface.co/${repo}/resolve/main/${file}`;
-}
 
 /**
  * HEAD 一個檔案。大檔（LFS／Xet）會 302 轉到下載網址，大小在 x-linked-size；
@@ -97,8 +87,8 @@ export interface VariantRow {
   bytes: number;
   /** 有些檔案伺服器沒給大小：總量會偏小。 */
   unknownSize: boolean;
-  /** 程式裡寫的大約下載量（MB）與它在 approxMB 裡的欄位名；沒寫的（例如 tiny 沒有 fp16 專用的數字）不比較。 */
-  approxMB: number | null;
+  /** 程式裡寫的大約下載量（MB）與它在 approxMB 裡的欄位名。 */
+  approxMB: number;
   approxKey: keyof AsrModel["approxMB"];
 }
 
@@ -116,10 +106,10 @@ export interface CheckResult {
 
 function approxOf(model: AsrModel, variant: Variant): Pick<VariantRow, "approxMB" | "approxKey"> {
   const approxKey = variant.fp16 ? "webgpuFp16" : variant.device;
-  return { approxKey, approxMB: model.approxMB[approxKey] ?? null };
+  return { approxKey, approxMB: model.approxMB[approxKey] };
 }
 
-/** 照手機實際會下載的組合逐一檢查；同一個檔案只問一次，檔案一樣的組合（tiny、base 的 fp16）只列一次。 */
+/** 照手機實際會下載的組合逐一檢查；同一個檔案只問一次，檔案一樣的組合只列一次。 */
 export async function checkModels(deps: CheckDeps, models: readonly AsrModel[] = ASR_MODELS): Promise<CheckResult> {
   const seen = new Map<string, HeadResult>();
   const rows: VariantRow[] = [];
@@ -128,14 +118,14 @@ export async function checkModels(deps: CheckDeps, models: readonly AsrModel[] =
     const listed = new Set<string>();
     for (const variant of VARIANTS) {
       const dtypes = asrDtypes(model.id, variant.device, variant.fp16);
-      const files = [...MODEL_JSON_FILES, ...asrModelFiles(dtypes)];
+      const files = asrDownloadFiles(dtypes);
       const key = files.join("|");
       if (listed.has(key)) continue;
       listed.add(key);
       let bytes = 0;
       let unknownSize = false;
       for (const file of files) {
-        const url = fileUrl(model.repo, file);
+        const url = asrFileUrl(model.repo, file);
         let result = seen.get(url);
         if (!result) {
           result = await headFile(url, deps);
@@ -165,7 +155,7 @@ const MB = 1024 * 1024;
 
 /** 程式裡寫的大小和實際差超過三成就提醒改（只用來事先告訴使用者要下載多少，不影響功能，不算失敗）。 */
 export function sizeAdvice(row: VariantRow): string {
-  if (row.approxMB === null || row.unknownSize) return "";
+  if (row.unknownSize) return "";
   const actual = row.bytes / MB;
   const ratio = actual / row.approxMB;
   return ratio < 0.75 || ratio > 1.33 ? `⚠️ 差超過三成：把 approxMB.${row.approxKey} 改成 ${Math.round(actual)}` : "✅";
@@ -180,7 +170,7 @@ export function report(result: CheckResult): string {
   ];
   for (const row of result.rows) {
     const size = `${(row.bytes / MB).toFixed(1)} MB${row.unknownSize ? "（有檔案沒給大小）" : ""}`;
-    lines.push(`| ${row.model.id} | ${row.variant.label} | ${row.dtypes} | ${size} | ${row.approxMB === null ? "—" : `${row.approxMB} MB`} | ${sizeAdvice(row)} |`);
+    lines.push(`| ${row.model.id} | ${row.variant.label} | ${row.dtypes} | ${size} | ${row.approxMB} MB | ${sizeAdvice(row)} |`);
   }
   lines.push("");
   if (result.missing.length) {
@@ -189,7 +179,7 @@ export function report(result: CheckResult): string {
     lines.push(
       "",
       "怎麼修：到 https://huggingface.co/<repo>/tree/main/onnx 看現在的檔名；repo 改名就改 apps/web/src/media/speech.ts 的 ASR_MODELS，" +
-        "檔名規則變了就改同一個檔案的 asrDtypes／asrModelFiles，再跑一次這個檢查。",
+        "檔名規則變了就改同一個檔案的 asrDtypes／asrModelFiles／ASR_JSON_FILES，再跑一次這個檢查。",
     );
   } else {
     lines.push(`✅ 全部檔案都在（共查 ${result.requests} 個網址，只送 HEAD、沒有下載）。`);

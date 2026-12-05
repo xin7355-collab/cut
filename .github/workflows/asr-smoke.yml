@@ -1,7 +1,7 @@
 name: Auto captions smoke test
 
 # 自動字幕的模型放在 Hugging Face（別人的 repo），隨時可能改名、下架或換檔名。
-# 每週檢查一次模型檔還在不在，並真的下載最小的模型辨識一段英文；壞了就紅燈（GitHub 會寄信通知）。
+# 每週檢查一次模型檔還在不在，並真的下載最小的模型辨識一段英文（CPU 一次、顯示晶片一次）；壞了就紅燈（GitHub 會寄信通知）。
 # 這個開發環境連不到 Hugging Face，真模型的驗證只能在這裡跑。
 'on':
   push:
@@ -10,7 +10,7 @@ name: Auto captions smoke test
       - 'apps/web/src/media/speech*.ts'
       - 'apps/web/src/media/zhConvert.ts'
       - 'apps/web/src/components/AutoCaptions.tsx'
-      - 'apps/web/e2e/autocaptions.spec.ts'
+      - 'apps/web/e2e/autocaptions*'
       - 'apps/web/vite.config.ts'
       - 'tools/asr/**'
       - 'package-lock.json'
@@ -52,7 +52,7 @@ jobs:
         run: npm run asr:check
 
   recognize:
-    name: 真的模型辨識英文（whisper-tiny，CPU）
+    name: 真的模型辨識英文（whisper-tiny，CPU 與顯示晶片）
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -89,10 +89,11 @@ jobs:
             exit 1
           fi
 
+      # 顯示晶片那次用 Chromium 內建的 SwiftShader（CPU 模擬的 WebGPU）；有沒有真的用上寫在摘要頁。
       - name: Recognize speech with the real model
         env:
           CUT_ASR_REAL: '1'
-        run: npx playwright test e2e/autocaptions.spec.ts -g "真的模型" --trace off
+        run: npx playwright test -g "真的模型" --trace off
 
       - name: Upload report (only when failed)
         if: failure()
