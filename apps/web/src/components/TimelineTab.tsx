@@ -2,9 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { alignTime, formatClock, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
-import { videoSegments } from "../media/plan";
+import { mainVideoTrack, videoSegments } from "../media/plan";
+import type { TimeRange } from "../media/silence";
 import { CopyProgress, MediaNotice } from "./media";
 import { PreviewPlayer } from "./PreviewPlayer";
+import { SilenceCut } from "./SilenceCut";
 import { Button, Card, Help, useNativeChange } from "./ui";
 
 const RULER_HEIGHT = 22;
@@ -68,6 +70,8 @@ export function TimelineTab(props: TimelineProps) {
   const media = useMedia(session.key);
   const segments = useMemo(() => videoSegments(view), [view]);
   const linkedAny = segments.some((segment) => media.has(segment.assetId));
+  /** 自動剪空白算出來、還沒套用的「會被剪掉的地方」：畫在主畫面軌上讓使用者先看。 */
+  const [cutPreview, setCutPreview] = useState<TimeRange[] | null>(null);
 
   return (
     <Card className="space-y-3 px-0 pb-3">
@@ -95,7 +99,7 @@ export function TimelineTab(props: TimelineProps) {
           <Button aria-label="下一個剪接點" onClick={() => jump(1)}>⇥</Button>
         </div>
       </div>
-      <Timeline {...props} pps={zoom} />
+      <Timeline {...props} pps={zoom} cutPreview={cutPreview} />
       <div className="flex items-center justify-between gap-2 px-4">
         <Button tone="ghost" aria-label="縮小時間軸" disabled={zoomIndex <= 0} onClick={() => setZoom(ZOOM_LEVELS[zoomIndex - 1] ?? zoom)}>－</Button>
         <span className="text-xs text-slate-400">左右滑動時間軸移動播放頭</span>
@@ -108,12 +112,14 @@ export function TimelineTab(props: TimelineProps) {
           <p className="rounded-xl bg-slate-800/50 p-3 text-sm text-slate-300">點時間軸上的片段來分割、修剪、移動或刪除；點紫色字幕方塊可以改字幕。</p>
         )}
       </div>
+      {/* 要有連結的影片才量得到聲音；電腦專案沒連結影片時不佔版面。 */}
+      {linkedAny ? <div className="px-4"><SilenceCut controller={controller} view={view} onPreview={setCutPreview} /></div> : null}
       {!view.editable.timeline ? <p className="px-4 text-sm text-amber-300">⛔ {view.editable.reasons[0]}</p> : null}
     </Card>
   );
 }
 
-function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelectedClipId, openCaption }: TimelineProps & { pps: number }) {
+function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelectedClipId, openCaption, cutPreview }: TimelineProps & { pps: number; cutPreview: TimeRange[] | null }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const playheadRef = useRef(playhead);
@@ -173,6 +179,7 @@ function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelecte
   };
 
   const tracks = view.tracks.filter((track) => track.kind !== "caption" || track.clips.length);
+  const mainId = mainVideoTrack(view)?.id;
   const content = Math.max(view.duration, 0.5) * pps;
   const step = rulerStep(pps);
   const ticks = Array.from({ length: Math.floor(view.duration / step) + 1 }, (_, index) => index * step);
@@ -214,6 +221,15 @@ function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelecte
                 {track.clips.map((clip) => (
                   <ClipBlock key={clip.id} clip={clip} pps={pps} kind={track.kind} locked={track.locked} name={view.assetById.get(clip.assetId)?.name ?? clip.assetId} selected={clip.id === selectedClipId} onSelect={() => setSelectedClipId(clip.id === selectedClipId ? null : clip.id)} />
                 ))}
+                {/* 斜線紅底：不只靠顏色分辨（色弱也看得出來）；不擋手指，照樣點得到底下的片段。 */}
+                {track.id === mainId ? cutPreview?.map((range) => (
+                  <span
+                    key={range.start}
+                    data-testid="silence-mark"
+                    className="pointer-events-none absolute top-0 bottom-0 z-20 border-x border-rose-300 bg-[repeating-linear-gradient(135deg,rgba(244,63,94,0.75)_0_4px,rgba(244,63,94,0.35)_4px_8px)]"
+                    style={{ left: range.start * pps, width: Math.max(2, (range.end - range.start) * pps) }}
+                  />
+                )) : null}
               </div>
             ))}
             <div className="relative" style={{ height: CAPTION_ROW_HEIGHT }}>

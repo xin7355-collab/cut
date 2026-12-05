@@ -208,7 +208,7 @@
 | 項目 | 狀態 | 怎麼驗證的 |
 |---|---|---|
 | `packages/project-adapter` 讀檔、保留未知欄位、格式報告 | 完成 | 單元測試 |
-| `packages/editor-core` 11 種剪輯動作、100 步復原 | 完成 | 單元測試 |
+| `packages/editor-core` 12 種剪輯動作（含自動剪空白用的 `smart_cut_clip`）、100 步復原 | 完成 | 單元測試；和 Editkin 0.15 對照 |
 | `apps/web` 手機網頁（接力模式） | 完成、已上線 | Playwright 模擬 iPhone 13（Chromium）E2E；每次部署完對正式網址再跑一次 |
 | `apps/web` 手機剪輯模式（不需要電腦，手機輸出 MP4） | 完成；真 iPhone 未實測 | 同上；輸出的 MP4 用 ffprobe 檢查畫面、字幕、聲音 |
 | `supabase/` 資料表、權限、編輯鎖、版本衝突 | 完成（未部署） | 真的 PostgreSQL 16、12 台同時搶鎖與存檔 |

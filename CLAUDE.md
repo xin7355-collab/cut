@@ -81,6 +81,7 @@
     E2E 用 `__CUT_E2E_FAKE_SPEECH__` 假辨識器；真模型要 `CUT_ASR_REAL=1`（CI 的 `Auto captions smoke test` 每週跑 CPU 與 SwiftShader 模擬的顯示晶片，`npm run asr:check` 查模型檔）。
     背景執行緒打包的套件授權由 `tools/build/workerLicenses.ts` 補進授權清單；`tools/stubs/` 是 Node 專用相依的空殼（不要拿掉 overrides）。
   - `apps/web/src/media/mediaStore.ts`（規則，Node 可測）＋`mediaCopies.ts`（IndexedDB＋OPFS）＋`mediaCopyWorker.ts`：選過的影片存一份副本，重新整理後自動連結。
+  - `apps/web/src/media/silence.ts`（判斷規則，Node 可測）＋`silenceLevels.ts`（量聲音）：自動剪掉空白，剪的動作是 `smart_cut_clip`（和 Editkin 對照過）。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。

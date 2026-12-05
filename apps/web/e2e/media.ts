@@ -41,6 +41,21 @@ export function makeVideo(dir: string, name: string, spec: VideoSpec): string {
   return path;
 }
 
+/**
+ * 有停頓的測試影片：audio 是 ffmpeg aevalsrc 的式子（t = 秒），null 代表沒有聲音軌。
+ * 用來測「自動剪掉空白」：哪幾秒有聲音是自己定的，剪完的位置可以算得出來。
+ */
+export function makeTalkVideo(dir: string, name: string, seconds: number, audio: string | null): string {
+  const path = join(dir, name);
+  const video = ["-f", "lavfi", "-i", `color=c=orange:s=320x180:r=30:d=${seconds}`];
+  const sound = audio ? ["-f", "lavfi", "-i", `aevalsrc=${audio}:s=48000:d=${seconds}`] : [];
+  run("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y", ...video, ...sound,
+    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", ...(audio ? ["-c:a", "aac", "-shortest"] : ["-an"]), path,
+  ]);
+  return path;
+}
+
 export interface Media {
   dir: string;
   red: string;

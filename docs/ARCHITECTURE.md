@@ -37,6 +37,9 @@
    - 背景執行緒用 Whisper 辨識（模型第一次從 Hugging Face 下載，之後留在手機上）；
      0.4.0 起先一個檔接一個檔下載完，再載入記憶體（兩件事不同時做，記憶體高峰比較低）；
    - 中文轉成台灣繁體、切成一句一句，預覽後整批加進字幕（可復原）。聲音不離開手機。
+9. 「時間軸」→「自動剪掉沒講話的空白」（0.5.0）：
+   - 用同一套混音量主畫面軌每一格的最大音量（1 秒一段），找出夠長的安靜段落；
+   - 先在時間軸上用紅色標出來，改設定立刻重算；確認後用 Editkin 的 `smart_cut_clip` 一次剪（一筆可以復原）。
 
 ### 接力模式（本機，不需要帳號）
 
@@ -67,9 +70,9 @@
 | 路徑 | 負責什麼 |
 |---|---|
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
-| `packages/editor-core` | 11 種剪輯動作（名稱對齊 Editkin）、復原／重做、準備存出 |
+| `packages/editor-core` | 12 種剪輯動作（名稱對齊 Editkin，含自動剪用的 `smart_cut_clip`）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
