@@ -16,6 +16,7 @@ import {
 const editkinDir = process.env.ORACLE_EDITKIN_DIR;
 if (!editkinDir) throw new Error("請用 `npm run oracle` 執行（它會先準備好 Editkin 原始碼）");
 const commit = (process.env.ORACLE_EDITKIN_COMMIT ?? "").slice(0, 7);
+const label = process.env.ORACLE_EDITKIN_LABEL ?? "Editkin 0.15.0-preview";
 
 async function load<T>(relative: string): Promise<T> {
   return (await import(pathToFileURL(join(editkinDir!, relative)).href)) as T;
@@ -32,6 +33,13 @@ const { parseProject } = await load<{ parseProject: (raw: unknown) => unknown }>
 const args = new Map(process.argv.slice(2).map((arg) => arg.replace(/^--/, "").split("=") as [string, string]));
 const SEEDS = Number(args.get("seeds") ?? 100);
 const STEPS = Number(args.get("steps") ?? 15);
+/**
+ * --start=editkin：手機這邊改從「Editkin 自己存出來的檔」開始（它開檔正規化後、照它的寫法存成文字）。
+ * 預設（ours）是手機自己的檔，測的是「手機存的檔，Editkin 打得開」；這個模式測反方向「電腦上 Editkin 存過的檔，手機改完它還收」。
+ * 配 --snapshot=dev 時起始檔就是 schemaVersion 9，手機會進入「比 0.15 新」的保守模式。
+ */
+const START = args.get("start") ?? "ours";
+if (START !== "ours" && START !== "editkin") throw new Error(`--start 只能是 ours 或 editkin，收到「${START}」`);
 
 /** 我們刻意比 Editkin 保守的拒絕：片段有動畫／鎖定／新版欄位／被參照，或看不懂的新版結構。 */
 const INTENTIONAL = new Set(["BLOCKED", "READ_ONLY", "UNKNOWN_TIMED_CONTENT"]);
@@ -123,6 +131,18 @@ function phoneMade(): JsonObject {
   ], { name: "手機剪輯 12/5 14:30", now: new Date("2026-12-05T06:30:00.000Z"), newId: () => `p${++next}` }).doc;
 }
 
+/**
+ * 比 0.15 新的檔：Editkin 存的澎湖樣本升成 schemaVersion 10，帶 10 版才有的欄位（空清單是合法值）和素材的新欄位。
+ * 測手機進入「比 0.15 新」的保守模式時，改完的檔新版還收、看不懂的欄位原封保留。只有認得 10 版的快照（--snapshot=dev）才加進來。
+ */
+function newerFormat(): JsonObject {
+  const saved = parseProject(JSON.parse(serializeEditkin(fixture("penghu-trip")))) as JsonObject;
+  const assets = asObjects(saved.assets).map((asset, index) => (index === 0 ? { ...asset, displayAspectRatio: 16 / 9 } : asset));
+  const parsed = parseEditkinText(`${JSON.stringify({ ...saved, schemaVersion: 10, assets, motionScenes: [], referenceMotionInstances: [] }, null, 2)}\n`);
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.doc;
+}
+
 const BASES: Record<string, () => JsonObject> = {
   "penghu-trip": () => fixture("penghu-trip"),
   "penghu-busy": busyPenghu,
@@ -130,6 +150,12 @@ const BASES: Record<string, () => JsonObject> = {
   advanced: () => fixture("advanced"),
   "phone-made": phoneMade,
 };
+try {
+  parseProject(JSON.parse(serializeEditkin(newerFormat())));
+  BASES["penghu-v10"] = newerFormat;
+} catch {
+  // 0.15 不認得 10 版（會拒開），這個樣本只對開發快照有意義。
+}
 
 // ───────────── 執行一步 ─────────────
 
@@ -220,8 +246,16 @@ function step(state: State, command: EditCommand): { outcome: Outcome; next: Sta
   return { outcome: { kind: "same" }, next: { editkin: editkinResult, ours: oursResult! } };
 }
 
+/** Editkin 存檔的寫法（src/application/projectFiles.ts writeProjectFileAtomic）：開檔檢查後的內容、兩格縮排、結尾換行。 */
+function savedByEditkin(doc: JsonObject): JsonObject {
+  const saved = parseProject(JSON.parse(serializeEditkin(doc)));
+  const parsed = parseEditkinText(`${JSON.stringify(saved, null, 2)}\n`);
+  if (!parsed.ok) throw new Error(`手機讀不了 Editkin 存的檔：${parsed.message}`);
+  return parsed.doc;
+}
+
 function start(base: string): State {
-  const ours = BASES[base]!();
+  const ours = START === "editkin" ? savedByEditkin(BASES[base]!()) : BASES[base]!();
   // Editkin 那邊從「它自己開檔後的樣子」開始；起始專案若 Editkin 不收，對照本身就無效，直接停。
   parseProject(JSON.parse(serializeEditkin(ours)));
   return { editkin: editkinNormalize(ours), ours };
@@ -741,7 +775,8 @@ for (const scenario of SCENARIOS) {
     if (outcome.kind === "mismatch") noteMismatch(`固定情境「${scenario.name}」`, command, outcome.detail);
     state = next;
   }
-  const ok = kinds.every((kind) => kind === scenario.expect);
+  // 從 Editkin 存的較新版檔開始時，手機刻意更保守（例如有新版欄位的片段不給切）是設計，不算不符；不一致仍然算。
+  const ok = kinds.every((kind) => kind === scenario.expect || (START === "editkin" && scenario.expect === "same" && kind === "ours-stricter"));
   if (!ok) {
     scenarioFailures += 1;
     console.log(`✗ ${scenario.name}：預期 ${scenario.expect}，實際 ${kinds.join("、")}`);
@@ -766,7 +801,7 @@ const total = counts.same + counts["both-refuse"] + counts["ours-stricter"] + co
 const reasonText = [...stricterReasons.entries()].sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason} ${count}`).join("、") || "無";
 
 const lines = [
-  `Editkin 對照測試（Editkin 0.15.0-preview，commit ${commit}）`,
+  `Editkin 對照測試（${label}，commit ${commit}；起始檔：${START === "editkin" ? "Editkin 存過的檔" : "手機的檔"}）`,
   `固定情境：${SCENARIOS.length} 個，${scenarioFailures ? `${scenarioFailures} 個不符預期` : "全部符合預期"}`,
   `隨機情境：${total} 步（${Object.keys(BASES).length} 份專案 × ${SEEDS} 組 × ${STEPS} 步，${seconds} 秒）`,
   `  兩邊結果相同、且 Editkin 打得開：${counts.same}`,

@@ -777,3 +777,24 @@ iPhone 的網頁拿不到相簿檔案的長期存取權。選檔得到的檔案�
   - iPhone 輸出的是 AAC（Chromium 是 Opus），編碼後的真實峰值沒量到；
   - iPhone 實際錄到的風聲、冷氣聲降噪效果與講話音質；
   - 新版 Editkin（0.34）輸出背景音樂是不是還是同樣處理（0.16 起閉源）。
+
+## 外部參考評估：規格書 V2.0 列的 4 個專案 → 都「不直接用」，只參考想法（2026-12-06）
+
+規格書 V2.0 列了 4 個「技術參考」。逐一 clone 下來看程式（沒有執行），結果和規格書的描述有不少出入。
+星數與最近更新取自 2026-12-06 的 GitHub 頁面與各 repo 預設分支的最後一個 commit。
+
+| 規格書寫的 | 實際是什麼 | 星數 | 最近更新 | 授權（看 LICENSE 檔） | 從程式看 | 合不合用 |
+|---|---|---|---|---|---|---|
+| OpenScene（`HHCH4/Scene`） | `Theorvane/OpenScene` 的 fork | 1 | 2026-10-21 | MIT | Electron 桌面版（本機 ffmpeg 輸出）＋另一個獨立的 Expo React Native App（iOS 用 AVFoundation 輸出）；AI 用使用者自己的各家金鑰 | 不合：不能在 iPhone 網頁上跑；剪輯介面來自一個子模組（clone 下來是空的，授權沒驗證） |
+| Kite Video（`iang0h/kite-video`） | OpenReel 改名的複本（套件仍叫 `@openreel/*`） | 4 | 2026-06-05 | MIT | React＋TS 的 PWA；WebCodecs＋Mediabunny 輸出；自動字幕把聲音傳到 OpenReel 的伺服器；內含 PostHog 分析 | 不合：OpenReel 本身 2026-12-05 已評估過（本文件第一節）；半年沒更新；字幕上傳第三方違反「影片不上傳」 |
+| Timeline Studio（`GiiS-AI/ai-video-editor-ai`） | `MartinDelophy/ai-video-editor` 的 fork | 0 | 2026-10-30 | MIT（一個子資料夾 Apache-2.0） | React 19 網頁剪輯器；AI 模型在瀏覽器跑（transformers.js、onnxruntime-web，WebGPU 失敗退回 WASM）；WebCodecs＋Mediabunny 輸出，缺 AudioEncoder 時用 `@mediabunny/aac-encoder` | 部分合：做法和我們相同；可選的 AI 規劃要另裝只支援 macOS 的本機伺服器 |
+| MakeMyClip Editor（`MakeMyClip/editor`） | 本機的 Node 指令工具＋MCP 伺服器 | 78 | 2026-12-02 | MIT | 原生 FFmpeg 剪輯、本機 whisper.cpp 字幕；網頁只是 localhost 的介面；能匯出 FCPXML 1.10 與 Final Cut 7 XML | 不合：要電腦；不是網頁剪輯器 |
+
+### 結論：參考後自己做小的（不直接用）
+
+- 理由：沒有一個能在 iPhone Safari 上照原樣用，又不把資料送到第三方；我們已有的剪輯核心、手機輸出、本機字幕都比它們更貼近需求。
+- 4 個都是 MIT：要借程式碼時可以用，但要附上原作者的授權與版權聲明。
+- 可以借的想法（都還沒做，等需要時再評估）：
+  1. MakeMyClip 的 FCPXML／Final Cut 7 XML 匯出：將來要交給 Final Cut、DaVinci 時的交換格式。Editkin 本身沒有這類匯出（[editkin-compatibility/IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §1）。
+  2. Timeline Studio 的 AAC 備援：缺 AudioEncoder 時用 `@mediabunny/aac-encoder`，等於讓 iOS 26 以前也有聲音。本文件第一節已評估過（內含 LGPL 的 libavcodec，目前不用）；如果很多舊 iPhone 要用，再重新評估。
+- 沒驗證到的：它們在真 iPhone 上的表現（沒有執行）、OpenScene 剪輯子模組的授權、各上游 repo 的星數與日期。

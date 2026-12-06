@@ -1,6 +1,6 @@
 name: Editkin oracle (manual)
 
-# 只能手動執行：會從 GitHub 下載 Editkin 0.15 的公開原始碼（GPL，固定 commit），
+# 只能手動執行：會從 GitHub 下載 Editkin 的公開原始碼（GPL，固定 commit；0.15 或開發快照），
 # 放在不進 git 的 .oracle/ 暫存資料夾，拿它的剪輯程式和本專案的結果逐一比對。
 # 不需要任何金鑰；這個工作沒有寫入權限。
 'on':
@@ -12,6 +12,16 @@ name: Editkin oracle (manual)
       steps:
         description: 每個劇本的剪輯步數
         default: '15'
+      snapshot:
+        description: 比對哪一版（0.15＝正式凍結版；dev＝GPL 開發快照，格式 9／10 版）
+        type: choice
+        options: ['0.15', 'dev']
+        default: '0.15'
+      start:
+        description: 起始檔（ours＝手機存的檔；editkin＝Editkin 存過的檔）
+        type: choice
+        options: ['ours', 'editkin']
+        default: 'ours'
 
 permissions:
   contents: read
@@ -36,13 +46,19 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       # 輸入值經環境變數傳入並先檢查格式，避免被當成指令執行。
-      - name: Compare with Editkin 0.15
+      - name: Compare with Editkin
         env:
           SEEDS: ${{ inputs.seeds }}
           STEPS: ${{ inputs.steps }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+          START: ${{ inputs.start }}
         run: |
           if ! [[ "$SEEDS" =~ ^[0-9]{1,4}$ && "$STEPS" =~ ^[0-9]{1,3}$ ]]; then
             echo "::error::劇本數與步數要填正整數（例如 100 和 15）。"
             exit 1
           fi
-          node tools/editkin-oracle/run.mjs --seeds="$SEEDS" --steps="$STEPS"
+          if ! [[ "$SNAPSHOT" =~ ^(0\.15|dev)$ && "$START" =~ ^(ours|editkin)$ ]]; then
+            echo "::error::版本只能選 0.15 或 dev，起始檔只能選 ours 或 editkin。"
+            exit 1
+          fi
+          node tools/editkin-oracle/run.mjs --snapshot="$SNAPSHOT" --start="$START" --seeds="$SEEDS" --steps="$STEPS"

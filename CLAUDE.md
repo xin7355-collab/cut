@@ -68,7 +68,7 @@
 - 用途：「接力剪」——與 Editkin 相容（非官方）的手機剪輯工具，兩種用法：
   - 手機剪輯：從相簿選影片、剪輯，直接在 iPhone 輸出 MP4（不需要電腦，影片不上傳；聲音要 iOS 26）。
   - 接力：電腦存的 `.editkin.json` 在 iPhone 上改字幕、切片段，存成新檔帶回電腦用 Editkin 輸出。
-  - 研究與計畫在 `docs/`（PROJECT_AUDIT、COMPATIBILITY、ARCHITECTURE、IMPLEMENTATION_PLAN、DECISIONS）。
+  - 研究與計畫在 `docs/`（PROJECT_AUDIT、ARCHITECTURE、IMPLEMENTATION_PLAN、DECISIONS）；和 Editkin 的相容性在 `docs/editkin-compatibility/`（REPORT、SCHEMA、IMPORT-EXPORT、KNOWN-LIMITATIONS）。
   - 使用者要的、還沒做的功能記在 `docs/IMPLEMENTATION_PLAN.md` §7；外部開源方案的評估在 `docs/DECISIONS.md`（同一個點子先查這裡）。
 - 主要檔案：
   - `packages/project-adapter/`：讀檔、判斷版本、盤點未知欄位（`known.ts` 是 Editkin 0.15 的欄位清單）、規則檢查、照原檔排版寫回。
@@ -93,6 +93,7 @@
     輸出的聲音照 Editkin 0.15（背景音樂靠素材 `role: "background-music"` 判斷）；改了要和 `tests/fixtures/audio-reference.json` 比（`npm run audio:reference` 重產，要 ffmpeg）。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
+    `--snapshot=dev` 改比同 repo 的 GPL 開發快照（schemaVersion 9／10），`--start=editkin` 改從 Editkin 存過的檔開始。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。
 - 需要的 Secrets：目前無。Phase 1 起 Supabase URL／anon key 放 Actions Variables（anon key 本來就公開，安全靠 RLS）；
   `service_role` 與 R2 金鑰只放伺服器端，絕不進前端。
@@ -102,5 +103,5 @@
   - Editkin 0.16 起閉源，EULA 禁止反組譯、禁止用它的程式或內建素材做競爭軟體：格式資訊只能來自 0.15 GPL 原始碼、
     官方 Release Notes、使用者自己的專案檔。不要把 Editkin 的程式碼複製進來（本 repo 是 MIT）；名稱、圖示用自己的。
   - 原檔永遠不覆蓋；不認得的欄位原封保留；改完只擋「新出現的錯誤」。
-  - 和 Editkin 0.34 的相容性還沒實測：介面與文件都不能宣稱已整合（實測步驟在 `docs/COMPATIBILITY.md` §6）。
+  - 和 Editkin 0.34 的相容性還沒實測：介面與文件都不能宣稱已整合（實測步驟在 `docs/editkin-compatibility/IMPORT-EXPORT.md` §6）。
   - 改剪輯規則要補單元測試；改 `apps/web` 的行為要補 E2E。

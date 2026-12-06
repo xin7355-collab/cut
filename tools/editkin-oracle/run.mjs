@@ -7,11 +7,27 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const EDITKIN_COMMIT = "51b1e3172142fffcf8da1d7110377caa3b42f9f4";
+/**
+ * 可以比對的 Editkin 版本，全部是公開 repo 裡的 GPL 原始碼（不是 0.16 起的閉源程式，也不碰安裝檔）。
+ * - 0.15：正式凍結的 0.15.0-preview.20261029（schemaVersion 8），預設。
+ * - dev：同一個 repo 的開發分支 feat/latest-agent-engine-20261001 最後一個 commit（2026-11-05，LICENSE 仍是 GPL-3.0）。
+ *   它的格式已經升到 schemaVersion 9／10，是「0.15 之後格式往哪走」唯一合法看得到的原始碼。
+ *   為什麼要比：0.34 寫出的版本號沒公布；先確認手機存的 8 版檔新版打得開、新版的 9 版檔手機改了也不會被拒。
+ *   它不等於 0.34，結果只能當參考（見 docs/editkin-compatibility/REPORT.md）。
+ */
+const SNAPSHOTS = {
+  "0.15": { commit: "51b1e3172142fffcf8da1d7110377caa3b42f9f4", folder: "editkin", label: "Editkin 0.15.0-preview" },
+  dev: { commit: "33e19087fce471d612b8a612d92bb4e67c119288", folder: "editkin-dev", label: "Editkin GPL 開發快照（feat/latest-agent-engine-20261001）" },
+};
+const snapshotArg = process.argv.find((arg) => arg.startsWith("--snapshot="));
+const snapshotName = snapshotArg ? snapshotArg.slice("--snapshot=".length) : "0.15";
+const snapshot = SNAPSHOTS[snapshotName];
+if (!snapshot) throw new Error(`--snapshot 只能是 ${Object.keys(SNAPSHOTS).join(" 或 ")}，收到「${snapshotName}」`);
+const EDITKIN_COMMIT = snapshot.commit;
 const EDITKIN_REPO = "https://github.com/Hao0321/Editkin.git";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const oracleRoot = join(root, ".oracle");
-const editkinDir = join(oracleRoot, "editkin");
+const editkinDir = join(oracleRoot, snapshot.folder);
 
 function git(args, options = {}) {
   return execFileSync("git", args, { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", ...options }).trim();
@@ -66,8 +82,10 @@ if (installed !== zodVersion) {
 
 // --color-reference：改跑濾鏡的標準答案產生器（要有 ffmpeg），結果寫進 tests/fixtures/color-reference.json。
 const colorReference = process.argv.includes("--color-reference");
+// 色票是拿 0.15 的濾鏡鏈算的標準答案（tests/fixtures/color-reference.json 綁定 0.15），換版本產生會默默改掉基準。
+if (colorReference && snapshotName !== "0.15") throw new Error("--color-reference 只能用 0.15 產生（色票綁定 0.15 的濾鏡公式）");
 const script = colorReference ? "colorReference.ts" : "compare.ts";
-const args = process.argv.slice(2).filter((arg) => arg !== "--color-reference");
+const args = process.argv.slice(2).filter((arg) => arg !== "--color-reference" && !arg.startsWith("--snapshot="));
 const result = spawnSync(process.execPath, ["--import", "tsx", join(root, "tools", "editkin-oracle", script), ...args], {
   cwd: root,
   stdio: "inherit",
@@ -75,6 +93,7 @@ const result = spawnSync(process.execPath, ["--import", "tsx", join(root, "tools
     ...process.env,
     ORACLE_EDITKIN_DIR: editkinDir,
     ORACLE_EDITKIN_COMMIT: EDITKIN_COMMIT,
+    ORACLE_EDITKIN_LABEL: snapshot.label,
     // Editkin 的程式碼要用它自己的 tsconfig 編譯（我們的 verbatimModuleSyntax 會讓它的純型別 import 在執行期出錯）。
     TSX_TSCONFIG_PATH: join(editkinDir, "tsconfig.json"),
     NODE_NO_WARNINGS: "1",

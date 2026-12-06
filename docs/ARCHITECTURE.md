@@ -87,7 +87,7 @@
 5. 手機釋放編輯鎖（`release_editor_lock`）。
 6. 電腦端取最新版，二擇一：
    - 寫成新檔，放在原檔旁邊；
-   - 或用「指令重播」交給 Editkin 自己套用（[COMPATIBILITY.md](COMPATIBILITY.md) §2-B）。
+   - 或用「指令重播」交給 Editkin 自己套用（[IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §2-B）。
 7. 電腦用 Editkin 輸出 MP4。
 
 ## 3. 模組
@@ -245,7 +245,7 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 - 建議順序：
   1. 檔案接力（現在可用）。
   2. 【建議替代方案】同一個網頁 App 在電腦的 Chrome／Edge 開啟，用瀏覽器的資料夾存取功能（File System Access API）直接讀寫工作資料夾。免安裝、免簽章。【尚待驗證】Safari 和 Firefox 目前不支援選資料夾，實作前再查一次 MDN 相容表。
-  3. 指令重播：交給 Editkin 的 MCP（[COMPATIBILITY.md](COMPATIBILITY.md) §2-B）。
+  3. 指令重播：交給 Editkin 的 MCP（[IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §2-B）。
   4. 以上都不行，才做 Node.js 同步程式。
 
 ### D7：手機網頁先只有本機模式

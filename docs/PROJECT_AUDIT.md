@@ -5,6 +5,8 @@
   - Editkin 公開原始碼：`Hao0321/Editkin` commit `51b1e31`（2026-11-05），版本 0.15.0-preview.20261029
   - Editkin 正式版：v0.16.0、v0.17.0、v0.30.0～v0.34.0 的官方 Release 頁面，以及附件 `EULA.txt`
   - 本 repo（接力剪）目前的程式碼
+- 2026-12-06 更新：規格書 V2.0 的 Phase 0 另寫在 [editkin-compatibility/](editkin-compatibility/REPORT.md)。
+  新增的事實：標籤多了 v0.34.1～v0.34.3（同樣指向 `51b1e31`）；同一個 repo 有一個 GPL 開發快照分支，格式已升到 schemaVersion 9／10。
 
 > **標示說明**
 > - 【已確認】有原始碼行號、官方頁面或實際執行結果為證。
@@ -36,7 +38,7 @@
    - 所以本專案只讀寫「你自己的專案檔」，不碰 Editkin 程式本體與內建素材。
 6. **整合尚未完成。**
    - 手機→電腦這條路，只對 0.15 的規則與自製樣本驗證過。
-   - v0.34 能不能直接打開我們存出的檔，要在你的電腦上實測一次（步驟見 [COMPATIBILITY.md](COMPATIBILITY.md) §6）。
+   - v0.34 能不能直接打開我們存出的檔，要在你的電腦上實測一次（步驟見 [editkin-compatibility/IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §6）。
 
 ---
 

@@ -40,7 +40,7 @@ E2E 用的是 Chromium 模擬 iPhone 13 的螢幕與觸控，不是真的 Safari
   有轉場的片段直接自動剪 11、加片段時帶了電腦版進階設定 8（這幾種手機不讓改；介面的自動剪會先拿掉轉場再剪）；
 - 不一致 0。
 
-細節見 [COMPATIBILITY.md](COMPATIBILITY.md) §7。
+細節見 [editkin-compatibility/IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §5。
 
 ## 2. 規格 §1.2「第一版必須完成」對照
 
@@ -83,7 +83,7 @@ E2E 用的是 Chromium 模擬 iPhone 13 的螢幕與觸控，不是真的 Safari
 | T08 | 手機刪除片段 | 單元測試通過 |
 | T09 | 手機儲存 V2 | 本機存出：E2E 通過；雲端存版：資料庫測試通過 |
 | T10 | 電腦下載 V2 | 未做（雲端）；現在靠手動傳檔 |
-| T11 | Editkin 重新開啟 | **要你實測**（[COMPATIBILITY.md](COMPATIBILITY.md) §6） |
+| T11 | Editkin 重新開啟 | **要你實測**（[IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §6） |
 | T12 | 電腦輸出 MP4 | 電腦（Editkin）輸出：**要你實測**；手機輸出（不經電腦）：E2E 通過（Chromium），真 iPhone **要你實測** |
 
 ### 12.2 異常情況
@@ -123,7 +123,7 @@ E2E 用的是 Chromium 模擬 iPhone 13 的螢幕與觸控，不是真的 Safari
 ### Phase 0.5：v0.34 實測（擋住後面所有整合）
 
 - 做什麼：
-  - 照 [COMPATIBILITY.md](COMPATIBILITY.md) §6 實測一次。
+  - 照 [IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §6 實測一次。
   - 依結果更新欄位清單（`known.ts`），把 v0.34 樣本加進測試。
   - 新增「樣本去識別化工具」：字幕、檔名、路徑換成假字，只保留結構。公開 repo 只放去識別化後的樣本。
 - 完成標準：Editkin 0.34 能打開手機改過的檔，並且輸出 MP4。
@@ -239,7 +239,7 @@ E2E 用的是 Chromium 模擬 iPhone 13 的螢幕與觸控，不是真的 Safari
 ## 6. 待確認事項（需要你回答或提供）
 
 1. **手機剪輯真機實測結果**（只要你的 iPhone，見 §4 Phase 0.6）。
-2. **v0.34 測試專案或格式報告**（見 [COMPATIBILITY.md](COMPATIBILITY.md) §6）。
+2. **v0.34 測試專案或格式報告**（見 [IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §6）。
 3. **你的 Editkin 裝在哪台電腦？** Windows 還是 Mac？
    - CLAUDE.md 寫你沒有電腦，但 Editkin 只能在電腦上執行，實測與輸出 MP4 都需要它。
 4. 要不要進 Phase 1？要的話，請建立 Supabase 帳號（免費）。
@@ -339,3 +339,10 @@ E2E 用的是 Chromium 模擬 iPhone 13 的螢幕與觸控，不是真的 Safari
    - 做法、哪些片段不剪、驗證見 DECISIONS.md「自動剪掉沒講話的空白」。
    - 真機測試：選一支有講話、有停頓的影片 →「時間軸」→「自動剪掉沒講話的空白」→「找出空白」，看紅色標的位置對不對；
      不準的話改「多小聲算沒講話」再看一次，把結果告訴我（哪個設定比較準、環境吵不吵）。
+
+### AI 剪輯導演（規格書 V2.0，2026-12-06 收到）
+
+- 你貼了「AI 剪輯導演版 技術規格書 V2.0」，要求先只做 Phase 0（Editkin 相容性研究）。
+- Phase 0 已完成：報告與測試結果在 [editkin-compatibility/REPORT.md](editkin-compatibility/REPORT.md)。
+- 規格書的設計問題（沒有電腦、影片上傳、EditGraph V2.0 會丟資料等）在 REPORT.md §5；**進 Phase 1 前要你回答的 6 個問題在 §7**。
+- 等你確認前，不做任何 Phase 1 以後的功能。

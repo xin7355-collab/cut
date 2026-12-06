@@ -1,0 +1,207 @@
+# Editkin 專案檔結構（SCHEMA）
+
+- 出處：
+  - 0.15：`Hao0321/Editkin` commit `51b1e31` 的 `src/domain/schema.ts`、`types.ts`、`editGraph.ts`、`src/application/projectFiles.ts`；
+  - 開發快照：同一個 repo 的分支 `feat/latest-agent-engine-20261001`，commit `33e1908`（[REPORT.md](REPORT.md) §4）。
+- 手機端認得的欄位清單在 `packages/project-adapter/src/known.ts`（照 0.15 列）。
+- 標示方式同 [PROJECT_AUDIT.md](../PROJECT_AUDIT.md)。**v0.34 的欄位一律【尚待驗證】**，下面沒特別註明的都是 0.15 的事實。
+
+## 1. 檔案
+
+- 【已確認】副檔名 `.editkin.json`，UTF-8 的 JSON。
+- 【已確認】Editkin 存檔的寫法（`writeProjectFileAtomic`）：
+  - 先用開檔的檢查（`parseProject`）驗一次；
+  - 兩格縮排、結尾換行；
+  - 先寫暫存檔再換名（原子寫入），舊檔留一份備份；
+  - `revision` 加 1、`updatedAt` 更新。
+- 【已確認】大小上限 64 MiB（`PROJECT_MAX_BYTES`）。
+- 【已確認】衝突保護：MCP 存檔可以帶「預期的 revision」，和檔案上的不符就拒存。
+- 【已確認】影片、聲音、照片**不內嵌**在專案檔裡，只記路徑（§3）。
+
+## 2. 頂層欄位與版本
+
+### 2-1 頂層欄位（schemaVersion 8）
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `schemaVersion` | 數字 8 | 格式版本 |
+| `revision` | 整數 ≥ 0 | 每存一次加 1 |
+| `id`、`name` | 文字 | 專案識別與名稱 |
+| `width`、`height` | 數字 | 畫布大小（直式 1080×1920） |
+| `fps` | 數字（浮點） | 影格率；23.976 存成 `23.976023976023978`（24000/1001） |
+| `editorialProfile` | 列舉 | `auto`、`gaming`、`food`、`travel`、`podcast_on_camera`、`podcast_no_face` |
+| `aestheticSystem` | 物件，可省略 | 美感標準；開檔時 Editkin 會補預設值 |
+| `colorManagement` | 物件，可省略 | Rec.709 或 ACES 2 工作流程 |
+| `scene25d`、`particleSimulation` | 物件，可省略 | 2.5D 場景、粒子 |
+| `assets` | 陣列 | 素材（§3） |
+| `compositions` | 陣列 | 巢狀時間軸（裡面也有自己的軌道） |
+| `tracks` | 陣列 | 軌道：`id`、`name`、`kind`（`video`／`audio`／`caption`）、`locked`、`muted`、`clips` |
+| `captions`、`captionStyle` | 陣列、物件 | 字幕與全片共用的字幕樣式（§5） |
+| `motionTracks` | 陣列 | 物體追蹤結果 |
+| `motionGraphics` | 陣列 | 動態圖卡（§6） |
+| `director` | 物件 | 導演台：註記點（markers）等 |
+| `templateApplication` | 物件，可省略 | 套用模板的紀錄 |
+| `updatedAt` | ISO 時間文字 | 最後修改時間 |
+
+### 2-2 開發快照（9／10 版）多的東西
+
+- 【已確認】8 版檔開啟時自動升成 9；新建專案是 9。
+- 【已確認】頂層多了：
+  - `motionScenes`（最多 16 個，9 與 10 版都有）；
+  - `scene3d`；
+  - `referenceMotionInstances`（**只有 10 版**；9 版帶這個欄位會被拒）。
+- 【已確認】`editorialProfile` 多了 `music_mv`。
+- 【已確認】素材多了 `displayAspectRatio`；動態圖卡多了 `compositeLayer`、`paintV1`、`vectorV2`；巢狀時間軸也多了 `motionScenes`、`scene3d`。
+- 【已確認】片段、字幕、字幕樣式、轉場、圖層的欄位清單沒有變。
+- 【尚待驗證】0.34 是不是這一版、有沒有更多欄位。
+
+### 2-3 手機怎麼處理各個版本
+
+| `schemaVersion` | 判定 | 手機怎麼處理 |
+|---|---|---|
+| 1～7 | 舊版 | 可改看得懂的部分；建議先用 Editkin 開一次另存（它會自動升級） |
+| 8 | 與 0.15 相同 | 完整支援 |
+| 9 以上 | 比 0.15 新 | 只改看得懂的欄位，其他原封保留；有新版欄位的片段不給切、不給修剪 |
+| 沒有數字 | 看不出版本 | 只能檢視，不能修改；可複製格式報告 |
+
+- 判斷是看「欄位認不認得」，不只看版本號。
+- 【已確認】開發快照存的 9 版檔、加了 10 版欄位的檔，手機實際改過、開發快照都收（[IMPORT-EXPORT.md](IMPORT-EXPORT.md) §5）。
+
+## 3. 素材與引用方式
+
+- 【已確認】素材（`assets[]`）的欄位：
+
+| 欄位 | 說明 |
+|---|---|
+| `id`、`name` | 識別與顯示名稱 |
+| `kind` | `video`、`audio`、`image` |
+| `uri` | **電腦上的檔案路徑**（絕對路徑或 `file:` 網址）；內建創意素材是 `creative://…`、巢狀時間軸是 `editkin-composition://…` |
+| `duration` | 長度（秒） |
+| `width`、`height` | 尺寸，可省略 |
+| `role` | 用途，可省略；`background-music` 會被當成背景音樂（輸出時淡入淡出、被人聲壓低） |
+| `bpm`、`license`、`provenance`、`redistributable`、`rightsBasis`、`distributionScope` | 節拍與授權來源資訊 |
+| `alphaMode`、`imageSequence`、`color` | 透明度、OpenEXR 圖片序列、色彩空間（含 Apple Log、S-Log3 等） |
+| `derivatives` | 衍生檔：代理檔、疊圖代理檔、縮圖、聲波圖的路徑 |
+| `compositionId` | 這個素材其實是一個巢狀時間軸 |
+
+- 【已確認】片段用 `assetId` 指向素材；同一個素材可以被很多片段用。
+- 【已確認】MCP 存檔時，把一般檔案的 `uri` 解析成工作資料夾裡的實際路徑；`creative://`、`editkin-composition://` 不動（`src/mcp/storage.ts` 的 `writeProject`）。
+- 【已確認】`creative://` 是 Editkin 內建素材：手機不畫，也不能從正式版抽出來用（EULA）。
+- 【已確認】跨平台：Windows 存、Mac 開時路徑對不上；0.31 起 Editkin 會提示重新連結（Release Notes）。
+- 【已確認】手機建立的專案：
+  - `uri` 只放檔名（網頁拿不到手機上的完整路徑），之後在電腦上用 Editkin 開時再重新連結；
+  - 手機自己的影片副本存在網站空間（OPFS），用「檔名＋檔案大小」對回同一支影片。
+
+## 4. 時間軸、片段與時間單位
+
+- 【已確認】**時間單位是秒（浮點數），不是影格。**
+  - 每次剪輯後對齊到影格：`Math.round(秒 × fps) / fps`（`editGraph.ts` 的 `alignTime`）；
+  - 比較時的容差是 1e-6 秒。
+- 【已確認】片段（`clips[]`）的欄位：
+
+| 欄位 | 說明 |
+|---|---|
+| `id`、`assetId`、`trackId` | 識別、用哪個素材、在哪條軌道 |
+| `timelineStart` | 在時間軸上從第幾秒開始 |
+| `sourceStart` | 從素材的第幾秒開始用 |
+| `duration` | 長度（秒）；素材的出點 = `sourceStart + duration`，沒有另外存 |
+| `volume` | 音量 |
+| `transform` | `x`、`y`、`scale`、`rotation`、`opacity` |
+| `transform3d`、`floatingFrame` | 3D 變形、浮動畫框，可省略 |
+| `color` | 調色（§6） |
+| `keyframes` | 關鍵影格（§6） |
+| `creative` | 風格、特效、轉場（§6），可省略 |
+| `layout` | 裁切與顯示範圍，可省略 |
+| `masks`、`chromaKey` | 遮罩、去背，可省略 |
+| `layer` | 圖層：`enabled`、`blendMode`、`role`、`parentClipId`（父子連動）、`trackMatte` |
+| `expressions` | 表達式，可省略 |
+
+- 【已確認】同一條軌道的片段不能重疊；Editkin 依 `timelineStart` 排序。
+- 【已確認】波紋刪除主畫面軌（`video-main`）的片段時，其他沒鎖定的軌道、字幕、動態圖卡、導演台註記都會一起往前移。
+- 【已確認】手機建立的專案固定 30 fps；電腦建立的專案照原本的 fps 計算（23.976 不會被簡化成 24，只有畫面顯示用 24）。
+
+## 5. 字幕
+
+- 【已確認】字幕放在頂層的 `captions[]`，**不是片段**：
+
+| 欄位 | 說明 |
+|---|---|
+| `id`、`text` | 識別、文字 |
+| `start`、`duration` | **時間軸上**的開始秒與長度（不是素材時間） |
+| `templateOwner` | 這句是模板產生的，可省略 |
+| `translation` | 第二語言：`text`、`language`，可省略 |
+
+- 【已確認】`captionStyle` 全片一套：字型、大小、顏色、外框顏色與粗細、位置（`alignment` 1～9，數字鍵盤的方位）、上下邊距、粗體、斜體、陰影、底色、字距，以及第二語言的字型、大小、顏色、粗斜體。
+- 【已確認】軌道清單裡通常有一條 `kind: "caption"` 的軌道（樣本裡是 `caption-main`，沒有片段）；字幕內容存在 `captions[]`。
+- 【已確認】0.34 能單獨匯出 SRT 字幕檔（Release Notes）。
+- 【尚待驗證】0.31 的「第二字幕軌」存在哪裡。開發快照的字幕欄位沒變；可能就是 `translation`，也可能是別的欄位。手機碰到看不懂的時間內容時，會擋下會移動時間的動作（[IMPORT-EXPORT.md](IMPORT-EXPORT.md) §3）。
+
+## 6. 轉場、特效、調色、動畫
+
+| 類別 | 存在哪裡 | 手機 |
+|---|---|---|
+| 轉場 | 片段的 `creative.transitionIn`／`transitionOut`：`presetId`、`duration`（秒） | 認得 16 個 `presetId`，分成淡入淡出、推近、甩鏡、閃白 4 種畫法（照 0.15 公式自己實作）；其他的保留但不畫 |
+| 風格與特效 | `creative.lookPresetId`、`effectPresetIds[]`、`nativeEffectInstances[]`（外掛特效：外掛 id、版本、檔案雜湊、參數） | 不畫、不改，原封保留 |
+| 調色 | 片段的 `color`：亮度、對比、飽和、色相、曝光、色溫、色調、支點、陰影、亮部、黑色、白色，加上白平衡紅綠藍 | 8 個濾鏡＋8 項微調，公式和 0.15 的濾鏡鏈比對過 |
+| 位置 | `transform`、`layout` | 位置、縮放、旋轉、畫面比例 |
+| 去背 | `chromaKey`（`editkin.chroma-key/v1`，綠幕或藍幕） | 不畫、不改 |
+| 遮罩 | `masks[]`（逐格的路徑點與追蹤狀態） | 不畫、不改 |
+| 關鍵影格 | `keyframes[]`：`id`、`time`（**片段內**的秒）、`transform`、`color`、`easing`（`linear`、`hold`、`ease_in`、`ease_out`、`ease_in_out`、`spring_soft`） | 不畫、不改 |
+| 表達式 | `expressions` | 不畫、不改 |
+| 動態圖卡 | 頂層 `motionGraphics[]`：`kind`（標題、卡片、標籤、計數器）、文字、時間、位置大小、字型顏色、`animation`（`fade`、`slide_up`、`pop`、`spring_soft`），可跟著追蹤點走 | 不畫；波紋刪除時跟著時間軸移動 |
+| 追蹤、2.5D、粒子 | `motionTracks[]`、`scene25d`、`particleSimulation` | 不畫、不改 |
+
+- 有關鍵影格、遮罩、表達式、追蹤資料，或被其他元素參照的片段，手機會擋下會改時間的動作（[IMPORT-EXPORT.md](IMPORT-EXPORT.md) §3 的表）。
+
+## 7. 規格書 EditGraph V2.0 和 Editkin 的對照
+
+規格書 6.1 的 EditGraph V2.0，逐欄對照 Editkin：
+
+| V2.0 欄位 | Editkin | 問題 |
+|---|---|---|
+| `schema_version: "2.0"` | `schemaVersion: 8`（數字） | 兩套版本號，容易混淆 |
+| `project_id` | `id` | — |
+| `source_fps {num, den}` | 沒有 | 專案檔不存素材的影格率 |
+| `timeline.fps {num, den}` | `fps`（浮點數） | 換算回去要用原本的數字，不能用 num／den 重算 |
+| `tracks[].type`：`video`／`subtitle`／`audio` | `kind`：`video`／`audio`／`caption` | Editkin 的字幕是頂層 `captions[]`，不是軌道上的片段 |
+| `source_in_frame`、`source_out_frame` | `sourceStart`、`sourceStart + duration`（秒） | 沒說用哪個 fps 換算 |
+| `timeline_start_frame` | `timelineStart`（秒） | 同上 |
+| `action`：`keep`／`remove`／`trim`／`move` | 沒有 | Editkin 存「結果」，不存「動作」；動作對應的是指令（下表） |
+| `ai_reason`、`confidence` | 沒有 | 放附檔 |
+| `ai_director {plan_id, target_duration_seconds, style, approved}` | 沒有 | 放附檔 |
+| （V2.0 沒有） | `transform`、`color`、`keyframes`、`creative`、`masks`、`chromaKey`、`layer`、`captionStyle`、`motionGraphics`、`compositions`、`director`…… | 轉成 V2.0 就丟掉 |
+
+V2.0 的動作，Editkin 本來就有對應的指令（手機的剪輯核心也用同樣的名稱）：
+
+| V2.0 動作 | Editkin 指令 |
+|---|---|
+| keep／remove（留下幾段、其餘剪掉） | `smart_cut_clip`（`keepRanges` 是片段內的秒數，剪掉的部分後面往前補） |
+| trim | `trim_clip_start`、`trim_clip_end` |
+| move | `move_clip` |
+| remove（整段） | `delete_clip`、`ripple_delete_clip` |
+
+### 建議：主檔不變，AI 的決定另存附檔（草案，Phase 0 不實作）
+
+```json
+{
+  "kind": "cut.ai-edit-plan",
+  "version": 1,
+  "projectId": "專案 id",
+  "baseRevision": 12,
+  "target": { "durationSeconds": 60, "style": "engaging" },
+  "steps": [
+    {
+      "id": "s1",
+      "command": { "type": "smart_cut_clip", "clipId": "clip-1", "keepRanges": [{ "start": 10, "end": 15 }] },
+      "reason": "具有重要內容且畫面完整",
+      "confidence": 0.95,
+      "approved": null
+    }
+  ]
+}
+```
+
+- 主檔永遠是 Editkin 專案，所以特效、轉場、未知欄位不會因為 AI 而遺失（規格 6.2 要求的）。
+- 每一步都交給現有的剪輯核心套用：同一套規則檢查、可以復原；將來也能交給 Editkin 的 MCP `apply_edit_commands` 重播。
+- `baseRevision` 和專案目前的 `revision` 不符就不套用（等於規格書的 `base_version_id`）。
+- 畫面顯示和交給 AI 時可以用影格（`round(秒 × fps)`）；寫回一律用 Editkin 的秒。
