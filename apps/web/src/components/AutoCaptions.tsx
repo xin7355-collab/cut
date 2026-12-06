@@ -59,7 +59,7 @@ function deviceText(choice: AsrDeviceChoice, device: AsrDevice | null): string {
 function interruptedReport(run: PendingRun): string {
   const when = new Date(run.startedAt).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   return [
-    `接力剪 自動字幕中斷紀錄（當時版本 ${run.version}；現在 ${__APP_VERSION__}）`,
+    `掌鏡 自動字幕中斷紀錄（當時版本 ${run.version}；現在 ${__APP_VERSION__}）`,
     `瀏覽器：${navigator.userAgent}`,
     `模型：whisper-${run.model}；運算方式：${deviceText(run.choice, run.device)}`,
     `停在：${STAGE_NAMES[run.stage]}${run.stage === "download" && run.file ? `（第 ${run.file.index}／${run.file.count} 個檔）` : ""}`,
@@ -379,7 +379,7 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
               <div className="space-y-2 rounded-xl bg-rose-950/60 p-3 text-rose-100" role="alert" data-testid="auto-captions-error">
                 <p>{status.message}</p>
                 <Button className="w-full" onClick={() => copyReport([
-                  `接力剪 自動字幕測試（${__APP_VERSION__}）`, `瀏覽器：${navigator.userAgent}`,
+                  `掌鏡 自動字幕測試（${__APP_VERSION__}）`, `瀏覽器：${navigator.userAgent}`,
                   `模型：whisper-${status.choice.model}；運算：${status.choice.device === "auto" ? "自動" : "只用 CPU"}；語言：${status.choice.language}`, `錯誤：${status.message}`,
                 ].join("\n"))}>複製錯誤資訊</Button>
               </div>

@@ -54,9 +54,9 @@ export default defineConfig({
       injectRegister: false,
       includeAssets: ["favicon.svg", "apple-touch-icon.png"],
       manifest: {
-        name: "接力剪",
-        short_name: "接力剪",
-        description: "在手機上剪影片、輸出 MP4，也能接著改 Editkin 專案",
+        name: "掌鏡",
+        short_name: "掌鏡",
+        description: "在手機上剪影片、請 AI 挑段落、輸出 MP4，也能接著改 Editkin 專案",
         lang: "zh-Hant-TW",
         start_url: base,
         scope: base,

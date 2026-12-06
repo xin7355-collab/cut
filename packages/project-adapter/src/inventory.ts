@@ -137,7 +137,7 @@ function describeTypes(types: KeyStat["types"]): string {
 export function shapeReport(parsed: ParsedEditkin, inventory: Inventory = buildInventory(parsed.doc)): string {
   const doc = parsed.doc;
   const lines: string[] = [];
-  lines.push("接力剪 格式報告 v1（只含欄位名稱與數量，不含內容）");
+  lines.push("掌鏡 格式報告 v1（只含欄位名稱與數量，不含內容）");
   lines.push(`schemaVersion=${parsed.schemaVersion ?? "無"}（${parsed.schemaStatus}） revision型別=${valueType(doc.revision)} fps=${typeof doc.fps === "number" ? doc.fps : "?"} 畫面=${typeof doc.width === "number" ? doc.width : "?"}x${typeof doc.height === "number" ? doc.height : "?"}`);
   lines.push(`排版：縮排=${JSON.stringify(parsed.formatting.indent)} 換行=${parsed.formatting.eol === "\r\n" ? "CRLF" : "LF"} 結尾換行=${parsed.formatting.trailingNewline ? "有" : "無"} 逐位元組還原=${parsed.roundTripExact ? "一致" : "不一致"} 大小=${parsed.byteLength}B`);
   const c = inventory.counts;
@@ -177,7 +177,7 @@ export function jsonShapeReport(value: JsonValue): string {
   };
   visit(value, "$", 0);
   const lines = [...stats.entries()].map(([path, types]) => `${path} ${describeTypes(types)}`);
-  const header = "接力剪 通用格式報告 v1（只含欄位路徑、型別與次數，不含內容）";
+  const header = "掌鏡 通用格式報告 v1（只含欄位路徑、型別與次數，不含內容）";
   const clipped = lines.length > JSON_SHAPE_MAX_LINES ? [...lines.slice(0, JSON_SHAPE_MAX_LINES), `…另有 ${lines.length - JSON_SHAPE_MAX_LINES} 行`] : lines;
   return [header, ...clipped].join("\n");
 }

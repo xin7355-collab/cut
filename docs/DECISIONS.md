@@ -798,3 +798,141 @@ iPhone 的網頁拿不到相簿檔案的長期存取權。選檔得到的檔案�
   1. MakeMyClip 的 FCPXML／Final Cut 7 XML 匯出：將來要交給 Final Cut、DaVinci 時的交換格式。Editkin 本身沒有這類匯出（[editkin-compatibility/IMPORT-EXPORT.md](editkin-compatibility/IMPORT-EXPORT.md) §1）。
   2. Timeline Studio 的 AAC 備援：缺 AudioEncoder 時用 `@mediabunny/aac-encoder`，等於讓 iOS 26 以前也有聲音。本文件第一節已評估過（內含 LGPL 的 libavcodec，目前不用）；如果很多舊 iPhone 要用，再重新評估。
 - 沒驗證到的：它們在真 iPhone 上的表現（沒有執行）、OpenScene 剪輯子模組的授權、各上游 repo 的星數與日期。
+
+## 外部參考評估：逐字稿 AI 剪輯 → 參考後自己做小的（2026-12-06）
+
+開工前查「看字幕挑出要剪的句子」有沒有現成的開源方案（關鍵字：transcript based video editor、filler word／retake removal、LLM video editing）。
+
+**這次只看了搜尋結果與專案說明，沒有 clone 下來讀程式，也沒打開 LICENSE 檔**（下表的授權是搜尋結果寫的）。
+沒有借任何一行程式碼，所以授權沒驗證不影響結論；將來要借程式碼，先照 idea-precheck 補看程式與 LICENSE 檔。
+
+| 名稱 | 說明寫的 | 授權（搜尋結果） | 合不合用 |
+|---|---|---|---|
+| Umless（[介紹頁](https://mcpservers.org/servers/thoufeekx/umless)） | MCP 伺服器＋指令工具：規則抓語助詞與重複，雲端 AI 抓重講與講錯；用 ffmpeg 輸出剪好的影片 | MIT | 不合：要電腦跑 ffmpeg；AI 用的是使用者自己的雲端金鑰 |
+| [Smart Cut](https://github.com/qkirara/Smart-Cut) | 教學錄影：剪掉空白、結巴、語助詞、重複的句子 | MIT | 不合：電腦工具 |
+| [Toaster](https://github.com/alexmpowers/toaster) | 電腦版「看逐字稿剪」：選字就刪掉那段；whisper.cpp 在本機辨識 | MIT | 不合：電腦程式；說明沒寫有沒有用 AI 抓重講 |
+| [Prune](https://github.com/SloPOS/Prune) | 自己架伺服器的「看逐字稿剪」 | 沒寫 | 不合：影片要上傳到那台伺服器 |
+| [freecut](https://github.com/walterlow/freecut) | 用 Claude Code 剪影片 | 本身沒寫（底層 video-use 是 MIT） | 不合：要電腦與 Claude Code |
+
+[auto-editor](https://github.com/WyattBlue/auto-editor)（用音量剪空白的老牌指令工具）也是電腦工具；同樣的事手機上已經有「自動剪掉空白」（0.5.0）。
+
+### 結論：參考後自己做小的
+
+- 理由：全部要電腦或自架伺服器，沒有一個能在 iPhone Safari 上跑，也不會產生 Editkin 的剪輯指令。
+- 借的想法（只借想法）：
+  1. Umless 的分工：規則判斷得了的（只有語助詞、重講）在本機做，AI 只處理規則判斷不了的（離題、太長、要剪到指定長度）。
+  2. Toaster、Prune 的「看逐字稿剪」：以句子為單位勾選，不用在時間軸上拖。
+- 我們要做、它們沒有的：
+  1. 全部在 iPhone 上：影片不離開手機，AI 只拿到字幕文字；不想上網時本機規則也能用。
+  2. 結果是 Editkin 0.15 格式的剪輯指令（`smart_cut_clip` 等），一次就能復原。
+  3. 每一句剪之前都能取消，時間軸先標紅色。
+
+## AI 剪輯導演最小可用版：本機規則＋AI 只挑句子（0.11.0，2026-12-06）
+
+[editkin-compatibility/REPORT.md](editkin-compatibility/REPORT.md) §8 的選項 A，照 §7 的決定（全手機、影片不上傳、AI 每月 0 元）做。
+
+- 「時間軸」→「AI 剪輯導演（看字幕挑出要剪的句子）」：
+  - 誰來挑：AI＋本機規則（只送字幕文字）／本機整理（不上網）；
+  - 剪成什麼樣子：精華重點／保留完整敘事／短影音（節奏快）；剪完大約多長（不指定、30 秒～5 分鐘，AI 才看）；
+  - 「產生剪輯建議」→ 列出建議剪掉的句子與原因（時間軸上標紅色），每句都能取消 →「剪掉勾選的 N 句（可復原）」。
+- 逐字稿就是專案的字幕：先用「自動字幕」（或手打）產生。
+- 雲端 AI 要先部署自己的 AI 服務（免費，手機能完成）：步驟見 [AI_SETUP.md](AI_SETUP.md)。沒部署時本機整理照樣能用。
+
+### 做法
+
+- 本機規則（`apps/web/src/media/director.ts`，不用網路、不花額度）：
+  - 整句只有語助詞（嗯、呃、那個、然後…）的剪掉；「這個」「好」「對」不算（可能是在指東西、在回答），寧可少剪。
+  - 重講：8 秒內出現用字很像的一句（相鄰兩字組合的 Dice 係數 ≥ 0.7，兩句隔 2 秒內 ≥ 0.6；或前一句是後一句的開頭，講到一半重來），
+    剪掉前面那次；不同的字裡有數字時不算（「第一點」「第二點」是列舉，不是重講）；中間夾著語助詞也算緊接著。
+- 雲端 AI（選用）只回「第幾句到第幾句剪掉、為什麼」（`packages/director-protocol`：手機和服務共用同一份格式、提示詞與檢查）：
+  - 手機送每句的編號、秒數、文字（一句最多 120 字），不送影片、聲音、檔名、專案名稱；
+  - 剪哪裡由手機用自己的字幕時間算：AI 寫錯編號也剪不到別的地方；回覆格式不對整段不收（服務與手機各檢查一次）；
+  - 本機和 AI 挑到同一句時顯示本機的原因（比較具體）。
+- 長影片切段：一段最多 160 句、2,400 字（約 3K tokens，加上最多 2.5K 的回覆，放得進 Groq 免費方案每分鐘 8K tokens）；
+  一支最多 40 段（約 3 小時的講話）；有指定長度時，按每段講話的長度分配目標秒數。
+- 一段一段送，不同時送：
+  - 連不上、服務暫時出錯（5xx）→ 等 2 秒、4 秒重送同一段（指數退避）；
+  - 某一段 AI 回不出合格的結果 → 跳過那段並列出來，其他段照用；
+  - 額度用完這類不能重試的錯誤 → 前面完成的段照用，剩下的列為沒做到；一段都沒成功才整個報錯。錯誤訊息都寫能怎麼做；
+  - 一段最多等 3 分鐘；等的時候畫面保持亮著（iPhone 畫面暗掉會把網頁暫停，連線就斷了），可以取消。
+- 剪法：
+  - 連續要剪的句子合成一段，連同前後的停頓一起剪，但兩邊各留 0.25 秒（接起來比較自然），往外最多多剪 1 秒
+    （句子之間的長空檔可能是沒講話的畫面，那是「剪空白」的工作）；
+  - 剪的動作和「自動剪掉空白」相同：`smart_cut_clip`（轉場的處理也共用）；整個片段都要剪掉時改成 `delete_caption`＋`ripple_delete_clip`
+    （`smart_cut_clip` 至少要留一段）；整批包成一個 `batch`，按一次「復原」就全部回來；
+  - 能不能剪也和自動剪空白一樣：疊了背景音樂、有動畫、轉場不完整的片段不剪，列出是哪幾句、為什麼；
+  - 產生建議之後專案又改過（字幕時間變了），建議作廢，請使用者重新產生。
+- AI 服務（`services/ai-proxy/`，Cloudflare Worker 免費方案）：
+  - 金鑰只在 Cloudflare（部署時從 GitHub Secrets 寫進去）；網頁只有使用者自己輸入的「通關密語」（存在這支手機的瀏覽器裡）；
+  - 通關密語至少 12 字，兩邊先各算 SHA-256 再逐位元比對（比對時間不洩漏對了幾個字）；
+    只回應 GitHub Pages 網址來的瀏覽器請求（Origin 檢查；沒帶 Origin 的請求照樣要通關密語）；
+  - 請求最多 64 KB，格式先檢查，不合格不送 AI、也不扣次數；
+  - 每天 40 次、每月 400 次（台灣時間換日；GitHub 變數 `CUT_AI_DAILY_LIMIT`、`CUT_AI_MONTHLY_LIMIT` 可改，填 0＝暫停）。
+    送出就算（AI 失敗也算），出錯的請求不能無限重送；計數放在 Durable Object（SQLite），同時到的兩個請求也不會少算；
+  - 選模型用 skl 的 `ai-model-router`（原封複製在 `src/vendor/`）：等級固定 smart，回覆不合格就換模型、升級，一次最多送 6 次；
+  - 等 AI 時每 15 秒先送一個空白（JSON 前面的空白不影響解析），免得手機瀏覽器以為連線斷了；回應標 `no-store, no-transform`；
+  - 不寫 log，也關掉 Workers 的記錄功能（`observability.enabled = false`）：服務不存字幕內容。
+- 部署（`.github/workflows/ai-service.yml`「Deploy AI service」）：
+  - 改到 `services/ai-proxy`、`packages/director-protocol` 時自動跑，也可以手動跑；
+  - Secrets 沒設時安靜略過（還沒設定，不是壞掉）；通關密語太短、Cloudflare 的 workers.dev 子網域沒開、金鑰不對才紅燈，訊息寫要去哪裡改；
+  - 部署後實際呼叫：`/health`、`/check`（供應商要有可用的模型，0 個＝金鑰多半不對）、送 3 句假字幕的 `/plan`
+    （會用掉 1 次額度；失敗只是黃燈：可能只是 AI 那邊暫時忙）；
+  - 網頁部署（`pages.yml`）自動找出服務網址寫進網頁（`VITE_AI_SERVICE_URL`），手機不用自己填；
+    手動跑「Deploy AI service」成功後會再部署一次網頁。
+
+### 為什麼這樣選
+
+| 問題 | 選了 | 沒選的與理由 |
+|---|---|---|
+| 金鑰放哪 | Cloudflare Worker（免費、從 GitHub Actions 部署，設定全程手機能做） | 網頁裡：GitHub Pages 是公開的；GAS 代理：回應不能分段送（做不了保活），還有每天的 UrlFetch 配額與 6 分鐘上限；Supabase Edge Function：免費專案一週沒用就暫停（R4），資料庫也還沒部署 |
+| 次數怎麼算 | Durable Object（SQLite，免費方案可用） | Workers KV：不是即時一致、沒有原子加一，同時兩個請求會少算 |
+| AI 供應商 | Groq 免費方案（不用信用卡，超過額度只會被拒絕） | Gemini 免費方案：Google 條款寫明送出的內容會用來改進產品、可能有人工審閱；Claude 等付費：預算 0 元（換之前先到供應商後台設花費上限）；OpenRouter 的免費模型：資料政策看各家，沒逐一查 |
+| AI 能做什麼 | 只挑編號，時間由手機算 | AI 直接回時間或剪輯指令：寫錯就剪到不該剪的地方，也很難檢查 |
+| 長影片 | 切段、一段一段送 | 整份一次送：超過免費方案每分鐘 8K tokens 就整個失敗 |
+| 手機上跑語言模型 | 不做（這一版） | 夠聰明的模型要下載數 GB；自動字幕的小模型在 iPhone 上已經會被系統關掉（0.4.0），更大的撐不住 |
+
+### 免費額度與資料政策（2026-12 查證）
+
+這個環境連不到 groq.com 與 developers.cloudflare.com，以下都來自搜尋結果引用的官方頁面，**沒有直接打開核對**；以後台與官方頁面為準。
+
+- Groq：
+  - [Rate Limits](https://console.groq.com/docs/rate-limits)：例如 gpt-oss-120b 每分鐘 30 次、每天 1,000 次、每分鐘 8K tokens、每天 200K tokens，算整個組織；
+    各頁面的數字有出入，實際以 Groq 後台的 Limits 頁為準。免費方案沒綁付款方式，超過只會被拒絕（HTTP 429）。
+  - [Your Data](https://console.groq.com/docs/your-data)：不拿 API 資料訓練；為了排查問題、防濫用，預設最多保留 30 天記錄，
+    在後台 Data Controls 開 Zero Data Retention 就不保留（步驟見 [AI_SETUP.md](AI_SETUP.md)）。
+  - [Changelog](https://console.groq.com/docs/changelog)：模型常下架（例如 qwen3-32b），所以不寫死模型名稱，交給 ai-model-router 自動挑。
+- Cloudflare（官方頁面 2025 年底的版本）：
+  - [Workers](https://developers.cloudflare.com/workers/platform/limits/)：免費方案每天 100,000 次請求、每次 CPU 10 毫秒（等 AI 的時間不算）、
+    每次最多 50 個子請求，用戶端還連著就沒有時間上限。每次 `/plan` 最多 6 個 AI 請求＋1 個模型清單。
+  - [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/)：免費方案只能用 SQLite 版（用的就是）；
+    每天 100,000 次請求、13,000 GB-s、讀 500 萬列、寫 10 萬列，總共 5 GB。每天 40 次的計數遠低於這些額度。
+- [Gemini API 條款](https://ai.google.dev/gemini-api/terms)：免費（Unpaid）服務送出的內容會用來改進 Google 的產品，可能經人工審閱。
+
+### 刻意不做（這一版）
+
+- 不看畫面：AI 只讀字幕，不能挑鏡頭；沒有講話的影片（純畫面、純音樂）用不了。
+- 只能建議「剪掉」：不調整句子順序、不改字幕文字、不插 B-roll。
+- 一次只用一家供應商（`CUT_AI_PROVIDER`），不會自動換到別家；AI 那邊出問題時改用「本機整理」。
+- 只有一組通關密語（給你自己用）；要給別人用，要改成帳號登入（Phase 1）與每人各自的額度。
+
+### 驗證
+
+- 【已驗證，本機】單元測試（數字見 IMPLEMENTATION_PLAN.md §1）：
+  - 格式、提示詞、回覆檢查（`packages/director-protocol`）；
+  - 本機規則、切段、AI 回覆換回句子、換算成剪輯指令（`director.ts`）；
+  - 手機呼叫服務：逐段、重試、部分失敗、錯誤訊息（`directorService.ts`）；
+  - AI 服務：通關密語、Origin、大小上限、次數上限（真的 SQLite，`node:sqlite`）、保活空白、錯誤訊息；
+    並用真的 ai-model-router＋假的 Groq 測：回覆不合格就換模型、金鑰只放在標頭、最多送 6 次。
+- 【已驗證，本機 Chromium】E2E 4 項（假字幕、假服務）：
+  - 本機整理：挑出語助詞與重講兩句、時間軸標紅；取消一句後時間跟著變；剪完字幕往前移；一次復原；
+  - AI：送出的內容只有編號、秒數、文字（逐欄比對）、通關密語在標頭；AI 與本機挑的一起列出；剪完、復原；
+  - 錯誤：沒設定時按鈕不能按並說明；通關密語錯（401）、額度用完（429）、AI 回不出結果都顯示中文說明；
+  - 沒有字幕時說明要先產生字幕。
+- 【已驗證，本機】`wrangler dev` 跑真的 Worker（含 Durable Object）：`/health`、預檢（CORS）、別的網站來的請求擋下、
+  通關密語錯、格式錯、上限 2 次時第 3 次回 429 且 `/check` 的計數正確；這個環境連不到 Groq，`/plan` 回「AI 這次沒有回覆可用的結果」（錯誤路徑照預期）。
+- 【已驗證，本機】actionlint、shellcheck 檢查兩個工作流。
+- 【沒驗證】
+  - 真的 Groq：挑得準不準、中文原因寫得好不好、一段要等多久；
+  - 真的部署到 Cloudflare（要你設 Secrets；沒設時 CI 只會略過）；
+  - iPhone Safari：等很久時保活空白有沒有用、畫面保持亮著有沒有效；
+  - 存出的專案在新版 Editkin（0.34）打開的樣子（格式照 0.15）。

@@ -455,7 +455,7 @@ export function realTimeFactor(recognizeMs: number, audioSeconds: number): numbe
 export function speechReport(metrics: SpeechMetrics, captions: readonly Pick<CaptionDraft, "text" | "start">[]): string {
   const factor = realTimeFactor(metrics.recognizeMs, metrics.audioSeconds);
   const lines = [
-    `接力剪 自動字幕測試（${metrics.appVersion}）`,
+    `掌鏡 自動字幕測試（${metrics.appVersion}）`,
     `瀏覽器：${metrics.userAgent}`,
     `模型：whisper-${metrics.model}（編碼器 ${metrics.dtypes.encoder_model}、解碼器 ${metrics.dtypes.decoder_model_merged}）`,
     `運算：${metrics.device === "webgpu" ? "WebGPU（顯示晶片）" : "WASM（CPU）"}${metrics.fallbackReason ? `；WebGPU 沒用上：${metrics.fallbackReason}` : ""}`,

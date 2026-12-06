@@ -11,6 +11,8 @@
 - 直接修改 Editkin 原生的專案檔，不轉成另一種格式再轉回來（理由見 §5 的 D2）。
 - 原檔永遠不覆蓋。每次交回電腦都是新檔，或雲端的新版本。
 - 看不懂就不改。不認得的欄位原封保留；會被它影響的動作直接擋下。
+- AI 只給建議、不直接改：AI 剪輯導演只回「剪掉第幾句」，手機換算成剪輯指令，使用者逐句確認才套用，可以復原。
+  影片不離開手機，AI 只拿到字幕文字。
 
 ## 2. 資料怎麼流動
 
@@ -65,12 +67,17 @@
      也可以選「原音」（只防爆音）或加「人聲降噪」（RNNoise wasm，只處理人聲那一路）；
    - 一秒一秒串流處理（`audioChain.ts`），拉平要先量：先跑一遍只量（「分析音量中」），再開一條一模一樣的新鏈輸出（`exportAudio.ts`）；
    - 開頭結尾淡入淡出：畫面蓋一層黑、聲音乘同一條直線（`mastering.ts` 的公式，畫面和聲音共用）。
+15. 「時間軸」→「AI 剪輯導演」（0.11.0）：
+   - 字幕當逐字稿，本機規則挑只有語助詞、重講的句子（`director.ts`，不上網）；
+   - 選了 AI 時：切段（一段最多 160 句、2,400 字），一段一段送到使用者自己的 AI 服務（`services/ai-proxy`，Cloudflare Worker）。
+     服務檢查通關密語、格式、次數後交給 AI（skl 的 `ai-model-router`），AI 只回句子編號，服務與手機各檢查一次（`packages/director-protocol`）；
+   - 列出建議（時間軸標紅）、逐句確認，換成 `smart_cut_clip`（整個片段剪掉時 `delete_caption`＋`ripple_delete_clip`），整批一筆復原。
 
 ### 接力模式（本機，不需要帳號）
 
 1. 電腦：Editkin 存檔 → `.editkin.json`。
 2. 用 iCloud 雲碟、AirDrop 或通訊軟體，把檔案傳到 iPhone。
-3. iPhone：接力剪讀檔。資料只存在手機（IndexedDB），不上傳。
+3. iPhone：掌鏡讀檔。資料只存在手機（IndexedDB），不上傳。
 4. iPhone：剪輯。每個動作都可以復原；重新整理或關掉 App 也能接著改。
 5. iPhone：「匯出」存成新檔：「名稱（接力 年月日-時分）.editkin.json」。
 6. 把新檔傳回電腦，用 Editkin 打開、輸出 MP4。
@@ -97,7 +104,9 @@
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
 | `packages/editor-core` | 18 種剪輯動作（名稱對齊 Editkin，含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪） |
+| `packages/director-protocol` | AI 剪輯導演手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
+| `services/ai-proxy` | AI 服務（Cloudflare Worker）：金鑰只在這裡；Origin 與通關密語檢查、每天／每月次數（Durable Object）、用 ai-model-router 選模型（[README](../services/ai-proxy/README.md)） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、AI 剪輯導演（director：本機規則、切段、換算剪輯指令；directorService：一段一段呼叫 AI 服務、重試、部分失敗） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
@@ -105,7 +114,8 @@
 | `tools/editkin-oracle` | 和 Editkin 0.15 的真程式對照；`npm run color:reference` 產生調色的標準色票、`npm run audio:reference` 產生聲音後製（閃避、拉平）的標準答案（都是真的 ffmpeg 算） |
 | `tools/fixtures` | 產生測試用的範例專案（全部是自製的假資料） |
 
-兩個 `packages/` 沒有任何外部相依。將來電腦端（Node）直接共用同一套程式，不會有兩份規則。
+`packages/` 底下的套件都沒有外部相依。將來電腦端（Node）直接共用同一套程式，不會有兩份規則；
+AI 服務（Worker）也直接用 `packages/director-protocol`，格式檢查和手機是同一份。
 
 ### 規格 §7.3 的 Adapter 介面對照
 
@@ -290,26 +300,42 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 - 實驗版一次最多 10 分鐘；更長的片要等正式版改成分段辨識。
 - 辨識中網頁被系統重新載入（多半是記憶體不夠），下次打開會說明並建議改小模型。
 
+### D11：AI 剪輯導演：AI 只挑編號，金鑰放在使用者自己的 Cloudflare Worker（0.11.0）
+
+- 評估與理由見 [DECISIONS.md](DECISIONS.md)「AI 剪輯導演最小可用版」；設定步驟見 [AI_SETUP.md](AI_SETUP.md)。
+- 規格書 V2.0 讓 AI 產生剪輯計畫（EditGraph）；這裡更保守：AI 只回句子編號，時間由手機用字幕算，剪的動作仍是 Editkin 指令。
+  AI 回錯也剪不到別的地方，回覆格式不對整段不收。
+- 金鑰不能放在 GitHub Pages（公開）。代理放 Cloudflare Worker 免費方案：從 GitHub Actions 部署，設定全程手機能做；
+  不選 GAS（不能分段回應保活、UrlFetch 配額）、Supabase Edge Function（免費專案閒置會暫停，資料庫也還沒部署）。
+- 次數上限放在 Durable Object（SQLite），同時到的請求也不會少算；只有一組通關密語，給一個人用。要給別人用時改成帳號登入（Phase 1）。
+
 ## 6. 安全
 
 - 前端不放任何密鑰。
   - 雲端模式的前端只會有 Supabase 的 anon key。它本來就設計成公開，安全靠 RLS。
   - R2 金鑰只放在 Edge Function 的環境變數。
+  - AI 剪輯導演的 AI 金鑰只在 Cloudflare Worker 的 Secret（部署時從 GitHub Secrets 帶進去）；網頁只有使用者自己輸入的通關密語（存在那支手機）。
 - 資料庫：
   - 三張表都開 RLS，只能讀自己的；
   - 寫入只能走函式，函式都設 `search_path = ''`，防止被換掉同名物件；
   - 函式只開放給已登入的使用者，`anon` 和 `public` 都收回了執行權限。
 - 網頁：
   - 加 `noindex, nofollow`；
-  - 本機模式不連任何外部伺服器；唯一例外是自動字幕下載模型（Hugging Face，只下載、不上傳，畫面上有寫）；
+  - 本機模式不連任何外部伺服器。例外只有兩個，畫面上都有寫：
+    自動字幕下載模型（Hugging Face，只下載、不上傳）；AI 剪輯導演選了 AI 時，把字幕文字（編號、秒數、文字）送到使用者自己的 AI 服務；
   - 手機剪輯的影片只在手機上處理，不上傳。輸出暫存檔在取消、失敗、重新輸出時刪除。
+- AI 服務（`services/ai-proxy`）：
+  - 只回應允許的網址（Origin）；通關密語至少 12 個字，先算 SHA-256 再逐位元比對（比對時間不洩漏）；
+  - 請求邊讀邊數，超過 64 KB 不讀；格式不對不送 AI、不扣次數；每天、每月次數上限；
+  - 不寫 log、關掉 Workers 的記錄保存；回應 `no-store`；
+  - 部署工作流：金鑰寫進只有自己能讀的暫存檔交給 wrangler，用完刪掉；檢查服務時通關密語放在標頭檔給 curl 讀，不出現在指令列。
 - 第三方授權：建置時產生 `third-party-licenses.txt`，頁尾有連結（Mediabunny 是 MPL-2.0，散布時要附）。
   - 背景執行緒另外打包的套件（transformers.js、ONNX Runtime）由 `tools/build/workerLicenses.ts` 補進同一個檔；
     npm 套件沒附授權全文又沒補的，建置直接失敗。
 - CI：
   - 安裝套件時不執行套件自帶的腳本（`--ignore-scripts`）；
   - checkout 不保留 token；
-  - 工作流程權限只有讀取。
+  - 工作流程權限預設只有讀取（AI 服務部署要在手動部署後重建網頁，那一個 job 多 `actions: write`）。
 - 格式報告只有欄位名稱、型別、數量，**不含**字幕、檔名、路徑或數值。有 E2E 測試確認。
 
 ## 7. 低資源防禦準則對照
@@ -320,8 +346,8 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 | 影片（手機剪輯） | 影片只讀需要的片段，不整支載入；影像和聲音每 1 秒交錯處理；能寫檔就邊做邊寫（每塊 4 MiB），不能才放記憶體並限 200 MB；取消、失敗都刪暫存檔 |
 | 自動字幕 | 聲音 1 秒一段混音、降頻成 16 kHz 單聲道（10 分鐘約 38 MB），不整段解碼；辨識在背景執行緒，做完或取消就整個關掉；模型下載用瀏覽器快取，下載中斷可重試 |
 | 資料庫併發 | PostgreSQL 交易內 `for update`；斷線重送冪等（同一版內容、同作者不會存兩次）；衝突回明確代碼 |
-| API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試 |
-| 金鑰 | 不進前端、不進 repo；放 Supabase／GitHub Secrets |
+| API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試；AI 剪輯導演一段一段送（不同時送），斷線或 5xx 等 2／4 秒重試，服務端有每天／每月次數上限，ai-model-router 遇到限流會冷卻、換模型 |
+| 金鑰 | 不進前端、不進 repo；放 Supabase／GitHub Secrets；AI 金鑰只在 Cloudflare Worker 的 Secret |
 | iPhone 儲存 | 7 天未使用會被清：提醒加到主畫面，並申請 `persist()`；以存出的檔或雲端版本為準 |
 
 ## 8. 免費額度（2026-12 查證）
@@ -354,3 +380,9 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 
 - 出處：[R2 pricing](https://developers.cloudflare.com/r2/pricing/)
 - 【尚待驗證】開通 R2 可能要先綁定付款方式。綁了就要設帳單通知，或預算上限。
+
+### AI 剪輯導演（Groq、Cloudflare Workers）
+
+- Groq 免費方案、Cloudflare Workers 免費方案（含 SQLite 版 Durable Object）：不用綁信用卡，超過額度只會被拒絕。
+- 數字與資料政策（含出處、哪些沒有直接核對）見 [DECISIONS.md](DECISIONS.md)「AI 剪輯導演最小可用版」的「免費額度與資料政策」。
+- 服務自己再設每天 40 次、每月 400 次（Actions 變數可改）。換成付費供應商前，先到供應商後台設每月花費上限。

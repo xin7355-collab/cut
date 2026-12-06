@@ -2,14 +2,15 @@
   "name": "cut-relay",
   "private": true,
   "type": "module",
-  "description": "接力剪：與 Editkin 相容的手機接力剪輯工具（非官方）",
+  "description": "掌鏡：手機剪輯＋AI 導演，與 Editkin 相容（非官方）",
   "license": "MIT",
   "engines": {
     "node": ">=22.13"
   },
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "services/*"
   ],
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",

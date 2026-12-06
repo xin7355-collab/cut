@@ -65,15 +65,16 @@
 - 大檔暫存用 GitHub Release 附件（單檔上限 2 GiB、不進 git 歷史），repo 只放小標記檔觸發工作流。
 
 ## 7. 本專案資訊
-- 用途：「接力剪」——與 Editkin 相容（非官方）的手機剪輯工具，兩種用法：
+- 用途：「掌鏡」（2026-12-06 由「接力剪」改名；網址、repo、套件名 `@cut/*`、儲存鍵 `cut.*` 都不變）——與 Editkin 相容（非官方）的手機剪輯工具：
   - 手機剪輯：從相簿選影片、剪輯，直接在 iPhone 輸出 MP4（不需要電腦，影片不上傳；聲音要 iOS 26）。
+  - AI 剪輯導演：看字幕挑出要剪的句子（本機規則；可選雲端 AI，只送字幕文字），逐句確認後一次剪、可復原。
   - 接力：電腦存的 `.editkin.json` 在 iPhone 上改字幕、切片段，存成新檔帶回電腦用 Editkin 輸出。
   - 研究與計畫在 `docs/`（PROJECT_AUDIT、ARCHITECTURE、IMPLEMENTATION_PLAN、DECISIONS）；和 Editkin 的相容性在 `docs/editkin-compatibility/`（REPORT、SCHEMA、IMPORT-EXPORT、KNOWN-LIMITATIONS）。
   - 使用者要的、還沒做的功能記在 `docs/IMPLEMENTATION_PLAN.md` §7；外部開源方案的評估在 `docs/DECISIONS.md`（同一個點子先查這裡）。
 - 主要檔案：
   - `packages/project-adapter/`：讀檔、判斷版本、盤點未知欄位（`known.ts` 是 Editkin 0.15 的欄位清單）、規則檢查、照原檔排版寫回。
   - `packages/editor-core/`：剪輯指令（名稱刻意對齊 Editkin 的 `EditorCommand`，方便對照與將來交給 Editkin MCP 重播）、復原／重做、存出。
-  - `apps/web/`：手機 PWA（本機模式，不連任何伺服器；唯一例外是自動字幕從 Hugging Face 下載模型）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
+  - `apps/web/`：手機 PWA（本機模式；例外只有自動字幕從 Hugging Face 下載模型、AI 剪輯導演送字幕文字到使用者自己的 AI 服務）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
   - `apps/web/src/media/`：手機輸出 MP4（Mediabunny＋WebCodecs，MPL-2.0 原封使用、不改它的原始碼）。只輸出主畫面軌、聲音、字幕。
     字幕字型自帶 Noto Sans／Serif TC（`fonts.ts`，Fontsource 切片、OFL），畫布畫字前一定要先等字型。
   - `apps/web/src/media/speech*.ts`：自動字幕（實驗）。Whisper（transformers.js）在背景執行緒辨識；模型清單只在 `speech.ts` 的 `ASR_MODELS`。
@@ -91,17 +92,24 @@
     畫面比例（`set_project_resolution`）與片段位置（`update_clip_transform`），順序照 Editkin 0.15 輸出（等比放進畫布 → 以中心縮放、順時針轉 → 位移）。
   - `apps/web/src/media/mastering.ts`（響度量測、拉平、閃避、限幅、淡入淡出的公式，Node 可測）＋`audioChain.ts`（一秒一秒的處理鏈）＋`exportAudio.ts`（先量再輸出）＋`denoise.ts`（RNNoise wasm 人聲降噪）：
     輸出的聲音照 Editkin 0.15（背景音樂靠素材 `role: "background-music"` 判斷）；改了要和 `tests/fixtures/audio-reference.json` 比（`npm run audio:reference` 重產，要 ffmpeg）。
+  - AI 剪輯導演：`apps/web/src/media/director.ts`（本機規則、切段、勾選的句子換成剪輯指令，Node 可測）＋`directorService.ts`（一次送一段、重試、部分失敗）＋`components/AIDirector.tsx`；
+    `packages/director-protocol/`：手機與服務共用的格式、提示詞、回覆檢查（改了兩邊一起測）。
+  - `services/ai-proxy/`：AI 代理服務（Cloudflare Worker）：金鑰只在這裡、通關密語、每日／每月次數上限（Durable Object）；`Deploy AI service` 工作流部署。
+    `src/vendor/model_router.cjs` 是 skl `ai-model-router` 原封複製（不要改：改 skl 那份再整份複製）。本機測試 `npx wrangler dev`（步驟見 services/ai-proxy/README.md）。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
     `--snapshot=dev` 改比同 repo 的 GPL 開發快照（schemaVersion 9／10），`--start=editkin` 改從 Editkin 存過的檔開始。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。
-- 需要的 Secrets：目前無。Phase 1 起 Supabase URL／anon key 放 Actions Variables（anon key 本來就公開，安全靠 RLS）；
+- 需要的 Secrets：AI 剪輯導演才要（選用，步驟 `docs/AI_SETUP.md`）：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`GROQ_API_KEY`、`CUT_AI_PASSCODE`；
+  Actions 變數（選用）：`CUT_AI_PROVIDER`、`CUT_AI_DAILY_LIMIT`、`CUT_AI_MONTHLY_LIMIT`、`CUT_AI_URL`。
+  Phase 1 起 Supabase URL／anon key 放 Actions Variables（anon key 本來就公開，安全靠 RLS）；
   `service_role` 與 R2 金鑰只放伺服器端，絕不進前端。
 - 部署在哪：https://xin7355-collab.github.io/cut/（`Deploy web page` 工作流，push main 時跑；部署完自動等新版本號上線，
   再對正式網址跑完整 E2E）；`CI Quality Gate` 跑型別、單元、資料庫、E2E。這個開發環境連不到 github.io，線上驗證看 Actions 結果。
+  AI 服務：`Deploy AI service`（改到 `services/ai-proxy`、`packages/director-protocol` 時跑；Secrets 沒設時安靜略過；部署後實際呼叫一次）。
 - 特別注意：
   - Editkin 0.16 起閉源，EULA 禁止反組譯、禁止用它的程式或內建素材做競爭軟體：格式資訊只能來自 0.15 GPL 原始碼、
-    官方 Release Notes、使用者自己的專案檔。不要把 Editkin 的程式碼複製進來（本 repo 是 MIT）；名稱、圖示用自己的。
+    同 repo 的 GPL 開發快照（schemaVersion 9／10，2026-12-06 列為正式來源）、官方 Release Notes、使用者自己的專案檔。不要把 Editkin 的程式碼複製進來（本 repo 是 MIT）；名稱、圖示用自己的。
   - 原檔永遠不覆蓋；不認得的欄位原封保留；改完只擋「新出現的錯誤」。
   - 和 Editkin 0.34 的相容性還沒實測：介面與文件都不能宣稱已整合（實測步驟在 `docs/editkin-compatibility/IMPORT-EXPORT.md` §6）。
   - 改剪輯規則要補單元測試；改 `apps/web` 的行為要補 E2E。

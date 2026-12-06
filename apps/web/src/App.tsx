@@ -74,7 +74,7 @@ function Editor() {
       <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/90 px-3 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] backdrop-blur">
         <div className="mx-auto flex max-w-xl items-center gap-2">
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold tracking-wide text-amber-400">接力剪</div>
+            <div className="text-xs font-semibold tracking-wide text-amber-400">掌鏡</div>
             <div className="truncate text-sm text-slate-300">{view ? view.name : "手機剪輯台"}</div>
           </div>
           {session ? (

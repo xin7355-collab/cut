@@ -1,0 +1,28 @@
+# 掌鏡 AI 剪輯導演的代理服務。部署由 GitHub Actions 的「Deploy AI service」工作流負責（見 docs/AI_SETUP.md），
+# 金鑰與通關密語從 GitHub Secrets 帶進來，不寫在這裡。這個檔案在公開 repo，只放不怕被看到的設定。
+name = "cut-ai"
+main = "src/worker.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+# 每個版本另外產生的預覽網址用不到，關掉少一個能被呼叫的入口。
+preview_urls = false
+
+# 這些值部署時會被 Actions 變數覆蓋（CUT_AI_PROVIDER、CUT_AI_DAILY_LIMIT、CUT_AI_MONTHLY_LIMIT）；這裡是預設。
+[vars]
+ALLOWED_ORIGINS = "https://xin7355-collab.github.io"
+AI_PROVIDER = "groq"
+DAILY_LIMIT = "40"
+MONTHLY_LIMIT = "400"
+
+[[durable_objects.bindings]]
+name = "USAGE"
+class_name = "UsageCounter"
+
+# 免費方案只能用 SQLite 版的 Durable Object；這個只能在第一次部署時決定，之後不能改。
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UsageCounter"]
+
+# 不開 Cloudflare 的記錄保存：服務本來就不印內容，關掉是多一層保險。
+[observability]
+enabled = false

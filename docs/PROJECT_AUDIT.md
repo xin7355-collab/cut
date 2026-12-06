@@ -4,7 +4,7 @@
 - 調查對象：
   - Editkin 公開原始碼：`Hao0321/Editkin` commit `51b1e31`（2026-11-05），版本 0.15.0-preview.20261029
   - Editkin 正式版：v0.16.0、v0.17.0、v0.30.0～v0.34.0 的官方 Release 頁面，以及附件 `EULA.txt`
-  - 本 repo（接力剪）目前的程式碼
+  - 本 repo（掌鏡，2026-12-06 前叫「接力剪」）目前的程式碼
 - 2026-12-06 更新：規格書 V2.0 的 Phase 0 另寫在 [editkin-compatibility/](editkin-compatibility/REPORT.md)。
   新增的事實：標籤多了 v0.34.1～v0.34.3（同樣指向 `51b1e31`）；同一個 repo 有一個 GPL 開發快照分支，格式已升到 schemaVersion 9／10。
 
@@ -189,7 +189,7 @@
 - 【已確認】TRADEMARKS.md:3：GPL 不包含 Editkin 的名稱與商標。
   - 衍生作品可以說「與 Editkin 相容」，但要用自己的名稱、圖示與下載站。
 - 本專案的做法：
-  - 名稱用「接力剪」、自製圖示，介面寫「與 Editkin 相容（非官方）」，符合 TRADEMARKS.md。
+  - 名稱用自己的（「掌鏡」，原「接力剪」）、自製圖示，介面寫「與 Editkin 相容（非官方）」，符合 TRADEMARKS.md。
   - 【已確認】程式碼全部自行撰寫，採 MIT 授權。
     - 沒有複製 Editkin 的程式碼。
     - 欄位名稱、指令名稱和 Editkin 一致，是為了相容而對齊介面，不是複製程式。

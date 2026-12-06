@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { alignTime, formatClock, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
 import { mainVideoTrack, visualSegments } from "../media/plan";
 import type { TimeRange } from "../media/silence";
 import { CopyProgress, MediaNotice } from "./media";
+import { AIDirector } from "./AIDirector";
 import { AddMedia } from "./AddMedia";
 import { ColorPicker } from "./ColorPicker";
 import { CanvasPicker, ClipFramePicker } from "./FramePicker";
@@ -74,8 +75,14 @@ export function TimelineTab(props: TimelineProps) {
   const media = useMedia(session.key);
   const segments = useMemo(() => visualSegments(view), [view]);
   const linkedAny = segments.some((segment) => media.has(segment.assetId));
-  /** 自動剪空白算出來、還沒套用的「會被剪掉的地方」：畫在主畫面軌上讓使用者先看。 */
-  const [cutPreview, setCutPreview] = useState<TimeRange[] | null>(null);
+  /**
+   * 自動剪空白、AI 剪輯導演算出來、還沒套用的「會被剪掉的地方」：畫在主畫面軌上讓使用者先看。
+   * 兩個工具各一格：一個收掉預覽時不會把另一個的也清掉。
+   */
+  const [previews, setPreviews] = useState<{ silence: TimeRange[] | null; director: TimeRange[] | null }>({ silence: null, director: null });
+  const previewSilence = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, silence: ranges })), []);
+  const previewDirector = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, director: ranges })), []);
+  const cutPreview = useMemo(() => [...(previews.director ?? []), ...(previews.silence ?? [])], [previews]);
 
   return (
     <Card className="space-y-3 px-0 pb-3">
@@ -118,8 +125,10 @@ export function TimelineTab(props: TimelineProps) {
       </div>
       {/* 畫面比例不需要影片：電腦專案沒連結影片也能改（接力回電腦用 Editkin 輸出）。 */}
       {mainVideoTrack(view)?.clips.length ? <div className="px-4"><CanvasPicker controller={controller} view={view} /></div> : null}
+      {/* 看字幕挑句子不需要影片：電腦專案也能用（剪完帶回電腦用 Editkin 輸出）。先挑句子、再剪空白，所以排在前面。 */}
+      {mainVideoTrack(view)?.clips.length ? <div className="px-4"><AIDirector controller={controller} view={view} onPreview={previewDirector} /></div> : null}
       {/* 要有連結的影片才量得到聲音；電腦專案沒連結影片時不佔版面。 */}
-      {linkedAny ? <div className="px-4"><SilenceCut controller={controller} view={view} onPreview={setCutPreview} /></div> : null}
+      {linkedAny ? <div className="px-4"><SilenceCut controller={controller} view={view} onPreview={previewSilence} /></div> : null}
       {/* 先剪空白再加音樂（有音樂的地方不能自動剪），所以排在自動剪的下面。 */}
       {linkedAny ? <div className="px-4"><AddMedia controller={controller} view={view} playhead={alignTime(playhead, fps)} /></div> : null}
       {!view.editable.timeline ? <p className="px-4 text-sm text-amber-300">⛔ {view.editable.reasons[0]}</p> : null}
@@ -127,7 +136,7 @@ export function TimelineTab(props: TimelineProps) {
   );
 }
 
-function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelectedClipId, openCaption, cutPreview }: TimelineProps & { pps: number; cutPreview: TimeRange[] | null }) {
+function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelectedClipId, openCaption, cutPreview }: TimelineProps & { pps: number; cutPreview: readonly TimeRange[] }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const playheadRef = useRef(playhead);
@@ -230,10 +239,10 @@ function Timeline({ view, pps, playhead, setPlayhead, selectedClipId, setSelecte
                   <ClipBlock key={clip.id} clip={clip} pps={pps} kind={track.kind} photo={view.assetById.get(clip.assetId)?.kind === "image"} locked={track.locked} name={view.assetById.get(clip.assetId)?.name ?? clip.assetId} selected={clip.id === selectedClipId} onSelect={() => setSelectedClipId(clip.id === selectedClipId ? null : clip.id)} />
                 ))}
                 {/* 斜線紅底：不只靠顏色分辨（色弱也看得出來）；不擋手指，照樣點得到底下的片段。 */}
-                {track.id === mainId ? cutPreview?.map((range) => (
+                {track.id === mainId ? cutPreview.map((range, index) => (
                   <span
-                    key={range.start}
-                    data-testid="silence-mark"
+                    key={`${index}-${range.start}`}
+                    data-testid="cut-mark"
                     className="pointer-events-none absolute top-0 bottom-0 z-20 border-x border-rose-300 bg-[repeating-linear-gradient(135deg,rgba(244,63,94,0.75)_0_4px,rgba(244,63,94,0.35)_4px_8px)]"
                     style={{ left: range.start * pps, width: Math.max(2, (range.end - range.start) * pps) }}
                   />

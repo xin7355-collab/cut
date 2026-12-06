@@ -12,3 +12,6 @@ apps/web/playwright-report/
 .oracle/
 # 本機暫存
 .tmp/
+# wrangler（Cloudflare）的本機暫存與 wrangler dev 的本機資料；本機測試用的密語檔
+.wrangler/
+.dev.vars

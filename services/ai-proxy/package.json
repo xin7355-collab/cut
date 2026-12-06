@@ -1,0 +1,10 @@
+{
+  "name": "@cut/ai-proxy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "掌鏡 AI 剪輯導演的代理服務（Cloudflare Worker）：AI 金鑰只放這裡，手機只送字幕文字",
+  "dependencies": {
+    "@cut/director-protocol": "0.1.0"
+  }
+}

@@ -190,8 +190,11 @@ function defaultId(): string {
   return globalThis.crypto.randomUUID();
 }
 
-/** 剪一個片段的指令。有轉場時新小段的 id 先決定好，才能在同一批裡把離場轉場放回最後一小段。 */
-function cutCommands(clip: ClipView, keepRanges: KeepRange[], newId: () => string): EditCommand[] {
+/**
+ * 剪一個片段的指令。有轉場時新小段的 id 先決定好，才能在同一批裡把離場轉場放回最後一小段。
+ * AI 導演（director.ts）也用這一個，兩邊剪法才會一致。
+ */
+export function cutCommands(clip: ClipView, keepRanges: KeepRange[], newId: () => string): EditCommand[] {
   const { transitionIn, transitionOut } = clip;
   if (!transitionIn && !transitionOut) return [{ type: "smart_cut_clip", clipId: clip.id, keepRanges }];
   const segmentIds = keepRanges.map((_, index) => (index === 0 ? clip.id : `clip-${newId()}`));

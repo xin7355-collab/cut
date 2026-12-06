@@ -23,7 +23,7 @@ test("自動剪掉空白：先用紅色標出來、改設定立刻重算；剪�
   const result = page.getByTestId("silence-result");
   await expect(result).toContainText("找到 2 段空白，共 1.9 秒");
   await expect(result).toContainText("影片約 6.0 秒 → 4.1 秒");
-  await expect(page.getByTestId("silence-mark")).toHaveCount(2);
+  await expect(page.getByTestId("cut-mark")).toHaveCount(2);
   await expectNoHorizontalOverflow(page);
 
   // 改設定不用重新分析：前後留 0.4 秒 → 開頭剪 0.6、中間剪 0.7。
@@ -35,7 +35,7 @@ test("自動剪掉空白：先用紅色標出來、改設定立刻重算；剪�
   await result.getByRole("button", { name: "剪掉這 2 段空白（可復原）" }).click();
   await expect(page.getByText("已剪掉 2 段空白，共 1.9 秒。")).toBeVisible();
   await expect(clipButtons(page)).toHaveCount(2);
-  await expect(page.getByTestId("silence-mark")).toHaveCount(0);
+  await expect(page.getByTestId("cut-mark")).toHaveCount(0);
   await expect(page.getByText("/ 00:04:03")).toBeVisible();
 
   // 一次剪完的整批可以一次復原、再重做。

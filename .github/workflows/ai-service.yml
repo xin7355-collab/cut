@@ -1,0 +1,222 @@
+name: Deploy AI service
+
+# 部署 AI 剪輯導演的代理服務（Cloudflare Worker，services/ai-proxy）。設定步驟見 docs/AI_SETUP.md。
+# 金鑰與通關密語只從 GitHub Secrets 帶進 Cloudflare，不進 repo、不印出來。
+'on':
+  push:
+    branches: [main]
+    paths:
+      - 'services/ai-proxy/**'
+      - 'packages/director-protocol/**'
+      - '.github/workflows/ai-service.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-service
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 部署 AI 服務並實際呼叫一次
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # 手動部署成功後重新建置網頁，網頁才會帶上 AI 服務的網址（push 時網頁本來就會重新建置）。
+      actions: write
+    env:
+      # 不送 wrangler 的使用統計。
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_VERSION: '4.171.0'
+    steps:
+      # 「還沒設定」不是壞掉：缺 Secrets 時只留說明、不部署、不亮紅燈。
+      - name: Check settings
+        id: config
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PASSCODE: ${{ secrets.CUT_AI_PASSCODE }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PROVIDER: ${{ vars.CUT_AI_PROVIDER }}
+        run: |
+          provider="$(printf '%s' "${PROVIDER:-groq}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+          case "$provider" in
+            groq) key_name=GROQ_API_KEY ;;
+            openrouter) key_name=OPENROUTER_API_KEY ;;
+            gemini) key_name=GEMINI_API_KEY ;;
+            anthropic) key_name=ANTHROPIC_API_KEY ;;
+            *) echo "::error::Actions 變數 CUT_AI_PROVIDER 是「${provider}」，只能填 groq、openrouter、gemini、anthropic（不填＝groq）。"; exit 1 ;;
+          esac
+          missing=()
+          [ -n "$CF_TOKEN" ] || missing+=(CLOUDFLARE_API_TOKEN)
+          [ -n "$CF_ACCOUNT" ] || missing+=(CLOUDFLARE_ACCOUNT_ID)
+          # 只有空白也算沒設（手機貼上時常多帶換行）。
+          [[ "$PASSCODE" =~ [^[:space:]] ]] || missing+=(CUT_AI_PASSCODE)
+          [[ "$(printenv "$key_name")" =~ [^[:space:]] ]] || missing+=("$key_name")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### AI 服務還沒設定，這次沒有部署"
+              echo "缺少的 Secrets：${missing[*]}"
+              echo ""
+              echo "設定步驟：docs/AI_SETUP.md（設好後到 Actions 手動執行「Deploy AI service」）。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::AI 服務還沒設定（缺 ${missing[*]}），略過部署。步驟見 docs/AI_SETUP.md。"
+            exit 0
+          fi
+          # 字數用 node 算（中文、emoji 各算一個字），跟服務端的檢查一樣。
+          length="$(PASSCODE="$PASSCODE" node -e 'process.stdout.write(String(Array.from(process.env.PASSCODE.trim()).length))')"
+          if [ "$length" -lt 12 ]; then
+            echo "::error::CUT_AI_PASSCODE 太短（現在 ${length} 個字，至少 12 個）：通關密語是唯一擋住別人用掉你額度的東西，請改長一點再重跑。"
+            exit 1
+          fi
+          # 跟 packages/director-protocol 的 passcodeCharsOk 同一條規則：密語放在 HTTP 標頭，手機瀏覽器送不出中文與彎引號。
+          if ! PASSCODE="$PASSCODE" node -e 'process.exit(/^[\x20-\x7e]+$/.test(process.env.PASSCODE.trim()) ? 0 : 1)'; then
+            echo "::error::CUT_AI_PASSCODE 裡有中文、全形字或彎引號（’）：通關密語放在 HTTP 標頭裡，手機瀏覽器只送得出英文字母、數字和符號，請改掉再重跑。"
+            exit 1
+          fi
+          case "$provider" in
+            anthropic) echo "::warning::AI 供應商是付費的（${provider}）：請先到供應商後台設定每月花費上限。" ;;
+            gemini) echo "::warning::Gemini 免費層會把送出的內容拿去改進模型；字幕內容較私密時建議改回 groq。" ;;
+          esac
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "provider=$provider" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies (lockfile only)
+        if: steps.config.outputs.ready == 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Test the service before deploy
+        if: steps.config.outputs.ready == 'true'
+        run: npx vitest run services/ai-proxy packages/director-protocol
+
+      # 第一次用 Cloudflare Workers 的帳號要先有 workers.dev 子網域，沒有的話 wrangler 在 CI 只會丟英文錯誤。
+      - name: Check the workers.dev subdomain
+        if: steps.config.outputs.ready == 'true'
+        id: subdomain
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ai"
+          status="$(curl -sS -o "$RUNNER_TEMP/ai/subdomain.json" -w '%{http_code}' --max-time 20 \
+            -H "Authorization: Bearer $CF_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/subdomain")" || status=0
+          sub="$(node -e 'try { const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write((j.success && j.result && j.result.subdomain) || ""); } catch {}' "$RUNNER_TEMP/ai/subdomain.json")"
+          if [ -n "$sub" ]; then
+            echo "url=https://$(sed -n 's/^name = "\(.*\)"$/\1/p' services/ai-proxy/wrangler.toml).${sub}.workers.dev" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -q '10007' "$RUNNER_TEMP/ai/subdomain.json" 2>/dev/null; then
+            echo "::error::這個 Cloudflare 帳號還沒有 workers.dev 子網域：用手機開 https://dash.cloudflare.com → Workers & Pages，第一次進去時照畫面設定子網域，再重跑這個工作流。"
+          elif [ "$status" = "401" ] || [ "$status" = "403" ]; then
+            echo "::error::Cloudflare 拒絕了 CLOUDFLARE_API_TOKEN（HTTP $status）：確認 Token 是用「Edit Cloudflare Workers」範本建立、帳號選對了，CLOUDFLARE_ACCOUNT_ID 也要是同一個帳號。"
+          else
+            echo "::error::查不到 workers.dev 子網域（HTTP $status）：Cloudflare 可能暫時有問題，稍後重跑；一直如此就檢查 CLOUDFLARE_ACCOUNT_ID。"
+          fi
+          exit 1
+
+      - name: Deploy to Cloudflare
+        if: steps.config.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CUT_AI_PASSCODE: ${{ secrets.CUT_AI_PASSCODE }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PROVIDER: ${{ steps.config.outputs.provider }}
+          DAILY_LIMIT: ${{ vars.CUT_AI_DAILY_LIMIT }}
+          MONTHLY_LIMIT: ${{ vars.CUT_AI_MONTHLY_LIMIT }}
+        run: |
+          # 金鑰寫進只有自己能讀的暫存檔（JSON，不會被當成指令展開），跟這一版程式一起上傳，用完就刪。
+          umask 077
+          secrets_file="$RUNNER_TEMP/ai/secrets.json"
+          trap 'rm -f "$secrets_file"' EXIT
+          node -e '
+            const out = {};
+            for (const name of ["CUT_AI_PASSCODE", "GROQ_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"]) {
+              const value = (process.env[name] || "").trim();
+              if (value) out[name] = value;
+            }
+            process.stdout.write(JSON.stringify(out));
+          ' > "$secrets_file"
+          args=(deploy --config services/ai-proxy/wrangler.toml --secrets-file "$secrets_file" --var "AI_PROVIDER:$PROVIDER")
+          # 次數上限只收整數；沒設或看不懂就用 wrangler.toml 的預設（服務端也會再檢查一次）。
+          if [[ "$DAILY_LIMIT" =~ ^[0-9]+$ ]]; then args+=(--var "DAILY_LIMIT:$DAILY_LIMIT"); fi
+          if [[ "$MONTHLY_LIMIT" =~ ^[0-9]+$ ]]; then args+=(--var "MONTHLY_LIMIT:$MONTHLY_LIMIT"); fi
+          npx --yes "wrangler@${WRANGLER_VERSION}" "${args[@]}"
+
+      # 部署成功不代表能用：用通關密語問一次狀態，再用假的三句逐字稿實際請 AI 挑一次（用掉 1 次額度）。
+      - name: Check the live service
+        if: steps.config.outputs.ready == 'true'
+        env:
+          URL: ${{ steps.subdomain.outputs.url }}
+          CUT_AI_PASSCODE: ${{ secrets.CUT_AI_PASSCODE }}
+          PROVIDER: ${{ steps.config.outputs.provider }}
+        run: |
+          out="$RUNNER_TEMP/ai"
+          # 通關密語放進只有自己能讀的標頭檔給 curl 讀（-H @檔案），不出現在指令列上。
+          trap 'rm -f "$out/auth.txt"' EXIT
+          node -e 'require("fs").writeFileSync(process.argv[1], "Authorization: Bearer " + process.env.CUT_AI_PASSCODE.trim() + "\n", { mode: 0o600 })' "$out/auth.txt"
+          # 新部署的 Worker 要幾秒才會在每個地區生效。
+          ready=""
+          for _ in $(seq 1 12); do
+            if curl -fsS --max-time 15 "$URL/health" -o "$out/health.json" && grep -q '"ready":true' "$out/health.json"; then ready=1; break; fi
+            sleep 5
+          done
+          if [ -z "$ready" ]; then
+            echo "::error::AI 服務部署了，但 1 分鐘內 $URL/health 都沒有回「準備好了」。稍後重跑這個工作流；一直如此就到 Cloudflare 的 Workers & Pages 看 cut-ai 的狀態。"
+            exit 1
+          fi
+          curl -sS --max-time 30 -H @"$out/auth.txt" "$URL/check" -o "$out/check.json" || true
+          models="$(node -e 'try { const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(String(j.ok ? j.models : -1)); } catch { process.stdout.write("-1"); }' "$out/check.json")"
+          if [ "$models" = "-1" ]; then
+            echo "::error::用 CUT_AI_PASSCODE 問服務狀態失敗：$(head -c 300 "$out/check.json")"
+            exit 1
+          fi
+          if [ "$models" -lt 1 ]; then
+            echo "::error::服務取不到 ${PROVIDER} 的模型清單：多半是金鑰不對或被停用，請重新產生金鑰、更新 GitHub Secret 後重跑。"
+            exit 1
+          fi
+          printf '%s' '{"v":1,"style":"highlights","target":null,"part":{"index":1,"count":1},"lines":[{"n":1,"d":2.5,"t":"大家好，今天要介紹澎湖的海"},{"n":2,"d":1,"t":"嗯"},{"n":3,"d":3,"t":"這裡的海水非常清澈，適合浮潛"}]}' > "$out/plan.json"
+          curl -sS --max-time 240 -X POST -H @"$out/auth.txt" -H 'Content-Type: application/json' --data-binary @"$out/plan.json" "$URL/plan" -o "$out/reply.json" || true
+          result="$(node -e 'try { const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(j.ok ? "ok" : (j.code || "?") + "：" + j.message); } catch { process.stdout.write("看不懂的回應"); }' "$out/reply.json")"
+          {
+            echo "### AI 服務已部署"
+            echo "- 網址：$URL（已寫進網頁，下次網頁部署後生效）"
+            echo "- 供應商：$PROVIDER，可用模型 $models 個"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" = "ok" ]; then
+            echo "- 實際請 AI 挑一次：成功" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # AI 暫時忙碌（限流、額度）不是部署壞掉：警告就好，手機上照樣可以用本機整理。
+            echo "- 實際請 AI 挑一次：沒成功（${result:0:300}）" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::部署成功，但這次實際請 AI 挑段落沒成功：${result:0:300}"
+          fi
+
+      - name: Rebuild the web page with the service address
+        if: steps.config.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/pages.yml/dispatches" -f ref=main

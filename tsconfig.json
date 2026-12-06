@@ -9,6 +9,7 @@
   },
   "include": [
     "packages/*/src",
+    "services/*/src",
     "apps/web/src",
     "apps/web/e2e",
     "apps/web/vite.config.ts",

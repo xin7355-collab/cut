@@ -227,7 +227,7 @@ test.describe("PWA", () => {
       const href = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href;
       return (await fetch(href)).json() as Promise<{ name: string; start_url: string; display: string; icons: unknown[] }>;
     });
-    expect(manifest).toMatchObject({ name: "接力剪", start_url: "/cut/", display: "standalone" });
+    expect(manifest).toMatchObject({ name: "掌鏡", start_url: "/cut/", display: "standalone" });
     expect(manifest.icons).toHaveLength(3);
 
     // 等 Service Worker 接管後才測離線：iPhone 在收訊差的地方要能打開已裝好的 App。

@@ -1,0 +1,11 @@
+{
+  "name": "@cut/director-protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 剪輯導演：手機和 AI 服務之間的格式約定（兩邊共用的檢查與提示詞）",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts"
+}
