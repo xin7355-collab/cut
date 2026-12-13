@@ -349,6 +349,7 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 | API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試；AI 剪輯導演一段一段送（不同時送），斷線或 5xx 等 2／4 秒重試，服務端有每天／每月次數上限，ai-model-router 遇到限流會冷卻、換模型 |
 | 金鑰 | 不進前端、不進 repo；放 Supabase／GitHub Secrets；AI 金鑰只在 Cloudflare Worker 的 Secret |
 | iPhone 儲存 | 7 天未使用會被清：提醒加到主畫面，並申請 `persist()`；以存出的檔或雲端版本為準 |
+| 換新版（PWA） | 選檔、讀檔、存影片副本、輸出、自動字幕、打字時都不重載（`lib/updateGate.ts`）；被擋過的新版等使用者離開 App 才換；選檔或讀檔到一半網頁被重開，打開時提醒重選（`lib/pickGuard.ts`） |
 
 ## 8. 免費額度（2026-12 查證）
 

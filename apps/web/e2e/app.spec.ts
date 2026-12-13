@@ -1,5 +1,10 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openSample, seekSeconds, test } from "./helpers";
+import { makeVideo } from "./media";
 
 test("首頁：不被搜尋引擎收錄、有 PWA 設定、手機畫面不溢出", async ({ page }) => {
   await page.goto("./");
@@ -218,6 +223,8 @@ test("認不出的格式：可以複製不含內容的格式報告", async ({ pa
 
 test.describe("PWA", () => {
   test.use({ serviceWorkers: "allow" });
+  // 「新版上線」的測試會改本機建置的 sw.js：同一組依序跑，別的 PWA 測試才不會半路被換新版。
+  test.describe.configure({ mode: "default" });
 
   test("Service Worker 註冊成功、manifest 正確，離線也打得開", async ({ page, context }) => {
     await page.goto("./");
@@ -262,5 +269,56 @@ test.describe("PWA", () => {
     await nav(page, "字幕").click();
     await expect.poll(loadedFaces, { message: "沒網路時從手機上的快取載入字型" }).toBeGreaterThan(0);
     await context.setOffline(false);
+  });
+
+  test("選檔器開著時剛好有新版：不重載、選的影片照常收到；離開 App 時才換新版", async ({ page }) => {
+    test.skip(Boolean(process.env.E2E_BASE_URL), "要改本機建置的 sw.js 假裝部署新版，正式網址不能這樣測");
+    const sw = fileURLToPath(new URL("../dist/sw.js", import.meta.url));
+    const original = readFileSync(sw, "utf8");
+    const dir = mkdtempSync(join(tmpdir(), "cut-e2e-sw-"));
+    try {
+      const video = makeVideo(dir, "red.mp4", { color: "red", tone: 440, seconds: 2 });
+      await page.goto("./");
+      await page.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+      });
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+      let loads = 0;
+      page.on("load", () => {
+        loads += 1;
+      });
+
+      // 假裝部署了新版：sw.js 內容不同，瀏覽器就當成有新版本（和真的部署一樣觸發 onNeedRefresh）。
+      writeFileSync(sw, `${original}\n// 新版\n`);
+      const chooser = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "選擇影片" }).click();
+      const fileChooser = await chooser;
+      // 和回到 App 時一樣檢查新版，等新版裝好、在等著換。
+      await page.evaluate(async () => {
+        await (await navigator.serviceWorker.getRegistration())?.update();
+      });
+      await expect.poll(() => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting))).toBe(true);
+      // 修好前：這段時間內頁面就重載了，相簿按 ✓ 後檔案送不進來、畫面沒有任何反應。
+      await page.waitForTimeout(1500);
+      expect(loads, "選檔器開著時不能換新版").toBe(0);
+
+      await fileChooser.setFiles(video);
+      await expect(page.getByText("已加入 1 支影片，照選的順序排好了。")).toBeVisible();
+      await page.waitForTimeout(1000);
+      expect(loads, "剛建好專案、還在畫面上：不換，免得跳回專案頁").toBe(0);
+
+      // 離開 App（頁面藏到背景）時才換新版，回來就是新版；剛才的專案還在。
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect.poll(() => loads, { message: "離開 App 後換上新版" }).toBe(1);
+      await expect(page.getByRole("heading", { name: "這台手機上改過的專案" })).toBeVisible();
+      expect(await page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting)), "新版已經接手").toBe(false);
+    } finally {
+      writeFileSync(sw, original);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

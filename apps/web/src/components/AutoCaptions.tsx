@@ -12,6 +12,7 @@ import { loadPending, loadSettings, savePending, saveSettings, type CaptionSetti
 import type { RecognizeProgress } from "../media/speechRecognizer";
 import { copyText } from "../lib/share";
 import { toast } from "../lib/toast";
+import { holdReload } from "../lib/updateGate";
 import { keepScreenOn } from "../lib/wakeLock";
 import { Button, Help } from "./ui";
 
@@ -134,6 +135,8 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     if (status.kind !== "running") return;
+    // 辨識到一半換新版會整段白做（模型也要重載）：做完才換（見 updateGate）。
+    const releaseUpdate = holdReload();
     const timer = setInterval(() => setTick((value) => value + 1), 1000);
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     // 記下「切到背景」與「自己離開網頁」：下次打開時才分得出是被系統關掉（記憶體不夠），還是使用者走開了。
@@ -148,6 +151,7 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
     return () => {
+      releaseUpdate();
       clearInterval(timer);
       window.removeEventListener("beforeunload", warn);
       document.removeEventListener("visibilitychange", onVisibility);

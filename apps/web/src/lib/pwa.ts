@@ -1,4 +1,5 @@
 import { registerSW } from "virtual:pwa-register";
+import { updateGate } from "./updateGate";
 
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 let flushBeforeReload: () => Promise<void> = async () => {};
@@ -16,25 +17,14 @@ function isTyping(): boolean {
 
 /**
  * 有新版就自動換上（CLAUDE.md：手機上的舊頁面偵測到新版要自動重載）。
- * 但正在打字時先等：重載會吃掉還沒按完成的字幕。
+ * 什麼時候換由 updateGate 決定：選檔、讀檔、輸出、打字時先等（重載會吃掉選好的影片和還沒按完成的字幕）。
  */
 export function startUpdateWatcher(): void {
   if (!("serviceWorker" in navigator)) return;
-  let pending = false;
-  const apply = () => {
-    if (!pending) return;
-    if (isTyping()) {
-      document.addEventListener("focusout", () => setTimeout(apply, 500), { once: true });
-      return;
-    }
-    pending = false;
-    void flushBeforeReload().finally(() => void updateServiceWorker(true));
-  };
   const updateServiceWorker = registerSW({
     immediate: true,
     onNeedRefresh() {
-      pending = true;
-      apply();
+      updateGate.request();
     },
     onRegisteredSW(_url, registration) {
       if (!registration) return;
@@ -44,5 +34,14 @@ export function startUpdateWatcher(): void {
         if (document.visibilityState === "visible") check();
       });
     },
+  });
+  updateGate.attach({
+    reload: () => void flushBeforeReload().finally(() => void updateServiceWorker(true)),
+    isTyping,
+    isHidden: () => document.visibilityState === "hidden",
+    afterTyping: (retry) => document.addEventListener("focusout", () => setTimeout(retry, 500), { once: true }),
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") updateGate.hidden();
   });
 }

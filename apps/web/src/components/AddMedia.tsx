@@ -110,8 +110,8 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
       <div className="space-y-3 pb-3 leading-relaxed">
         <p>影片和照片照選的順序接在最後面；要換位置，加好後點片段用「移到播放頭」。</p>
         <div className="grid grid-cols-2 gap-2">
-          <FilePickButton accept="video/*" disabled={disabled} onFiles={(files) => void addVisual(files, "影片")} testId="add-video-input">＋ 影片</FilePickButton>
-          <FilePickButton accept="image/*" disabled={disabled} onFiles={(files) => void addVisual(files, "照片")} testId="add-photo-input">＋ 照片</FilePickButton>
+          <FilePickButton accept="video/*" what="影片" disabled={disabled} onFiles={(files) => addVisual(files, "影片")} testId="add-video-input">＋ 影片</FilePickButton>
+          <FilePickButton accept="image/*" what="照片" disabled={disabled} onFiles={(files) => addVisual(files, "照片")} testId="add-photo-input">＋ 照片</FilePickButton>
         </div>
         <label className="block">
           <span className="mb-1 block text-xs text-slate-400">每張照片顯示</span>
@@ -135,7 +135,7 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
             </select>
           </label>
         </div>
-        <FilePickButton accept={MUSIC_ACCEPT} multiple={false} disabled={disabled} onFiles={(files) => void addMusic(files)} testId="add-music-input" className="w-full">＋ 背景音樂</FilePickButton>
+        <FilePickButton accept={MUSIC_ACCEPT} what="音樂檔" multiple={false} disabled={disabled} onFiles={addMusic} testId="add-music-input" className="w-full">＋ 背景音樂</FilePickButton>
         {busy ? <p className="text-slate-400" role="status">{busy}</p> : null}
         {!view.editable.timeline ? <p className="text-amber-200">⛔ {view.editable.reasons[0] ?? "這個專案只能檢視。"}</p> : null}
 

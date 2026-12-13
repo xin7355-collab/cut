@@ -16,6 +16,7 @@ import { edgeFade, programFade } from "./mastering";
 import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment, type VisualSegment } from "./plan";
 import { placementOf, type Size } from "./placement";
 import { containRect, frameEffectAt, NO_EFFECT, type FrameEffect, type Rect } from "./transitions";
+import { holdReload } from "../lib/updateGate";
 
 /** 給使用者看的輸出錯誤（訊息裡有可以怎麼做）。 */
 export class RenderError extends Error {
@@ -144,6 +145,8 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     if (document.visibilityState === "hidden") interrupted = true;
   };
   document.addEventListener("visibilitychange", onVisibility);
+  // 輸出到一半換新版會整段白做：輸出完才換（見 updateGate）。
+  const releaseUpdate = holdReload();
 
   try {
     // 照片不經過影音函式庫：畫到那一段時才用 <img> 解（rasterizeImage）。
@@ -356,6 +359,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     if (disk) await disk.root.removeEntry(DISK_FILE).catch(() => undefined);
     throw toUserError(error, interrupted, signal);
   } finally {
+    releaseUpdate();
     releaseCanvas(still?.canvas ?? null);
     grader?.dispose();
     document.removeEventListener("visibilitychange", onVisibility);

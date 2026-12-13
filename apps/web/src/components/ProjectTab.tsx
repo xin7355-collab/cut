@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   buildInventory, createPhoneProject, defaultPhoneProjectName, entityLabel, formatClock, PROJECT_MAX_BYTES, safeFileStem, shapeReport, usableFrames,
@@ -28,7 +28,6 @@ function formatDate(time: number): string {
 
 export function ProjectTab({ controller, onStart }: { controller: SessionController; onStart: () => void }) {
   const { session, view } = controller;
-  const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   // 不設上限：清單只讀小小的 meta 表；藏起來的舊專案仍佔空間，使用者卻看不到、刪不掉。
   const projects = useLiveQuery(() => db.projects.orderBy("updatedAt").reverse().toArray(), [], [] as ProjectMeta[]);
@@ -39,9 +38,7 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
     if (opened && !needsReview(opened)) onStart();
   };
 
-  const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+  const openFile = async ([file]: File[]) => {
     if (!file) return;
     // 先看大小再讀：選錯成影片檔時，整個讀進來會讓 iPhone 記憶體爆掉。
     if (file.size > PROJECT_MAX_BYTES) {
@@ -98,9 +95,10 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
       <Card>
         <h2 className="mb-1 text-lg font-semibold">{session ? "開啟其他專案" : "開啟 Editkin 專案"}</h2>
         <p className="mb-3 text-sm text-slate-400">選電腦上 Editkin 存的 <code className="text-slate-300">.editkin.json</code> 專案檔（先存到 iCloud 雲碟或傳到手機）。</p>
-        <input ref={fileInput} type="file" accept=".json,application/json" className="hidden" onChange={onFile} data-testid="file-input" />
         <div className="grid grid-cols-1 gap-2">
-          <Button tone="primary" disabled={busy} onClick={() => fileInput.current?.click()}>{busy ? "讀取中…" : "選擇專案檔"}</Button>
+          <FilePickButton accept=".json,application/json" what="專案檔" multiple={false} tone="primary" disabled={busy} onFiles={openFile} testId="file-input">
+            {busy ? "讀取中…" : "選擇專案檔"}
+          </FilePickButton>
           <Button disabled={busy} onClick={() => void openSample()}>用範例專案試試看</Button>
         </div>
         {projects.length ? (
@@ -290,7 +288,7 @@ function NewPhoneProject({ controller, onStart }: { controller: SessionControlle
     <Card>
       <h2 className="mb-1 text-lg font-semibold">用手機裡的影片剪輯</h2>
       <p className="mb-3 text-sm text-slate-400">從相簿選影片（可以一次選好幾支，照選的順序排），剪好直接在手機輸出 MP4、存回相簿。不用電腦，影片也不會上傳。</p>
-      <FilePickButton accept="video/*" tone="primary" className="w-full" disabled={progress !== null} onFiles={(files) => void create(files)} testId="video-input">
+      <FilePickButton accept="video/*" what="影片" tone="primary" className="w-full" disabled={progress !== null} onFiles={create} testId="video-input">
         {progress ?? "選擇影片"}
       </FilePickButton>
       <div className="mt-3">

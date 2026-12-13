@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import Dexie, { type EntityTable } from "dexie";
 import { useLiveQuery } from "dexie-react-hooks";
+import { holdReload } from "../lib/updateGate";
 import { db as projectsDb } from "../state/storage";
 import { getMedia, linkMedia, unlinkMedia, type LinkedMedia } from "./library";
 import { createMediaStore, type CopyStatus, type CopyUsage, type StoredFile, type StoredLink } from "./mediaStore";
@@ -134,7 +135,10 @@ export async function restoreMediaCopies(sessionKey: string): Promise<void> {
 /** 選好影片、連結到素材後呼叫：背景存一份副本。 */
 export function saveMediaCopies(sessionKey: string, entries: ReadonlyArray<readonly [string, LinkedMedia]>): void {
   const fresh = entries.filter(([, media]) => !restoredFiles.has(media.file));
-  if (fresh.length) void mediaCopies.save(sessionKey, fresh);
+  if (!fresh.length) return;
+  // 存到一半換新版會中斷，選的 File 重載後也沒了、續存不了：存完才換。
+  const release = holdReload();
+  void mediaCopies.save(sessionKey, fresh).finally(release);
 }
 
 /** 刪掉這個專案的副本。keepProject：專案還要用，把畫面上用到副本的素材取消連結（之後要重選）。 */

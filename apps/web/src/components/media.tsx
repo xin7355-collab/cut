@@ -1,41 +1,116 @@
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type { ProjectView } from "@cut/project-adapter";
 import { linkMedia, matchMedia, useMedia, type LinkedMedia } from "../media/library";
 import { saveMediaCopies, useCopyStatus, useCopyUsage } from "../media/mediaCopies";
 import type { CopyStatus } from "../media/mediaStore";
 import { visualSegments } from "../media/plan";
 import { formatBytes } from "../lib/format";
+import { clearPick, emptyPickMessage, markPick, sessionStore } from "../lib/pickGuard";
 import { toast } from "../lib/toast";
+import { holdReload } from "../lib/updateGate";
 import { Button } from "./ui";
 
 /** 影片、聲音、照片都能選：背景音樂可以從手機的「檔案」App 連結，照片從相簿。 */
 export const MEDIA_ACCEPT = "video/*,audio/*,image/*";
 
 /**
+ * 按了選檔、還沒收到檔案也沒收到取消時，最多等多久：之後按鈕恢復原狀、不再擋換新版。
+ * iOS 16.4 起取消會送 cancel 事件，這只是保險（萬一相簿取消時沒送）；大影片從 iCloud 下載可能更久，
+ * 那時檔案晚點到一樣照常處理。
+ */
+const PICK_WAIT_MS = 3 * 60 * 1000;
+
+/**
  * 按鈕＋隱藏的檔案選擇器。iPhone 上 accept 有 video/* 時會出現「照片圖庫／拍攝影片／選擇檔案」，
  * multiple 讓使用者在相簿裡一次勾好幾支（照勾選順序排）。
+ *
+ * 在相簿按 ✓ 之後，iPhone 可能還要先從 iCloud 下載或轉檔才把檔案交給網頁：這段時間按鈕顯示「手機準備中…」，
+ * 不然畫面和按 ✓ 之前一模一樣，使用者以為沒反應。選檔與讀檔期間不換新版（見 updateGate：重載會把選好的檔案丟掉），
+ * 也在 sessionStorage 記一筆，萬一網頁被重開，打開時告訴使用者要重選（見 pickGuard）。
  */
-export function FilePickButton({ accept, multiple = true, disabled, onFiles, children, tone = "neutral", testId, className }: {
+export function FilePickButton({ accept, multiple = true, disabled, onFiles, children, what, tone = "neutral", testId, className }: {
   accept: string;
   multiple?: boolean;
   disabled?: boolean;
-  onFiles: (files: File[]) => void;
+  /** 回傳 Promise 時，等它結束才算選檔結束（期間不換新版）。 */
+  onFiles: (files: File[]) => void | Promise<unknown>;
   children: ReactNode;
+  /** 選的是什麼（「影片」「照片」「專案檔」…）：放進等待與出錯的訊息。 */
+  what: string;
   tone?: "primary" | "neutral" | "ghost";
   testId?: string;
   className?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const waiting = useRef<{ release: () => void; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [isWaiting, setIsWaiting] = useState(false);
+
+  const stopWaiting = useCallback(() => {
+    const current = waiting.current;
+    if (!current) return;
+    waiting.current = null;
+    clearTimeout(current.timer);
+    current.release();
+    setIsWaiting(false);
+  }, []);
+
+  useEffect(() => {
+    const element = input.current;
+    const onCancel = () => {
+      stopWaiting();
+      clearPick(sessionStore());
+    };
+    element?.addEventListener("cancel", onCancel);
+    return () => {
+      element?.removeEventListener("cancel", onCancel);
+      // 按鈕不見了（換分頁、關專案）就不再等：不然會一直擋著換新版。
+      stopWaiting();
+    };
+  }, [stopWaiting]);
+
+  const open = () => {
+    stopWaiting();
+    const timer = setTimeout(() => {
+      stopWaiting();
+      clearPick(sessionStore());
+    }, PICK_WAIT_MS);
+    waiting.current = { release: holdReload(), timer };
+    setIsWaiting(true);
+    markPick(sessionStore(), { what, phase: "picking", at: Date.now() });
+    input.current?.click();
+  };
+
   const onChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     // 先清掉：同一支影片再選一次也要觸發（例如重新整理後重新連結）。
     event.target.value = "";
-    if (files.length) onFiles(files);
+    stopWaiting();
+    if (!files.length) {
+      // 有送出 change 卻沒有檔案：以前在這裡默默結束，畫面什麼都沒變。
+      clearPick(sessionStore());
+      toast(emptyPickMessage(what), "error");
+      return;
+    }
+    markPick(sessionStore(), { what, phase: "reading", at: Date.now() });
+    const release = holdReload();
+    const finish = () => {
+      release();
+      clearPick(sessionStore());
+    };
+    try {
+      void Promise.resolve(onFiles(files)).finally(finish);
+    } catch (error) {
+      finish();
+      throw error;
+    }
   };
+
   return (
     <>
       <input ref={input} type="file" accept={accept} multiple={multiple} className="hidden" onChange={onChange} data-testid={testId} />
-      <Button tone={tone} disabled={disabled} className={className} onClick={() => input.current?.click()}>{children}</Button>
+      <Button tone={tone} disabled={disabled} className={className} onClick={open} aria-busy={isWaiting || undefined}>
+        {isWaiting ? "手機準備中…" : children}
+      </Button>
     </>
   );
 }
@@ -172,7 +247,7 @@ export function MediaNotice({ sessionKey, view, compact = false }: { sessionKey:
       </p>
       {compact ? null : <CopyNote status={copies} storedBytes={storedBytes} complete={complete} />}
       <div className="mt-2">
-        <FilePickButton accept={MEDIA_ACCEPT} disabled={progress !== null} onFiles={(files) => void link(files)} tone={complete ? "ghost" : "primary"} testId="link-media-input" className="w-full">
+        <FilePickButton accept={MEDIA_ACCEPT} what={summary.unit === "支影片" ? "影片" : "影片和照片"} disabled={progress !== null} onFiles={link} tone={complete ? "ghost" : "primary"} testId="link-media-input" className="w-full">
           {progress ?? `${complete ? "重新選擇" : "選擇手機裡的"}${summary.unit === "支影片" ? "影片" : "影片和照片"}`}
         </FilePickButton>
       </div>
