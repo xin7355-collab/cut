@@ -13,7 +13,7 @@ import type { RecognizeProgress } from "../media/speechRecognizer";
 import { copyText } from "../lib/share";
 import { toast } from "../lib/toast";
 import { holdReload } from "../lib/updateGate";
-import { keepScreenOn } from "../lib/wakeLock";
+import { holdScreen } from "../lib/wakeLock";
 import { Button, Help } from "./ui";
 
 type Progress = { stage: "audio"; fraction: number } | RecognizeProgress;
@@ -201,7 +201,7 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
     record("audio");
     setInterrupted(null);
     setStatus({ kind: "running", progress: { stage: "audio", fraction: 0 }, startedAt });
-    const release = await keepScreenOn();
+    const release = holdScreen();
     try {
       const [{ extractSpeechAudio }, { recognizeSpeech }] = await Promise.all([import("../media/speechAudio"), import("../media/speechRecognizer")]);
       const extractStart = performance.now();
@@ -251,7 +251,7 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
     } finally {
       pending.current = null;
       savePending(null);
-      release?.();
+      release();
       if (abort.current === run) abort.current = null;
     }
   };

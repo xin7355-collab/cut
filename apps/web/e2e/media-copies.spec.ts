@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav } from "./helpers";
-import { averageColor, copyFiles, downloadVideo, exportVideo, test } from "./media";
+import { averageColor, copyFiles, downloadVideo, exportVideo, makeBigVideo, test } from "./media";
+import { controlCopies, copiesStopped, copyRecord, copyStarts, holdCopies, releaseCopies, stopNextCopyPartway, storedSha256 } from "./system";
 
 /** 在「專案」頁用手機裡的影片建立新專案（建好會跳到時間軸），再回「專案」頁看副本的狀態。 */
 async function createPhoneProject(page: Page, files: string[]) {
@@ -133,4 +136,66 @@ test("影片副本：上次寫到一半被關掉的檔、資料庫沒記到的�
   await expect.poll(() => copyFiles(page), { timeout: 15_000 }).toEqual(kept);
   await recentProjects(page).getByRole("button", { name: /^手機剪輯/ }).click();
   await expectAllLinked(page, 1);
+});
+
+const MiB = 1024 * 1024;
+const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+/**
+ * 建專案時讓副本只寫到一部分就停住（每 1 MB 確定寫進一次），再重新整理（像 iPhone 把 App 關掉），打開專案。
+ * 回傳重新整理後資料庫裡的紀錄：接著存要從它的 copied 開始。
+ */
+async function interruptCopy(page: Page, path: string, name: string, different = false) {
+  await controlCopies(page);
+  await page.goto("./");
+  await stopNextCopyPartway(page, { keep: 0.6, flushEvery: MiB, different });
+  await createPhoneProject(page, [path]);
+  await expect.poll(() => copiesStopped(page), { message: "寫到一半停住" }).toBe(1);
+  await expect.poll(async () => (await copyRecord(page, name))?.copied ?? 0, { message: "確定寫好的部分記進資料庫" }).toBeGreaterThanOrEqual(MiB);
+  expect(await copyStarts(page)).toEqual([0]);
+
+  await page.reload();
+  await recentProjects(page).getByRole("button", { name: /^手機剪輯/ }).click();
+  // 打開專案就看得到（時間軸上還沒連結影片時顯示完整的提示）：哪一支存到一半、存到哪、怎麼接著存。
+  const partial = page.getByTestId("media-notice").getByTestId("media-copy-partial");
+  await expect(partial).toContainText(`1 支存到一半：${name}（`);
+  await expect(partial).toContainText("重新選同一支影片，會從中斷的地方接著存");
+  await nav(page, "專案").click();
+  await expect(partial).toBeVisible();
+  const record = await copyRecord(page, name);
+  expect(record).toMatchObject({ status: "copying", size: readFileSync(path).length });
+  expect(record!.copied!).toBeLessThan(record!.size);
+  return record!;
+}
+
+test("影片副本：存到一半 App 被關掉，重選同一支從中斷的地方接著存；存好的和原檔一個位元組都不差", async ({ page, media }) => {
+  test.setTimeout(120_000);
+  const big = makeBigVideo(media.dir, "big.mp4", 12 * MiB);
+  const before = await interruptCopy(page, big, "big.mp4");
+
+  await holdCopies(page);
+  await page.getByTestId("link-media-input").setInputFiles(big);
+  await expect(copyNote(page)).toContainText("從上次中斷的地方接著存：big.mp4");
+  expect(await copyStarts(page), "從上次確定寫好的地方開始，不是從頭").toEqual([before.copied]);
+  await releaseCopies(page);
+  await expect(copyNote(page)).toContainText("已存一份在這支手機");
+  await expect(page.getByTestId("media-copy-partial")).toHaveCount(0);
+  expect(await copyRecord(page, "big.mp4")).toMatchObject({ status: "done", copied: before.size });
+  expect(await storedSha256(page, before.fileKey)).toBe(sha256(big));
+
+  // 接著存好的副本是完整的影片：重新整理後自動連結、預覽有畫面。
+  await page.reload();
+  await recentProjects(page).getByRole("button", { name: /^手機剪輯/ }).click();
+  await expectAllLinked(page, 1);
+});
+
+test("影片副本：存到一半的內容和重選的對不上（同名同大小的別支影片）就從頭存，不拼出半新半舊的檔", async ({ page, media }) => {
+  test.setTimeout(120_000);
+  const big = makeBigVideo(media.dir, "same-name.mp4", 6 * MiB);
+  const before = await interruptCopy(page, big, "same-name.mp4", true);
+
+  await page.getByTestId("link-media-input").setInputFiles(big);
+  await expect(copyNote(page)).toContainText("已存一份在這支手機");
+  expect(await copyStarts(page), "比對不符：從頭寫").toEqual([0]);
+  expect(await storedSha256(page, before.fileKey)).toBe(sha256(big));
 });

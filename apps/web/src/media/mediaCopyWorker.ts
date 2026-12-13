@@ -2,23 +2,31 @@
  * 把使用者選的影片一塊一塊抄進網站自己的檔案空間（OPFS）。在背景執行緒做，因為：
  * ① Safari 26 以前，網頁只能在背景執行緒寫 OPFS（createSyncAccessHandle；主畫面的 createWritable 是 Safari 26 才有）；
  * ② 一次只拿一小塊，幾 GB 的影片也不會整支讀進記憶體（iPhone 一次配太多記憶體會直接被系統關掉）。
+ *
+ * 可以從中間接著寫：每寫 flushEvery 位元組就 flush 一次，回報「確定寫進儲存到哪裡」（durable）。
+ * 網頁被關掉或出錯時，下次從最後一次確定的位置接著寫；flush 之後才寫的那一點不算數（可能沒真的寫進去）。
  */
 
 export interface CopyRequest {
   file: File;
   dir: string;
   fileKey: string;
+  /** 從第幾個位元組接著寫（前面的上次已經確定寫好、比對過）；網站空間裡的檔比這短就從頭寫。 */
+  start: number;
+  /** 每寫多少位元組確定寫進儲存一次（flush）。 */
+  flushEvery: number;
 }
 
 export type CopyEvent =
-  | { type: "progress"; bytes: number }
+  | { type: "progress"; bytes: number; durable: number }
   | { type: "done"; bytes: number }
-  | { type: "error"; name: string; message: string };
+  | { type: "error"; name: string; message: string; durable: number };
 
 /** iOS 15.2～16.3 的 Safari 這幾個方法回傳 Promise，之後的版本是同步的：一律 await，兩種都對。 */
 interface SyncAccessHandle {
   write(buffer: ArrayBufferView, options?: { at?: number }): number | Promise<number>;
   truncate(size: number): void | Promise<void>;
+  getSize(): number | Promise<number>;
   flush(): void | Promise<void>;
   close(): void | Promise<void>;
 }
@@ -31,7 +39,7 @@ interface WorkerScope {
 const scope = globalThis as unknown as WorkerScope;
 const PROGRESS_EVERY_MS = 250;
 
-async function copy({ file, dir, fileKey }: CopyRequest): Promise<number> {
+async function copy({ file, dir, fileKey, start, flushEvery }: CopyRequest, progress: { durable: number }): Promise<number> {
   const root = await navigator.storage.getDirectory();
   const folder = await root.getDirectoryHandle(dir, { create: true });
   const handle = await folder.getFileHandle(fileKey, { create: true });
@@ -40,8 +48,13 @@ async function copy({ file, dir, fileKey }: CopyRequest): Promise<number> {
   const access = await open.call(handle);
   let at = 0;
   try {
-    await access.truncate(0);
-    const reader = file.stream().getReader();
+    const existing = await access.getSize();
+    // 網站空間裡真的有這麼多才接著寫；不然從頭寫，不會拼出前後不一致的檔。
+    at = start > 0 && start <= existing && start <= file.size ? start : 0;
+    progress.durable = at;
+    // 砍掉上次確定之後才寫的部分：那段不一定完整。
+    await access.truncate(at);
+    const reader = file.slice(at).stream().getReader();
     let lastPost = 0;
     for (;;) {
       const { done, value } = await reader.read();
@@ -54,12 +67,27 @@ async function copy({ file, dir, fileKey }: CopyRequest): Promise<number> {
       }
       at += value.byteLength;
       const now = performance.now();
-      if (now - lastPost >= PROGRESS_EVERY_MS) {
+      if (at - progress.durable >= flushEvery) {
+        await access.flush();
+        progress.durable = at;
         lastPost = now;
-        scope.postMessage({ type: "progress", bytes: at });
+        scope.postMessage({ type: "progress", bytes: at, durable: at });
+      } else if (now - lastPost >= PROGRESS_EVERY_MS) {
+        lastPost = now;
+        scope.postMessage({ type: "progress", bytes: at, durable: progress.durable });
       }
     }
     await access.flush();
+    progress.durable = at;
+  } catch (error) {
+    // 讀不到原檔、空間滿了：已經寫進去的先確定寫好，下次從這裡接著寫。確定不了就退回上一次確定的位置。
+    try {
+      await access.flush();
+      progress.durable = at;
+    } catch {
+      // 保留上一次確定的位置。
+    }
+    throw error;
   } finally {
     await access.close();
   }
@@ -67,12 +95,13 @@ async function copy({ file, dir, fileKey }: CopyRequest): Promise<number> {
 }
 
 scope.addEventListener("message", (event) => {
-  copy(event.data).then(
+  const progress = { durable: 0 };
+  copy(event.data, progress).then(
     (bytes) => scope.postMessage({ type: "done", bytes }),
     (error: unknown) => {
       const name = error instanceof Error || error instanceof DOMException ? error.name : "Error";
       const message = error instanceof Error || error instanceof DOMException ? error.message : String(error);
-      scope.postMessage({ type: "error", name, message });
+      scope.postMessage({ type: "error", name, message, durable: progress.durable });
     },
   );
 });

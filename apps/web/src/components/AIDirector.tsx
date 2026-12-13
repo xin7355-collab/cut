@@ -9,7 +9,7 @@ import {
 } from "../media/directorService";
 import type { TimeRange } from "../media/silence";
 import { toast } from "../lib/toast";
-import { keepScreenOn } from "../lib/wakeLock";
+import { holdScreen } from "../lib/wakeLock";
 import { Button, Help } from "./ui";
 
 type Method = "ai" | "local";
@@ -122,7 +122,7 @@ export function AIDirector({ controller, view, onPreview }: { controller: Sessio
     }
     setStatus({ kind: "running", progress: null });
     // 長影片要送好幾段、遇到限流要等：畫面暗掉的話 iPhone 會把網頁暫停，連線就斷了。
-    const release = await keepScreenOn();
+    const release = holdScreen();
     try {
       const answer = await askDirector(settings, planParts(lines, prefs.style, prefs.target), {
         signal: task.signal,
@@ -139,7 +139,7 @@ export function AIDirector({ controller, view, onPreview }: { controller: Sessio
         message: error instanceof ServiceError ? error.message : `請 AI 挑段落時出錯（${error instanceof Error ? error.message : String(error)}）。可以再按一次，或先用「本機整理」。`,
       });
     } finally {
-      release?.();
+      release();
       if (abort.current === task) abort.current = null;
     }
   };

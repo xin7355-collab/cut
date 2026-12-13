@@ -8,7 +8,7 @@ import {
 } from "../media/silence";
 import { SilenceError, measureSilenceLevels } from "../media/silenceLevels";
 import { toast } from "../lib/toast";
-import { keepScreenOn } from "../lib/wakeLock";
+import { holdScreen } from "../lib/wakeLock";
 import { Button, Help } from "./ui";
 
 type Status =
@@ -62,7 +62,7 @@ export function SilenceCut({ controller, view, onPreview }: { controller: Sessio
     abort.current = task;
     const analyzed = doc;
     setStatus({ kind: "running", percent: 0 });
-    const release = await keepScreenOn();
+    const release = holdScreen();
     try {
       let shown = 0;
       const levels = await measureSilenceLevels(view, media, targets, {
@@ -83,7 +83,7 @@ export function SilenceCut({ controller, view, onPreview }: { controller: Sessio
           : `分析聲音時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`,
       });
     } finally {
-      release?.();
+      release();
       if (abort.current === task) abort.current = null;
     }
   };

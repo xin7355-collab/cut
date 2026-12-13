@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactN
 import type { ProjectView } from "@cut/project-adapter";
 import { linkMedia, matchMedia, useMedia, type LinkedMedia } from "../media/library";
 import { saveMediaCopies, useCopyStatus, useCopyUsage } from "../media/mediaCopies";
-import type { CopyStatus } from "../media/mediaStore";
+import type { CopyPartial, CopyStatus } from "../media/mediaStore";
 import { visualSegments } from "../media/plan";
 import { formatBytes } from "../lib/format";
 import { clearPick, emptyPickMessage, markPick, sessionStore } from "../lib/pickGuard";
 import { toast } from "../lib/toast";
 import { holdReload } from "../lib/updateGate";
+import { holdScreen } from "../lib/wakeLock";
 import { Button } from "./ui";
 
 /** 影片、聲音、照片都能選：背景音樂可以從手機的「檔案」App 連結，照片從相簿。 */
@@ -25,8 +26,8 @@ const PICK_WAIT_MS = 3 * 60 * 1000;
  * multiple 讓使用者在相簿裡一次勾好幾支（照勾選順序排）。
  *
  * 在相簿按 ✓ 之後，iPhone 可能還要先從 iCloud 下載或轉檔才把檔案交給網頁：這段時間按鈕顯示「手機準備中…」，
- * 不然畫面和按 ✓ 之前一模一樣，使用者以為沒反應。選檔與讀檔期間不換新版（見 updateGate：重載會把選好的檔案丟掉），
- * 也在 sessionStorage 記一筆，萬一網頁被重開，打開時告訴使用者要重選（見 pickGuard）。
+ * 不然畫面和按 ✓ 之前一模一樣，使用者以為沒反應。選檔與讀檔期間不換新版（見 updateGate：重載會把選好的檔案丟掉）、
+ * 螢幕保持亮著（見 wakeLock），也在 sessionStorage 記一筆，萬一網頁被重開，打開時告訴使用者要重選（見 pickGuard）。
  */
 export function FilePickButton({ accept, multiple = true, disabled, onFiles, children, what, tone = "neutral", testId, className }: {
   accept: string;
@@ -70,11 +71,21 @@ export function FilePickButton({ accept, multiple = true, disabled, onFiles, chi
 
   const open = () => {
     stopWaiting();
+    // 等手機準備（大影片從 iCloud 下載、轉檔）可能要好幾分鐘，螢幕暗掉網頁就被暫停：這段時間讓螢幕亮著。
+    // 一定要在打開選檔器之前要：Safari 要剛點過畫面才給螢幕鎖，而打開選檔器會用掉這次點擊（見 wakeLock.ts）。
+    const releaseScreen = holdScreen();
+    const releaseUpdate = holdReload();
     const timer = setTimeout(() => {
       stopWaiting();
       clearPick(sessionStore());
     }, PICK_WAIT_MS);
-    waiting.current = { release: holdReload(), timer };
+    waiting.current = {
+      release: () => {
+        releaseUpdate();
+        releaseScreen();
+      },
+      timer,
+    };
     setIsWaiting(true);
     markPick(sessionStore(), { what, phase: "picking", at: Date.now() });
     input.current?.click();
@@ -84,9 +95,13 @@ export function FilePickButton({ accept, multiple = true, disabled, onFiles, chi
     const files = Array.from(event.target.files ?? []);
     // 先清掉：同一支影片再選一次也要觸發（例如重新整理後重新連結）。
     event.target.value = "";
+    // 讀檔（和接著存副本）時螢幕也要亮著：先接手再放開等待時的那份，計數不歸零，
+    // 不必再要一次螢幕鎖（這時已經不算剛點過畫面，舊版 Safari 會不給）。
+    const releaseScreen = holdScreen();
     stopWaiting();
     if (!files.length) {
       // 有送出 change 卻沒有檔案：以前在這裡默默結束，畫面什麼都沒變。
+      releaseScreen();
       clearPick(sessionStore());
       toast(emptyPickMessage(what), "error");
       return;
@@ -95,6 +110,7 @@ export function FilePickButton({ accept, multiple = true, disabled, onFiles, chi
     const release = holdReload();
     const finish = () => {
       release();
+      releaseScreen();
       clearPick(sessionStore());
     };
     try {
@@ -182,17 +198,28 @@ export function useMediaLinker(sessionKey: string, view: ProjectView) {
   return { media, progress, link };
 }
 
-/** 影片副本的狀態：正在存、存好了、沒存成（為什麼）、這個瀏覽器存不了。 */
+/** 寫到一半停下來的：存到哪裡、為什麼停、怎麼接著存。 */
+function partialText(partials: CopyPartial[]): string {
+  const names = list(partials.map((partial) => `${partial.name}（${formatBytes(partial.copied)}／${formatBytes(partial.total)}）`), 2);
+  const reason = partials.find((partial) => partial.reason)?.reason;
+  return `⏸ ${partials.length} 支存到一半：${names}${reason ? `——${reason}` : ""}。重新選${partials.length > 1 ? "這幾支" : "同一支"}影片，會從中斷的地方接著存。`;
+}
+
+/** 影片副本的狀態：正在存（或接著存）、存好了、存到一半、沒存成（為什麼）、這個瀏覽器存不了。 */
 function CopyNote({ status, storedBytes, complete }: { status: CopyStatus; storedBytes: number; complete: boolean }) {
   const tone = complete ? "text-slate-400" : "text-amber-200/80";
-  const { active, failures } = status;
+  const { active, failures, partials } = status;
   let main: string | null = null;
   if (status.unsupported) {
     main = "這個瀏覽器不能把影片存在網站裡（私密瀏覽或版本太舊）：重新整理或關掉 App 後要重選一次（照檔名自動配對）。影片只在這支手機上處理，不會上傳。";
   } else if (active) {
-    main = `💾 正在存一份到這支手機：${active.name} ${formatBytes(active.copied)}／${formatBytes(active.total)}${active.remaining ? `（後面還有 ${active.remaining} 支）` : ""}。存好後重新整理也不用重選。`;
+    const progress = `${active.name} ${formatBytes(active.copied)}／${formatBytes(active.total)}${active.remaining ? `（後面還有 ${active.remaining} 支）` : ""}`;
+    main = `💾 ${active.resumedFrom > 0 ? "從上次中斷的地方接著存" : "正在存一份到這支手機"}：${progress}。存好後重新整理也不用重選。`;
   } else if (status.pending > 0) {
     main = `💾 正在準備存 ${status.pending} 支影片到這支手機…`;
+  } else if (partials.length) {
+    // 已用的空間含寫到一半的部分：這時寫「已存一份」會讓人以為都存好了。
+    main = null;
   } else if (storedBytes > 0) {
     main = `💾 已存一份在這支手機（${formatBytes(storedBytes)}）：重新整理或關掉 App 也不用重選。`;
   } else if (!complete) {
@@ -201,6 +228,7 @@ function CopyNote({ status, storedBytes, complete }: { status: CopyStatus; store
   return (
     <>
       {main ? <p className={`mt-1 text-xs ${tone}`} data-testid="media-copy-note">{main}</p> : null}
+      {partials.length ? <p className="mt-1 text-xs text-amber-200" data-testid="media-copy-partial">{partialText(partials)}</p> : null}
       {failures.length ? (
         <p className="mt-1 text-xs text-amber-200" data-testid="media-copy-failed">
           ⚠️ {failures.length} 支沒存成：{list(failures.map((failure) => failure.name))}——{failures[0]!.reason}。重新整理後{failures.length > 1 ? "這幾支" : "這支"}要重選。
@@ -211,19 +239,21 @@ function CopyNote({ status, storedBytes, complete }: { status: CopyStatus; store
 }
 
 /**
- * 時間軸上的一行提示：正在存副本時提醒「存好前先別關 App」；沒存成時說一聲（細節在「專案」頁）。
+ * 時間軸上的一行提示：正在存副本時提醒「存好前先別關 App」；沒存成、存到一半時說一聲（細節在「專案」頁）。
  * 不用 role="status"：進度每 0.25 秒更新，VoiceOver 會一直唸。
  */
 export function CopyProgress({ sessionKey }: { sessionKey: string }) {
-  const { active, pending, failures } = useCopyStatus(sessionKey);
-  if (!pending && !failures.length) return null;
+  const { active, pending, failures, partials } = useCopyStatus(sessionKey);
+  if (!pending && !failures.length && !partials.length) return null;
   return (
     <p className="px-4 text-xs text-slate-400" data-testid="media-copy-progress">
       {active
-        ? `💾 正在存一份影片到這支手機（${formatBytes(active.copied)}／${formatBytes(active.total)}${active.remaining ? `，後面還有 ${active.remaining} 支` : ""}）：存好後重新整理也不用重選，先別關掉 App。`
+        ? `💾 ${active.resumedFrom > 0 ? "從上次中斷的地方接著存影片" : "正在存一份影片到這支手機"}（${formatBytes(active.copied)}／${formatBytes(active.total)}${active.remaining ? `，後面還有 ${active.remaining} 支` : ""}）：存好後重新整理也不用重選，先別關掉 App。`
         : pending
           ? `💾 正在準備存 ${pending} 支影片到這支手機…`
-          : `⚠️ ${failures.length} 支影片沒存成副本，重新整理後要重選：原因在「專案」頁。`}
+          : failures.length
+            ? `⚠️ ${failures.length} 支影片沒存成副本，重新整理後要重選：原因在「專案」頁。`
+            : `⏸ ${partials.length} 支影片存到一半：重新選同一支影片，會從中斷的地方接著存。`}
     </p>
   );
 }

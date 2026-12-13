@@ -81,7 +81,8 @@
     模型先由 `speechDownload.ts` 逐檔下載進快取（重試、斷線收拾）再載入，不同時做（iPhone 記憶體）；`speechPending.ts` 記「停在哪一步」，被系統關掉後自動換省記憶體的設定。
     E2E 用 `__CUT_E2E_FAKE_SPEECH__` 假辨識器；真模型要 `CUT_ASR_REAL=1`（CI 的 `Auto captions smoke test` 每週跑 CPU 與 SwiftShader 模擬的顯示晶片，`npm run asr:check` 查模型檔）。
     背景執行緒打包的套件授權由 `tools/build/workerLicenses.ts` 補進授權清單；`tools/stubs/` 是 Node 專用相依的空殼（不要拿掉 overrides）。
-  - `apps/web/src/media/mediaStore.ts`（規則，Node 可測）＋`mediaCopies.ts`（IndexedDB＋OPFS）＋`mediaCopyWorker.ts`：選過的影片存一份副本，重新整理後自動連結。
+  - `apps/web/src/media/mediaStore.ts`（規則，Node 可測）＋`mediaCopies.ts`（IndexedDB＋OPFS）＋`mediaCopyWorker.ts`：選過的影片存一份副本，重新整理後自動連結；存到一半被打斷時重選同一支接著存（抽樣比對）。
+    長工作要螢幕亮著用 `lib/wakeLock.ts` 的 `holdScreen()`（第一件要在點擊裡同步呼叫，選檔器打開前）。
   - `apps/web/src/media/silence.ts`（判斷規則，Node 可測）＋`silenceLevels.ts`（量聲音）：自動剪掉空白，剪的動作是 `smart_cut_clip`（和 Editkin 對照過）。
   - `apps/web/src/media/addMedia.ts`（規則，Node 可測）＋`components/AddMedia.tsx`：建好後再加影片、照片、背景音樂（`import_asset`＋`add_clip`，接在最後面）。
     照片輸出走 `image.ts`（一段只畫一次、用完釋放）；預覽音樂走 `previewMusic.ts`（iOS 不能設 `volume`，音量經 Web Audio）。

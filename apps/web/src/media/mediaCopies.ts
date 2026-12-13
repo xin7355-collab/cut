@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import Dexie, { type EntityTable } from "dexie";
 import { useLiveQuery } from "dexie-react-hooks";
 import { holdReload } from "../lib/updateGate";
+import { holdScreen } from "../lib/wakeLock";
 import { db as projectsDb } from "../state/storage";
 import { getMedia, linkMedia, unlinkMedia, type LinkedMedia } from "./library";
 import { createMediaStore, type CopyStatus, type CopyUsage, type StoredFile, type StoredLink } from "./mediaStore";
@@ -21,6 +22,13 @@ mediaDb.version(1).stores({ files: "fileKey", links: "id, sessionKey, fileKey" }
 const DIR = "media";
 /** 開 App 後等一下再收拾：不跟開啟畫面搶時間。 */
 const CLEANUP_DELAY_MS = 2_000;
+/**
+ * 每寫這麼多就確定寫進儲存一次（flush）：被打斷時最多重寫這麼多。太常 flush 會拖慢寫入（每次都要等手機真的寫進去）；
+ * 32 MiB 在 iPhone 上約零點幾秒，幾 GB 的影片也只多幾十次。
+ */
+const FLUSH_EVERY = 32 * 1024 * 1024;
+/** 寫入鎖（Web Locks）：分頁被關掉時瀏覽器自動放開，所以拿來判斷「是不是真的有人在寫」比看時間準。 */
+const lockName = (fileKey: string) => `cut-media:${fileKey}`;
 
 const isNotFound = (error: unknown) => error instanceof DOMException && (error.name === "NotFoundError" || error.name === "TypeMismatchError");
 
@@ -29,20 +37,24 @@ async function folder(create: boolean): Promise<FileSystemDirectoryHandle> {
   return root.getDirectoryHandle(DIR, { create });
 }
 
-function copyInWorker(file: File, fileKey: string, onProgress: (bytes: number) => void): Promise<number> {
+function copyInWorker(file: File, fileKey: string, start: number, onProgress: (bytes: number, durable: number) => void): Promise<number> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./mediaCopyWorker.ts", import.meta.url), { type: "module", name: "media-copy" });
+    let bytes = start;
     worker.onmessage = (event: MessageEvent<CopyEvent>) => {
       const message = event.data;
       if (message.type === "progress") {
-        onProgress(message.bytes);
+        bytes = message.bytes;
+        onProgress(message.bytes, message.durable);
         return;
       }
       worker.terminate();
       if (message.type === "done") {
-        onProgress(message.bytes);
+        onProgress(message.bytes, message.bytes);
         resolve(message.bytes);
       } else {
+        // 出錯前確定寫好的部分：mediaStore 記下來，下次從這裡接著寫。
+        onProgress(bytes, message.durable);
         // 保留原本的錯誤名稱（QuotaExceededError 等），mediaStore 靠它說明原因。
         reject(new DOMException(message.message, message.name));
       }
@@ -52,7 +64,7 @@ function copyInWorker(file: File, fileKey: string, onProgress: (bytes: number) =
       worker.terminate();
       reject(new Error(event.message || "存影片的背景執行緒沒辦法啟動：請重新整理頁面"));
     };
-    worker.postMessage({ file, dir: DIR, fileKey } satisfies CopyRequest);
+    worker.postMessage({ file, dir: DIR, fileKey, start, flushEvery: FLUSH_EVERY } satisfies CopyRequest);
   });
 }
 
@@ -111,6 +123,22 @@ export const mediaCopies = createMediaStore({
       return names;
     },
   },
+  async lock(fileKey, task) {
+    // 沒有 Web Locks 的瀏覽器（iOS 15.4 以前，這個 App 本來就跑不動）：照舊直接寫。
+    if (!navigator.locks) {
+      await task();
+      return true;
+    }
+    return navigator.locks.request(lockName(fileKey), { ifAvailable: true }, async (lock) => {
+      if (!lock) return false;
+      await task();
+      return true;
+    });
+  },
+  async locked(fileKey) {
+    const snapshot = await navigator.locks?.query();
+    return Boolean(snapshot?.held?.some((lock) => lock.name === lockName(fileKey)));
+  },
   async estimate() {
     const estimate = await navigator.storage?.estimate?.();
     return estimate?.quota ? { usage: estimate.usage ?? 0, quota: estimate.quota } : null;
@@ -136,9 +164,14 @@ export async function restoreMediaCopies(sessionKey: string): Promise<void> {
 export function saveMediaCopies(sessionKey: string, entries: ReadonlyArray<readonly [string, LinkedMedia]>): void {
   const fresh = entries.filter(([, media]) => !restoredFiles.has(media.file));
   if (!fresh.length) return;
-  // 存到一半換新版會中斷，選的 File 重載後也沒了、續存不了：存完才換。
-  const release = holdReload();
-  void mediaCopies.save(sessionKey, fresh).finally(release);
+  // 存到一半換新版會中斷（選的 File 重載後也沒了，得重選才能接著存）：存完才換。
+  const releaseUpdate = holdReload();
+  // 螢幕暗掉網頁會被暫停、記憶體吃緊時還會被關掉：存完才讓它暗。選檔按鈕已經拿著螢幕鎖，這裡只是接手。
+  const releaseScreen = holdScreen();
+  void mediaCopies.save(sessionKey, fresh).finally(() => {
+    releaseUpdate();
+    releaseScreen();
+  });
 }
 
 /** 刪掉這個專案的副本。keepProject：專案還要用，把畫面上用到副本的素材取消連結（之後要重選）。 */

@@ -6,7 +6,7 @@ import type { SoundMode } from "../media/exportAudio";
 import type { RenderResult } from "../media/render";
 import { shareFile } from "../lib/share";
 import { toast } from "../lib/toast";
-import { keepScreenOn } from "../lib/wakeLock";
+import { holdScreen } from "../lib/wakeLock";
 import { MediaNotice } from "./media";
 import { Button } from "./ui";
 
@@ -73,7 +73,7 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
     setStatus({ kind: "rendering", done: 0, total: plan.frameCount, elapsedMs: 0 });
     const controller = new AbortController();
     abort.current = controller;
-    const release = await keepScreenOn();
+    const release = holdScreen();
     try {
       const { renderVideo } = await import("../media/render");
       const result = await renderVideo({
@@ -97,7 +97,7 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
         setStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) });
       }
     } finally {
-      release?.();
+      release();
       if (abort.current === controller) abort.current = null;
     }
   };

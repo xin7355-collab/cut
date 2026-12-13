@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MediaInfo } from "./library";
 import {
-  HEARTBEAT_MS, SPACE_MARGIN, STALE_MS, createMediaStore, linkId, mediaFileKey, type MediaStoreDeps, type StoredFile, type StoredLink,
+  HEARTBEAT_MS, PARTIAL_KEEP_MS, SPACE_MARGIN, STALE_MS, createMediaStore, linkId, mediaFileKey, resumeSamples, type MediaStoreDeps, type StoredFile, type StoredLink,
 } from "./mediaStore";
 
 const info: MediaInfo = {
@@ -9,12 +9,17 @@ const info: MediaInfo = {
 };
 
 const video = (name: string, bytes = 1000) => ({ file: new File([new Uint8Array(bytes).fill(7)], name, { type: "video/mp4" }), info });
+/** 每個位元組都不太一樣的內容：接著寫時接錯位置、拼錯內容都看得出來。 */
+const pattern = (bytes: number, seed = 0) => Uint8Array.from({ length: bytes }, (_, index) => (index * 31 + seed) % 251);
+const patterned = (name: string, bytes = 1000) => ({ file: new File([pattern(bytes)], name, { type: "video/mp4" }), info });
 
 interface FakeOptions {
   available?: boolean;
   quota?: number;
-  /** 寫這支時出錯（寫了一點點之後）。 */
+  /** 寫這支時出錯（寫了一塊、還沒確定寫進去之前）。 */
   fail?: (name: string) => Error | null;
+  /** 確定寫到 bytes 之後被打斷（讀不到原檔、空間滿了）。 */
+  interrupt?: (name: string, bytes: number) => Error | null;
   /** 回報寫進去的大小比實際少一個位元組。 */
   shortWrite?: boolean;
   /** 每寫一塊經過多久（測「還在寫」的更新）。 */
@@ -34,6 +39,10 @@ function fake(options: FakeOptions = {}) {
   const disk = new Map<string, Uint8Array>();
   const projects = new Set(["p1", "p2"]);
   const copies: string[] = [];
+  /** 每次寫入實際從哪裡開始（0＝從頭）。 */
+  const starts: number[] = [];
+  /** 拿著寫入鎖的 fileKey：測試自己加的代表「別的分頁正在寫」。 */
+  const locks = new Set<string>();
   let clock = 10_000_000;
   let active = 0;
   let maxActive = 0;
@@ -63,19 +72,31 @@ function fake(options: FakeOptions = {}) {
     },
     disk: {
       available: async () => options.available ?? true,
-      copy: async (file, fileKey, onProgress) => {
+      copy: async (file, fileKey, start, onProgress) => {
         active += 1;
         maxActive = Math.max(maxActive, active);
         copies.push(file.name);
         try {
           await options.gate;
           const bytes = new Uint8Array(await file.arrayBuffer());
-          for (let at = 0; at < bytes.length; at += CHUNK) {
+          const existing = disk.get(fileKey) ?? new Uint8Array(0);
+          // 和真的背景執行緒一樣：檔案比 start 短就從頭寫；接著寫時保留原本的前段（不偷偷換成原檔的內容）。
+          let at = start > 0 && start <= existing.length ? start : 0;
+          starts.push(at);
+          disk.set(fileKey, existing.slice(0, at));
+          while (at < bytes.length) {
             clock += options.msPerChunk ?? 0;
-            disk.set(fileKey, bytes.slice(0, at + CHUNK));
+            const next = Math.min(at + CHUNK, bytes.length);
+            const stored = new Uint8Array(next);
+            stored.set(disk.get(fileKey)!.subarray(0, at));
+            stored.set(bytes.subarray(at, next), at);
+            disk.set(fileKey, stored);
             const failure = options.fail?.(file.name);
             if (failure) throw failure;
-            onProgress(Math.min(at + CHUNK, bytes.length));
+            at = next;
+            onProgress(at, at);
+            const interruption = options.interrupt?.(file.name, at);
+            if (interruption) throw interruption;
             await pause();
           }
           return options.shortWrite ? bytes.length - 1 : bytes.length;
@@ -92,11 +113,22 @@ function fake(options: FakeOptions = {}) {
       },
       list: async () => [...disk.keys()],
     },
+    lock: async (fileKey, task) => {
+      if (locks.has(fileKey)) return false;
+      locks.add(fileKey);
+      try {
+        await task();
+      } finally {
+        locks.delete(fileKey);
+      }
+      return true;
+    },
+    locked: async (fileKey) => locks.has(fileKey),
     estimate: async () => (options.quota === undefined ? null : { usage: [...disk.values()].reduce((sum, bytes) => sum + bytes.length, 0), quota: options.quota }),
     projectExists: async (sessionKey) => projects.has(sessionKey),
     now: () => clock,
   };
-  return { store: createMediaStore(deps), deps, files, links, disk, projects, copies, advance: (ms: number) => (clock += ms), maxActive: () => maxActive };
+  return { store: createMediaStore(deps), deps, files, links, disk, projects, copies, starts, locks, advance: (ms: number) => (clock += ms), maxActive: () => maxActive };
 }
 
 describe("mediaFileKey", () => {
@@ -168,7 +200,7 @@ describe("存副本", () => {
     expect(links.size).toBe(0);
   });
 
-  it("寫到一半失敗（手機空間滿了）：刪掉沒寫完的檔、說明原因；後面排隊的照樣存", async () => {
+  it("還沒確定寫好任何一段就失敗（手機空間滿了）：刪掉沒寫完的檔、說明原因；後面排隊的照樣存", async () => {
     const { store, disk, files } = fake({ fail: (name) => (name === "big.MOV" ? new DOMException("full", "QuotaExceededError") : null) });
     await store.save("p1", [["a1", video("big.MOV", 900)], ["a2", video("ok.MOV", 200)]]);
     expect(disk.has(mediaFileKey("big.MOV", 900))).toBe(false);
@@ -252,9 +284,9 @@ describe("存副本", () => {
     const first = fake();
     await first.store.save("p2", [["b1", video("X.MOV", 500)]]);
     // 同一組假資料、但之後的寫入要等 gate：Y 卡在寫，X 在排隊。
-    const { store, copies, disk } = { ...first, store: createMediaStore({ ...first.deps, disk: { ...first.deps.disk, copy: async (file, key, onProgress) => {
+    const { store, copies, disk } = { ...first, store: createMediaStore({ ...first.deps, disk: { ...first.deps.disk, copy: async (file, key, start, onProgress) => {
       await gate;
-      return first.deps.disk.copy(file, key, onProgress);
+      return first.deps.disk.copy(file, key, start, onProgress);
     } } }) };
     const saving = store.save("p1", [["a1", video("Y.MOV", 300)], ["a2", video("X.MOV", 500)]]);
     await pause(5);
@@ -265,9 +297,10 @@ describe("存副本", () => {
     expect(disk.has(mediaFileKey("X.MOV", 500))).toBe(true);
   });
 
-  it("專案已經不在（建好前就被移除）：寫完不登記，檔案刪掉", async () => {
-    const { store, links, disk } = fake();
+  it("專案已經不在（建好前就被移除）：不寫、不登記", async () => {
+    const { store, links, disk, copies } = fake();
     await store.save("gone", [["a1", video("a.MOV")]]);
+    expect(copies).toEqual([]);
     expect(links.size).toBe(0);
     expect(disk.size).toBe(0);
   });
@@ -280,13 +313,168 @@ describe("存副本", () => {
     expect(links.get(linkId("p1", "a1"))?.fileKey).toBe(mediaFileKey("new.MOV", 300));
   });
 
-  it("另一個分頁正在寫同一支：不重寫，直接登記；寫完之前讀不回來", async () => {
-    const { store, files, copies, deps } = fake();
+  it("另一個分頁正在寫同一支（拿著寫入鎖，就算紀錄很久沒更新）：不重寫，直接登記；寫完之前讀不回來，也不算存到一半", async () => {
+    const { store, files, links, copies, deps, locks } = fake();
     const key = mediaFileKey("a.MOV", 1000);
-    files.set(key, { fileKey: key, name: "a.MOV", type: "video/mp4", size: 1000, status: "copying", updatedAt: deps.now() });
+    // 切到背景的分頁暫停中：「還在寫」很久沒更新，但鎖還在它手上。
+    files.set(key, { fileKey: key, name: "a.MOV", type: "video/mp4", size: 1000, status: "copying", copied: 300, updatedAt: deps.now() - STALE_MS * 10 });
+    locks.add(key);
     await store.save("p1", [["a1", video("a.MOV")]]);
     expect(copies).toEqual([]);
+    expect(links.get(linkId("p1", "a1"))?.fileKey).toBe(key);
     expect(await store.restore("p1", new Set())).toEqual([]);
+    expect(store.status("p1")).toMatchObject({ partials: [], failures: [] });
+    expect(await store.cleanup()).toEqual({ removed: 0 });
+    expect(files.has(key)).toBe(true);
+  });
+});
+
+describe("存到一半被打斷：重選同一支接著存", () => {
+  const bytesOf = async (media: { file: File }) => [...new Uint8Array(await media.file.arrayBuffer())];
+  const partialRecord = (name: string, size: number, copied: number, status: StoredFile["status"], updatedAt: number): StoredFile =>
+    ({ fileKey: mediaFileKey(name, size), name, type: "video/mp4", size, status, copied, updatedAt });
+  const linkTo = (fileKey: string, sessionKey = "p1", assetId = "a1"): StoredLink => ({ id: linkId(sessionKey, assetId), sessionKey, assetId, fileKey, info });
+
+  it("讀不到原檔而中斷：確定寫好的部分留著、列成存到一半（不算失敗）；重選同一支從中斷處接著寫，存好的內容和原檔一樣", async () => {
+    const source = patterned("trip.MOV", 1000);
+    const { store, files, links, disk, starts } = fake({ interrupt: (name, at) => (name === "trip.MOV" && at === 500 ? new DOMException("gone", "NotReadableError") : null) });
+    await store.save("p1", [["a1", source]]);
+    const key = mediaFileKey("trip.MOV", 1000);
+    expect(files.get(key)).toMatchObject({ status: "partial", copied: 500 });
+    expect(links.get(linkId("p1", "a1"))?.fileKey).toBe(key);
+    expect(store.status("p1").failures).toEqual([]);
+    expect(store.status("p1").partials).toEqual([{ name: "trip.MOV", copied: 500, total: 1000, reason: "讀不到這支影片（手機可能清掉了暫存）" }]);
+    // 佔用的空間算進已寫好的部分；寫完之前讀不回來。
+    expect((await store.usage()).bySession.get("p1")).toBe(500);
+    expect(await store.restore("p1", new Set())).toEqual([]);
+    expect(store.status("p1").partials[0]?.reason).toBe("讀不到這支影片（手機可能清掉了暫存）");
+
+    const resumedFrom: number[] = [];
+    const unsubscribe = store.subscribe(() => {
+      const active = store.status("p1").active;
+      if (active) resumedFrom.push(active.resumedFrom);
+    });
+    await store.save("p1", [["a1", source]]);
+    unsubscribe();
+    expect(starts).toEqual([0, 500]);
+    expect(new Set(resumedFrom)).toEqual(new Set([500]));
+    expect(store.status("p1")).toMatchObject({ partials: [], failures: [], pending: 0 });
+    expect(files.get(key)).toMatchObject({ status: "done", copied: 1000 });
+    expect([...disk.get(key)!]).toEqual(await bytesOf(source));
+    expect(await store.restore("p1", new Set())).toHaveLength(1);
+  });
+
+  it("網頁被關掉（紀錄停在寫入中、沒人拿著寫入鎖）：打開專案就列出存到一半；只從確定寫好的地方接著寫（之後多寫的不算）", async () => {
+    const source = patterned("IMG_9.MOV", 1000);
+    const bytes = await bytesOf(source);
+    const { store, files, links, disk, starts, deps } = fake();
+    const record = partialRecord("IMG_9.MOV", 1000, 300, "copying", deps.now());
+    files.set(record.fileKey, record);
+    disk.set(record.fileKey, Uint8Array.from(bytes.slice(0, 420)));
+    links.set(linkId("p1", "a1"), linkTo(record.fileKey));
+    expect(await store.restore("p1", new Set())).toEqual([]);
+    expect(store.status("p1").partials).toEqual([{ name: "IMG_9.MOV", copied: 300, total: 1000 }]);
+    await store.save("p1", [["a1", source]]);
+    expect(starts).toEqual([300]);
+    expect([...disk.get(record.fileKey)!]).toEqual(bytes);
+    expect(files.get(record.fileKey)?.status).toBe("done");
+    expect(store.status("p1").partials).toEqual([]);
+  });
+
+  it("存到一半的內容和這次選的不一樣（同名同大小的別支影片，只差一個位元組也算）：從頭重寫，不拼成半新半舊", async () => {
+    const source = patterned("same.MOV", 1000);
+    const bytes = await bytesOf(source);
+    for (const stored of [new Uint8Array(600).fill(9), Uint8Array.from(bytes.slice(0, 600).map((value, index) => (index === 300 ? value ^ 1 : value)))]) {
+      const { store, files, links, disk, starts, deps } = fake();
+      const record = partialRecord("same.MOV", 1000, 600, "partial", deps.now());
+      files.set(record.fileKey, record);
+      disk.set(record.fileKey, stored);
+      links.set(linkId("p1", "a1"), linkTo(record.fileKey));
+      await store.save("p1", [["a1", source]]);
+      expect(starts).toEqual([0]);
+      expect([...disk.get(record.fileKey)!]).toEqual(bytes);
+    }
+  });
+
+  it("上次寫的檔被瀏覽器清掉，或比紀錄短：從頭寫", async () => {
+    const source = patterned("gone.MOV", 1000);
+    for (const stored of [null, Uint8Array.from((await bytesOf(source)).slice(0, 200))]) {
+      const { store, files, disk, starts, deps } = fake();
+      const record = partialRecord("gone.MOV", 1000, 600, "partial", deps.now());
+      files.set(record.fileKey, record);
+      if (stored) disk.set(record.fileKey, stored);
+      await store.save("p1", [["a1", source]]);
+      expect(starts).toEqual([0]);
+      expect(files.get(record.fileKey)?.status).toBe("done");
+    }
+  });
+
+  it("手機空間滿了而中斷：寫好的部分留著；網站空間只夠剩下的量時照樣接著寫（從頭寫就不夠）", async () => {
+    const source = patterned("big.MOV", 1000);
+    const key = mediaFileKey("big.MOV", 1000);
+    const first = fake({ interrupt: (_name, at) => (at === 900 ? new DOMException("full", "QuotaExceededError") : null) });
+    await first.store.save("p1", [["a1", source]]);
+    expect(first.store.status("p1").partials).toEqual([{ name: "big.MOV", copied: 900, total: 1000, reason: "手機空間不夠，先清出一些空間" }]);
+
+    // 清出一點空間後重選：剩下的 100 B＋保留給輸出影片的量剛好夠（從頭寫要 1000 B 就不夠）。
+    const second = fake({ quota: SPACE_MARGIN + 1000 });
+    second.files.set(key, first.files.get(key)!);
+    second.disk.set(key, first.disk.get(key)!);
+    second.links.set(linkId("p1", "a1"), first.links.get(linkId("p1", "a1"))!);
+    await second.store.save("p1", [["a1", source]]);
+    expect(second.starts).toEqual([900]);
+    expect(second.files.get(key)?.status).toBe("done");
+    expect([...second.disk.get(key)!]).toEqual(await bytesOf(source));
+  });
+
+  it("網站空間連剩下的都不夠：不寫，存到一半的留著並說清楚還要多少", async () => {
+    const source = patterned("big.MOV", 1000);
+    const bytes = await bytesOf(source);
+    const { store, files, links, disk, starts, deps } = fake({ quota: SPACE_MARGIN + 950 });
+    const record = partialRecord("big.MOV", 1000, 900, "partial", deps.now());
+    files.set(record.fileKey, record);
+    disk.set(record.fileKey, Uint8Array.from(bytes.slice(0, 900)));
+    await store.save("p1", [["a1", source]]);
+    expect(starts).toEqual([]);
+    expect(files.get(record.fileKey)).toMatchObject({ status: "partial", copied: 900 });
+    expect(links.get(linkId("p1", "a1"))?.fileKey).toBe(record.fileKey);
+    expect(store.status("p1").failures).toEqual([]);
+    expect(store.status("p1").partials).toEqual([
+      { name: "big.MOV", copied: 900, total: 1000, reason: "手機的網站空間不夠（還能用約 256 MB；這支還要 100 B，另外要留 256 MB 給輸出影片）" },
+    ]);
+  });
+
+  it("寫到一半時使用者刪掉這個專案的副本：寫好的部分不留、也不報失敗", async () => {
+    let interrupted!: () => void;
+    const reached = new Promise<void>((resolve) => (interrupted = resolve));
+    let forget!: Promise<void>;
+    const { store, files, links, disk } = fake({
+      interrupt: (_name, at) => {
+        if (at !== 500) return null;
+        interrupted();
+        return new DOMException("gone", "NotReadableError");
+      },
+    });
+    const saving = store.save("p1", [["a1", patterned("drop.MOV", 1000)]]);
+    await reached;
+    forget = store.forget("p1");
+    await Promise.all([saving, forget]);
+    expect(files.size).toBe(0);
+    expect(links.size).toBe(0);
+    expect(disk.size).toBe(0);
+    expect(store.status("p1")).toMatchObject({ partials: [], failures: [] });
+  });
+
+  it("比對的範圍：開頭、斷點前、中間平均抽樣；小檔整段比；排好順序不重疊", () => {
+    expect(resumeSamples(0)).toEqual([]);
+    expect(resumeSamples(600)).toEqual([[0, 600]]);
+    const big = 100 * 1024 * 1024;
+    const ranges = resumeSamples(big);
+    expect(ranges[0]).toEqual([0, 1024 * 1024]);
+    expect(ranges.at(-1)).toEqual([big - 1024 * 1024, big]);
+    expect(ranges).toHaveLength(10);
+    for (let index = 1; index < ranges.length; index += 1) expect(ranges[index]![0]).toBeGreaterThan(ranges[index - 1]![1]);
+    expect(ranges.reduce((sum, [from, to]) => sum + to - from, 0)).toBe(2 * 1024 * 1024 + 8 * 64 * 1024);
   });
 });
 
@@ -324,5 +512,31 @@ describe("開 App 時收拾", () => {
     expect([...disk.keys()].sort()).toEqual([mediaFileKey("kept.MOV", 100), "fresh"].sort());
     expect([...files.keys()].sort()).toEqual([mediaFileKey("kept.MOV", 100), "fresh"].sort());
     expect([...links.keys()]).toEqual([linkId("p1", "a1")]);
+  });
+
+  it("寫到一半的：專案還在用就留著等重選（7 天內）；放太久、沒人用、還沒確定寫好任何一段的刪掉（連結一起刪）；別的分頁拿著寫入鎖的不動", async () => {
+    const { store, deps, files, links, disk, locks, advance } = fake();
+    const now = deps.now();
+    const record = (fileKey: string, status: StoredFile["status"], copied: number, updatedAt: number): StoredFile =>
+      ({ fileKey, name: fileKey, type: "", size: 100, status, copied, updatedAt });
+    files.set("half", record("half", "partial", 50, now));
+    // 網頁被關掉：紀錄停在寫入中，但確定寫好了一半。
+    files.set("killed", record("killed", "copying", 50, now));
+    files.set("ancient", record("ancient", "partial", 50, now - PARTIAL_KEEP_MS));
+    files.set("nobody", record("nobody", "partial", 50, now));
+    files.set("nothing", record("nothing", "copying", 0, now));
+    // 別的分頁正在寫（切到背景暫停中），還沒連到專案。
+    files.set("writing", record("writing", "copying", 50, now));
+    for (const key of files.keys()) disk.set(key, new Uint8Array(50));
+    for (const key of ["half", "killed", "ancient", "nothing"]) links.set(linkId("p1", key), { id: linkId("p1", key), sessionKey: "p1", assetId: key, fileKey: key, info });
+    locks.add("writing");
+    advance(STALE_MS + 1);
+
+    const { removed } = await store.cleanup();
+    expect(removed).toBe(3);
+    expect([...disk.keys()].sort()).toEqual(["half", "killed", "writing"]);
+    expect([...links.keys()].sort()).toEqual([linkId("p1", "half"), linkId("p1", "killed")].sort());
+    // 留下的寫到一半的也算佔用空間（已寫好的部分）。
+    expect((await store.usage()).total).toBe(150);
   });
 });

@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomFillSync } from "node:crypto";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -41,6 +42,20 @@ export function makeVideo(dir: string, name: string, spec: VideoSpec): string {
     ...(spec.draw ? ["-vf", spec.draw] : []),
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path,
   ]);
+  return path;
+}
+
+/**
+ * 大一點的測試影片（測「存到一半被打斷」）：小影片後面接一個 MP4 的 free 區塊（讀影片的程式會略過）裝亂數。
+ * 不用 ffmpeg 編出好幾 MB 的影片：慢，而且純色畫面壓縮後很小；亂數也讓「接錯位置、拼錯內容」比得出來。
+ */
+export function makeBigVideo(dir: string, name: string, extraBytes: number): string {
+  const path = makeVideo(dir, name, { color: "purple", tone: 520, seconds: 2, width: 320, height: 180 });
+  const box = Buffer.alloc(8 + extraBytes);
+  box.writeUInt32BE(8 + extraBytes, 0);
+  box.write("free", 4, "latin1");
+  randomFillSync(box, 8);
+  appendFileSync(path, box);
   return path;
 }
 
