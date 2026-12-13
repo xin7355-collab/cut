@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav } from "./helpers";
 import { averageColor, copyFiles, downloadVideo, exportVideo, makeBigVideo, test } from "./media";
-import { controlCopies, copiesStopped, copyRecord, copyStarts, holdCopies, releaseCopies, stopNextCopyPartway, storedSha256 } from "./system";
+import { controlCopies, copiesStopped, copyReads, copyRecord, copyStarts, holdCopies, releaseCopies, stopNextCopyPartway, storedSha256 } from "./system";
 
 /** 在「專案」頁用手機裡的影片建立新專案（建好會跳到時間軸），再回「專案」頁看副本的狀態。 */
 async function createPhoneProject(page: Page, files: string[]) {
@@ -198,4 +198,19 @@ test("影片副本：存到一半的內容和重選的對不上（同名同大�
   await expect(copyNote(page)).toContainText("已存一份在這支手機");
   expect(await copyStarts(page), "比對不符：從頭寫").toEqual([0]);
   expect(await storedSha256(page, before.fileKey)).toBe(sha256(big));
+});
+
+test("影片副本：大影片一次只讀一小塊、寫完才讀下一塊（Safari 的 Blob.stream 不等人消化，3 GB 的影片會把記憶體撐爆、網頁被關掉）", async ({ page, media }) => {
+  test.setTimeout(120_000);
+  const big = makeBigVideo(media.dir, "huge.mp4", 40 * MiB);
+  const size = readFileSync(big).length;
+  // 背景執行緒裡的 Blob.stream 換成 WebKit 那種（一直讀進記憶體），寫入比讀慢：照舊用 stream 讀的話，讀的會超前寫的好幾十 MB。
+  await controlCopies(page, { slowWriteMs: 2 });
+  await page.goto("./");
+  await createPhoneProject(page, [big]);
+  await expect(copyNote(page)).toContainText("已存一份在這支手機", { timeout: 60_000 });
+  await expect.poll(() => copyReads(page), { message: "每個位元組讀一次、寫一次" }).toMatchObject({ read: size, written: size });
+  expect((await copyReads(page)).ahead, "讀進記憶體、還沒寫出去的最多一塊（8 MB）").toBeLessThanOrEqual(8 * MiB);
+  const record = await copyRecord(page, "huge.mp4");
+  expect(await storedSha256(page, record!.fileKey)).toBe(sha256(big));
 });

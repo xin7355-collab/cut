@@ -112,5 +112,6 @@
   - Editkin 0.16 起閉源，EULA 禁止反組譯、禁止用它的程式或內建素材做競爭軟體：格式資訊只能來自 0.15 GPL 原始碼、
     同 repo 的 GPL 開發快照（schemaVersion 9／10，2026-12-06 列為正式來源）、官方 Release Notes、使用者自己的專案檔。不要把 Editkin 的程式碼複製進來（本 repo 是 MIT）；名稱、圖示用自己的。
   - 原檔永遠不覆蓋；不認得的欄位原封保留；改完只擋「新出現的錯誤」。
+  - 讀使用者選的大檔（影片）不用 `Blob.stream()`：WebKit 沒有背壓，會整支讀進記憶體、網頁被系統關掉（0.11.3）；用 `slice().arrayBuffer()` 一塊一塊讀。
   - 和 Editkin 0.34 的相容性還沒實測：介面與文件都不能宣稱已整合（實測步驟在 `docs/editkin-compatibility/IMPORT-EXPORT.md` §6）。
   - 改剪輯規則要補單元測試；改 `apps/web` 的行為要補 E2E。

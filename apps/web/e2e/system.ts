@@ -3,7 +3,8 @@ import type { Page } from "@playwright/test";
 /**
  * 模擬手機系統的行為（只在測試裡換掉瀏覽器的東西，不動 App 的程式）：
  * - 存副本的背景執行緒：記下每次從哪裡開始寫；可以先擋住；可以讓下一次只寫一部分就停住、不回報寫完
- *   （像寫到一半網頁被關掉：接著用 page.reload() 真的把網頁關掉）。
+ *   （像寫到一半網頁被關掉：接著用 page.reload() 真的把網頁關掉）；可以量「讀的比寫的多多少」
+ *   （背景執行緒裡換成 WebKit 那種不等人消化的 Blob.stream、寫得比讀得慢）。
  * - 螢幕鎖：照 WebKit 原始碼 WakeLock.cpp 的規則假裝一個（第一次要剛點過畫面、同一頁給過一次再要就不用；
  *   頁面在背景時不給，切到背景時全部放開）。Chromium 自己的螢幕鎖不需要點畫面，測不出 Safari 的問題。
  *   「剛點過畫面」自己記，不看 navigator.userActivation：Playwright 的 page.evaluate 在 Chromium 會被當成使用者手勢，
@@ -20,7 +21,15 @@ export interface CopyPlan {
   flushEvery: number;
 }
 
+/** 背景執行緒讀了多少、寫了多少，讀的最多超前寫的多少（＝讀進記憶體還沒寫出去的量）。 */
+export interface CopyReads {
+  read: number;
+  written: number;
+  ahead: number;
+}
+
 interface CopyControl {
+  reads: CopyReads;
   starts: number[];
   /** 照 CopyPlan 停住的次數（攔下「寫完了」時加一）。 */
   stopped: number;
@@ -38,14 +47,70 @@ interface ScreenState {
 
 type Probe = Window & { __copies: CopyControl; __screen: ScreenState };
 
-export async function controlCopies(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const control: CopyControl = { starts: [], stopped: 0, next: null, gate: null, open: null };
+/**
+ * 背景執行緒裡換掉的東西（照 WebKit 原始碼 Blob.cpp：BlobStreamSource 一開始就一直讀進佇列，沒有背壓），
+ * 並記下讀寫的量。寫入改成多等一下才完成：iPhone 寫進儲存比讀得慢時，WebKit 的 stream 會越讀越多。
+ */
+const READ_PROBE = (slowWriteMs: number) => `
+  const channel = new BroadcastChannel("cut-e2e-copy-reads");
+  let read = 0, written = 0, ahead = 0;
+  const note = () => {
+    ahead = Math.max(ahead, read - written);
+    channel.postMessage({ read, written, ahead });
+  };
+  const realArrayBuffer = Blob.prototype.arrayBuffer;
+  Blob.prototype.arrayBuffer = async function () {
+    const buffer = await realArrayBuffer.call(this);
+    read += buffer.byteLength;
+    note();
+    return buffer;
+  };
+  const realStream = Blob.prototype.stream;
+  Blob.prototype.stream = function () {
+    const source = realStream.call(this).getReader();
+    const queue = [];
+    let done = false, wake = null;
+    (async () => {
+      for (;;) {
+        const next = await source.read();
+        if (next.done) break;
+        queue.push(next.value);
+        read += next.value.byteLength;
+        note();
+        if (wake) { wake(); wake = null; }
+      }
+      done = true;
+      if (wake) { wake(); wake = null; }
+    })();
+    return new ReadableStream({
+      async pull(controller) {
+        while (!queue.length && !done) await new Promise((resolve) => (wake = resolve));
+        if (queue.length) controller.enqueue(queue.shift());
+        else controller.close();
+      },
+    }, { highWaterMark: 0 });
+  };
+  const realWrite = FileSystemSyncAccessHandle.prototype.write;
+  FileSystemSyncAccessHandle.prototype.write = function (buffer, options) {
+    const count = realWrite.call(this, buffer, options);
+    written += count;
+    note();
+    return new Promise((resolve) => setTimeout(() => resolve(count), ${slowWriteMs}));
+  };
+`;
+
+export async function controlCopies(page: Page, options: { slowWriteMs?: number } = {}): Promise<void> {
+  await page.addInitScript(({ probe }) => {
+    const control: CopyControl = { reads: { read: 0, written: 0, ahead: 0 }, starts: [], stopped: 0, next: null, gate: null, open: null };
     (window as unknown as Probe).__copies = control;
+    if (probe) new BroadcastChannel("cut-e2e-copy-reads").onmessage = (event: MessageEvent<CopyReads>) => (control.reads = event.data);
     const RealWorker = window.Worker;
     window.Worker = class extends RealWorker {
       constructor(url: string | URL, options?: WorkerOptions) {
-        super(url, options);
+        // 量讀寫時，背景執行緒改從一小段程式啟動：先載入真的程式（它登記收訊息），再換掉要量的東西，之後才收到第一個訊息。
+        const real = new URL(url, location.href).href;
+        const source = probe && options?.name === "media-copy" ? `import ${JSON.stringify(real)};\n${probe}` : null;
+        super(source ? URL.createObjectURL(new Blob([source], { type: "text/javascript" })) : url, options);
         if (options?.name !== "media-copy") return;
         let hang = false;
         // 要比 App 自己設的 onmessage 先登記，才攔得下「寫完了」。
@@ -70,7 +135,12 @@ export async function controlCopies(page: Page): Promise<void> {
         }) as Worker["postMessage"];
       }
     };
-  });
+  }, { probe: options.slowWriteMs === undefined ? null : READ_PROBE(options.slowWriteMs) });
+}
+
+/** 量到的讀寫量（要用 controlCopies(page, { slowWriteMs }) 開始量）。 */
+export async function copyReads(page: Page): Promise<CopyReads> {
+  return page.evaluate(() => ({ ...(window as unknown as Probe).__copies.reads }));
 }
 
 /** 之後開始的寫入先擋住（畫面停在「正在存」），等 releaseCopies 才真的開始寫。 */
