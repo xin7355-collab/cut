@@ -82,7 +82,9 @@
     E2E 用 `__CUT_E2E_FAKE_SPEECH__` 假辨識器；真模型要 `CUT_ASR_REAL=1`（CI 的 `Auto captions smoke test` 每週跑 CPU 與 SwiftShader 模擬的顯示晶片，`npm run asr:check` 查模型檔）。
     背景執行緒打包的套件授權由 `tools/build/workerLicenses.ts` 補進授權清單；`tools/stubs/` 是 Node 專用相依的空殼（不要拿掉 overrides）。
   - `apps/web/src/media/mediaStore.ts`（規則，Node 可測）＋`mediaCopies.ts`（IndexedDB＋OPFS）＋`mediaCopyWorker.ts`：選過的影片存一份副本，重新整理後自動連結；存到一半被打斷時重選同一支接著存（抽樣比對）。
-    長工作要螢幕亮著用 `lib/wakeLock.ts` 的 `holdScreen()`（第一件要在點擊裡同步呼叫，選檔器打開前）。
+    長工作要螢幕亮著用 `lib/wakeLock.ts` 的 `holdScreen()`（第一件要在點擊裡同步呼叫，選檔器打開前）；吃記憶體的工作用 `lib/stepGuard.ts` 的 `startStep()` 記下來（被系統關掉後下次打開會說明）。
+  - `apps/web/src/media/mediaServer.ts`（頁面）＋`src/sw.ts`（背景程式，vite-plugin-pwa injectManifest）＋`mediaRange.ts`（規則，Node 可測）：iPhone 上 16 MiB 以上的影音預覽走 `/cut/__media/<亂數>` 網址，一次回 8 MiB。
+    E2E 的 iPhone 瀏覽器名稱會走這條路（要 `serviceWorkers: "allow"`）；`__CUT_E2E_MEDIA_ROUTE__ = "served"` 強制使用。
   - `apps/web/src/media/silence.ts`（判斷規則，Node 可測）＋`silenceLevels.ts`（量聲音）：自動剪掉空白，剪的動作是 `smart_cut_clip`（和 Editkin 對照過）。
   - `apps/web/src/media/addMedia.ts`（規則，Node 可測）＋`components/AddMedia.tsx`：建好後再加影片、照片、背景音樂（`import_asset`＋`add_clip`，接在最後面）。
     照片輸出走 `image.ts`（一段只畫一次、用完釋放）；預覽音樂走 `previewMusic.ts`（iOS 不能設 `volume`，音量經 Web Audio）。
@@ -113,5 +115,6 @@
     同 repo 的 GPL 開發快照（schemaVersion 9／10，2026-12-06 列為正式來源）、官方 Release Notes、使用者自己的專案檔。不要把 Editkin 的程式碼複製進來（本 repo 是 MIT）；名稱、圖示用自己的。
   - 原檔永遠不覆蓋；不認得的欄位原封保留；改完只擋「新出現的錯誤」。
   - 讀使用者選的大檔（影片）不用 `Blob.stream()`：WebKit 沒有背壓，會整支讀進記憶體、網頁被系統關掉（0.11.3）；用 `slice().arrayBuffer()` 一塊一塊讀。
+  - `<video>`／`<audio>` 的網址一律用 `mediaServer.ts` 的 `playbackUrl()`，不要自己 `URL.createObjectURL`：iOS 會把 `blob:` 影片整段讀進記憶體（0.11.4）。
   - 和 Editkin 0.34 的相容性還沒實測：介面與文件都不能宣稱已整合（實測步驟在 `docs/editkin-compatibility/IMPORT-EXPORT.md` §6）。
   - 改剪輯規則要補單元測試；改 `apps/web` 的行為要補 E2E。

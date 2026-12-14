@@ -8,6 +8,7 @@ import {
 } from "../media/silence";
 import { SilenceError, measureSilenceLevels } from "../media/silenceLevels";
 import { toast } from "../lib/toast";
+import { startStep } from "../lib/stepGuard";
 import { holdScreen } from "../lib/wakeLock";
 import { Button, Help } from "./ui";
 
@@ -63,8 +64,10 @@ export function SilenceCut({ controller, view, onPreview }: { controller: Sessio
     const analyzed = doc;
     setStatus({ kind: "running", percent: 0 });
     const release = holdScreen();
+    let shown = 0;
+    // 萬一分析到一半網頁被 iPhone 關掉，下次打開說清楚（lib/stepGuard.ts）。
+    const step = startStep("silence", 0, { detail: () => `${targets.length} 段，做到 ${shown}%` });
     try {
-      let shown = 0;
       const levels = await measureSilenceLevels(view, media, targets, {
         signal: task.signal,
         // 只在百分比變了才更新畫面：長影片每秒一次重畫整個時間軸，手機會卡。
@@ -84,6 +87,7 @@ export function SilenceCut({ controller, view, onPreview }: { controller: Sessio
       });
     } finally {
       release();
+      step.end();
       if (abort.current === task) abort.current = null;
     }
   };

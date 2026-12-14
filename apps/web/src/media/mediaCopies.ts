@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import Dexie, { type EntityTable } from "dexie";
 import { useLiveQuery } from "dexie-react-hooks";
+import { startStep } from "../lib/stepGuard";
 import { holdReload } from "../lib/updateGate";
 import { holdScreen } from "../lib/wakeLock";
 import { db as projectsDb } from "../state/storage";
@@ -168,9 +169,14 @@ export function saveMediaCopies(sessionKey: string, entries: ReadonlyArray<reado
   const releaseUpdate = holdReload();
   // 螢幕暗掉網頁會被暫停、記憶體吃緊時還會被關掉：存完才讓它暗。選檔按鈕已經拿著螢幕鎖，這裡只是接手。
   const releaseScreen = holdScreen();
+  // 萬一存到一半網頁被 iPhone 關掉，下次打開說清楚、教怎麼接著存（lib/stepGuard.ts）。
+  const step = startStep("copy", Math.max(...fresh.map(([, media]) => media.file.size)), {
+    what: fresh.some(([, media]) => media.info.kind === "video") ? "影片" : "檔案",
+  });
   void mediaCopies.save(sessionKey, fresh).finally(() => {
     releaseUpdate();
     releaseScreen();
+    step.end();
   });
 }
 

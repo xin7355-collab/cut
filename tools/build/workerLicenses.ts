@@ -13,9 +13,9 @@
  * - 直接放進網站的 wasm 檔（人聲降噪的 RNNoise）：不是 JS 模組，套件的 LICENSE 只管包裝它的 JS，
  *   wasm 本身的授權（BSD）要另外附：ASSET_NOTICES 依輸出的檔名補上。
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Plugin } from "vite";
+import type { Plugin, Rollup } from "vite";
 
 export interface LicenseEntry {
   name: string;
@@ -214,37 +214,44 @@ export function mergeLicenseMarkdown(existing: string, entries: readonly License
   return `${header}${sorted.join("").replace(/\n+$/, "\n")}`;
 }
 
+/** 一次打包的結果 → 用到的套件與它們 dist 裡內嵌的套件，記進 entries。 */
+function collectBundle(bundle: Rollup.OutputBundle, entries: Map<string, LicenseEntry>, fail: (message: string) => never): void {
+  for (const output of Object.values(bundle)) {
+    if (output.type !== "chunk") continue;
+    for (const moduleId of output.moduleIds) {
+      if (moduleId.startsWith("\0")) continue;
+      const pkg = packageOf(moduleId);
+      if (!pkg) continue;
+      const own = licenseEntryFor(pkg.dir);
+      entries.set(`${own.name}@${own.version}`, own);
+      const file = moduleId.replace(/[?#].*$/, "");
+      if (!SCANNED_SOURCE.test(file) || !existsSync(file)) continue;
+      for (const inner of embeddedPackages(readFileSync(file, "utf8"))) {
+        if (inner.name === pkg.name) continue;
+        const dir = installedDir(inner.name, pkg.dir);
+        if (!dir) fail(`${pkg.name} 內含 ${inner.name}，但找不到它安裝的位置，讀不到授權：請執行 npm ci 後再建置。`);
+        const embedded = licenseEntryFor(dir, inner.version ? { version: inner.version } : {});
+        entries.set(`${embedded.name}@${embedded.version}`, embedded);
+      }
+    }
+  }
+}
+
 /**
  * collect 放進 `worker.plugins`（收集背景執行緒用到的套件），merge 放進主程式的 plugins（合併進授權清單）。
  * Vite 在主程式 transform 階段就把背景執行緒打包完，所以主程式 generateBundle 時已經收集好了。
+ *
+ * serviceWorker 放進 vite-plugin-pwa 的 `injectManifest.buildPlugins.vite`：背景程式（sw.ts，內含 Workbox 與 idb）
+ * 是主程式寫完檔案之後才另外打包的，來不及在 merge 時合併，所以等它寫完檔，再把它用到的套件補進已經寫好的清單。
  */
-export function workerLicenses(fileName: string): { collect: Plugin; merge: Plugin } {
+export function workerLicenses(fileName: string): { collect: Plugin; merge: Plugin; serviceWorker: Plugin } {
   const entries = new Map<string, LicenseEntry>();
+  const workerEntries = new Map<string, LicenseEntry>();
 
   const collect: Plugin = {
     name: "cut:collect-worker-licenses",
     generateBundle(_options, bundle) {
-      for (const output of Object.values(bundle)) {
-        if (output.type !== "chunk") continue;
-        for (const moduleId of output.moduleIds) {
-          if (moduleId.startsWith("\0")) continue;
-          const pkg = packageOf(moduleId);
-          if (!pkg) continue;
-          const own = licenseEntryFor(pkg.dir);
-          entries.set(`${own.name}@${own.version}`, own);
-          const file = moduleId.replace(/[?#].*$/, "");
-          if (!SCANNED_SOURCE.test(file) || !existsSync(file)) continue;
-          for (const inner of embeddedPackages(readFileSync(file, "utf8"))) {
-            if (inner.name === pkg.name) continue;
-            const dir = installedDir(inner.name, pkg.dir);
-            if (!dir) {
-              this.error(`${pkg.name} 內含 ${inner.name}，但找不到它安裝的位置，讀不到授權：請執行 npm ci 後再建置。`);
-            }
-            const embedded = licenseEntryFor(dir, inner.version ? { version: inner.version } : {});
-            entries.set(`${embedded.name}@${embedded.version}`, embedded);
-          }
-        }
-      }
+      collectBundle(bundle, entries, (message) => this.error(message));
     },
   };
 
@@ -270,5 +277,26 @@ export function workerLicenses(fileName: string): { collect: Plugin; merge: Plug
     },
   };
 
-  return { collect, merge };
+  const serviceWorker: Plugin = {
+    name: "cut:service-worker-licenses",
+    apply: "build",
+    buildStart() {
+      workerEntries.clear();
+    },
+    generateBundle(_options, bundle) {
+      collectBundle(bundle, workerEntries, (message) => this.error(message));
+    },
+    writeBundle(options) {
+      if (!workerEntries.size) return;
+      const path = options.dir ? join(options.dir, fileName) : null;
+      if (!path || !existsSync(path)) {
+        this.error(`背景程式打包完了，但找不到主程式寫好的 ${fileName}（${path ?? "沒有輸出資料夾"}）：授權清單會少了 Workbox，建置停止。`);
+      }
+      const text = readFileSync(path, "utf8");
+      const merged = mergeLicenseMarkdown(text, [...workerEntries.values()]);
+      if (merged !== text) writeFileSync(path, merged);
+    },
+  };
+
+  return { collect, merge, serviceWorker };
 }

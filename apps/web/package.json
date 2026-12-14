@@ -1,6 +1,6 @@
 {
   "name": "@cut/web",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "private": true,
   "type": "module",
   "description": "掌鏡手機網頁（PWA）：本機模式，在手機上剪影片、輸出 MP4，也能接著改 Editkin 專案檔",
@@ -35,6 +35,11 @@
     "tailwindcss": "4.3.5",
     "vite": "8.4.1",
     "vite-plugin-pwa": "2.0.0",
+    "workbox-cacheable-response": "7.4.1",
+    "workbox-expiration": "7.4.1",
+    "workbox-precaching": "7.4.1",
+    "workbox-routing": "7.4.1",
+    "workbox-strategies": "7.4.1",
     "workbox-window": "7.4.1"
   }
 }

@@ -1080,3 +1080,91 @@ iPhone 的網頁拿不到相簿檔案的長期存取權。選檔得到的檔案�
   每個位元組讀一次寫一次、副本 SHA-256 和原檔相同。同一個測試在舊程式上失敗（40.5 MB）。
 - 【已驗證】其他影片副本、螢幕不關的 E2E 與單元測試照舊通過。
 - 【沒驗證】真的 iPhone 存 3.2 GB 的影片（要你更新後試）。
+
+## 大影片一預覽就跳掉：iPhone 上改用背景程式的影片網址，一次只給 8 MiB（0.11.4，2026-12-14）
+
+使用者回報（0.11.3）：「還是很難用，比較大的檔案就會跳掉」。0.11.3 修的是存副本；這次查的是預覽。
+選好影片、打開專案時，預覽區會自動把影片交給 `<video>`。以前給的是 `blob:` 網址（`URL.createObjectURL(file)`）。
+
+### 原因（讀 WebKit 原始碼）
+
+- [WebCoreAVFResourceLoader.mm](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/graphics/avfoundation/objc/WebCoreAVFResourceLoader.mm)：
+  - 一般網址會設 `entireLengthAvailableOnDemand = YES`。原始碼註解說明：設了之後，AVFoundation 播放時會「一小段一小段地要」。
+  - safari-7620 到 safari-7624 分支（對應 Safari 18.2 到 26.4）在 iOS 上對 `blob:` 網址例外，不設：
+    `#if PLATFORM(IOS_FAMILY) m_isBlob = …protocolIsBlob()`，註解是「FIXME: don't have blob exception once rdar://132719739 is fixed」。
+  - 不設時，AVFoundation 會要「從這裡到檔案結尾」，WebKit 收到的資料整段放在記憶體裡。好幾 GB 的影片就是好幾 GB 的記憶體，網頁被系統關掉。
+- WebKit 主線 2026-01 拿掉了這個例外（bug 306008，committed 306230@main）。這是從搜尋結果摘要得知，原文打不開。
+  safari-7625 分支已經沒有例外；哪一版 iOS 會帶這個修正不確定，所以不能等。
+- 影片網址（https）走另一條路：[MediaPlayerPrivateAVFoundationObjC.mm](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.mm)
+  - 設了 `AVURLAssetUseClientURLLoadingExclusively`，並把 `resourceLoader.URLSession` 換成 `WebCoreNSURLSession`；
+  - 所以影音的讀取走 WebKit 自己的載入流程，同網域的 Service Worker 攔得到；
+  - 回應的總長度取 `Content-Range` 的總長（`contentRange.instanceLength()`），只回一段時 AVFoundation 會再要下一段。
+
+### 重現與量測（Linux 上真的 WebKit：WebKitGTK 2.52.6；檔案 1,551,225,838 位元組、60 秒、檔頭索引在最後）
+
+| 情況 | 網頁程序記憶體 | 網路程序記憶體 | 結果 |
+|---|---|---|---|
+| 舊的 `blob:`，讀檔頭階段 | 最高 1,025 MiB | 最高 771 MiB | 跳到第 45 秒失敗（錯誤 3） |
+| 新網址，整支從頭讀到尾（185 次 × 8 MiB，5.3 秒） | 321～341 MiB（沒開影片時約 262） | 最高 123 MiB | 每段都對 |
+
+- WebKitGTK 用 GStreamer 播，iPhone 用 AVFoundation，兩者讀網址的方式不一樣：上表量的是「讀資料」的記憶體，不是 iPhone 的播放器。
+- GStreamer 把每次回應的 `Content-Length` 當成整支的長度（WebKitGTK 的 `WebKitWebSourceGStreamer.cpp`），所以新網址在 WebKitGTK 上播不起來（錯誤 4）。
+  看著播放器的程式正確地退回了 `blob:`。AVFoundation 用 `Content-Range` 的總長，沒有這個問題。
+- Chromium（Playwright、iPhone 13 的螢幕與瀏覽器名稱、同一支檔案）：
+  - 用新網址連續播 8 秒、跳到第 55 秒都正常；
+  - 共 19 次讀取，其中一次是 `bytes=1551171584-`，讀結尾的索引。
+
+### 怎麼修
+
+- `src/sw.ts`（改用 vite-plugin-pwa 的 injectManifest，自己寫背景程式；快取規則和原本自動產生的一樣，預先快取的清單逐項比對相同）：
+  - 只認 `/cut/__media/<32 位亂數>.<副檔名>`，網址裡沒有檔名。
+  - 不記任何東西（iPhone 隨時會關掉背景程式）：每個 Range 請求用 MessageChannel 轉給頁面。
+    先問發出請求的分頁，沒回再問其他分頁；15 秒沒回給 504 和能做什麼的說明；頁面沒有這支給 404。
+- `src/media/mediaServer.ts`（頁面這端）：
+  - 用 `slice().arrayBuffer()` 讀那一段，最多同時讀 2 段；回 206，一次最多 8 MiB（`MAX_RESPONSE_BYTES`），ArrayBuffer 直接轉交、不複製。
+  - 打開 App 時和背景程式握手（`cut-media-hello`／`cut-media-ready`，第 1 版）。第一次裝好時背景程式會 `clients.claim()` 接管頁面，接管後再握一次。
+- `src/media/mediaRange.ts`（規則，Node 可測，頁面與背景程式共用）：Range 解析、8 MiB 上限、416、標頭、哪些檔案走新網址。
+- 什麼時候走新網址：只有 WebKit（iPhone 上所有瀏覽器、Mac 的 Safari），而且 16 MiB 以上的影音。照片、小檔、其他瀏覽器照舊用 `blob:`。
+- 新網址出錯，或換了網址 15 秒都沒有任何讀取：那支改回 `blob:`，之後都用 `blob:`。
+  - 例外：iPhone 上 256 MiB 以上不退回去，退回去幾乎一定被關掉。
+  - 那時預覽區說明原因（例如背景程式還沒好、私密瀏覽），剪輯、加字幕、輸出都照常（輸出不經過播放器）。
+- 預覽的影片、背景音樂、輸出完成後的成品預覽，三個播放器都走這條路。
+
+### 萬一還是被關掉：下次打開說清楚，而且不再一打開就跳掉
+
+- `src/lib/stepGuard.ts`：做吃記憶體的事時在 localStorage 記一筆，做完拿掉。記的事有：預覽 16 MiB 以上的影音、存副本、輸出、分析聲音。
+  - 用 localStorage：App 整個重開時 sessionStorage 會清空。
+  - 切到背景、離開網頁時先拿掉，回來再記回去：自己關 App、換新版、系統收掉背景網頁都不算跳掉。
+  - 預覽要最近 20 秒內真的在讀或在播才算：停著很久才被關掉的，多半不是預覽造成的（也可能是自己從多工畫面滑掉）。
+  - 每 5 秒更新一次；6 小時以前的不算。
+- 下次打開時：
+  - 通知寫出當時在做什麼、可以怎麼做，有「複製診斷資訊」。
+    診斷資訊只有版本、瀏覽器、哪一步、檔案大小、用哪種網址、讀了幾次，沒有檔名。
+  - 專案頁最下面留同一份紀錄（通知會消失）。
+- 是預覽時被關掉的：同一版裡，當時那支一半大小以上（最少 16 MiB）的影音先不自動預覽（`previewHoldBytes`），
+  不然專案一打開又載入那支、又被關掉，一直重來。預覽區有「再試一次預覽」；換了新版自動再試。
+
+### 沒選的做法
+
+- 等 iOS 修好：不知道哪一版會帶修正，使用者現在就在跳掉。
+- 用 MediaSource 自己餵資料：要在手機上把 MP4 重新切段，工程大很多。這次的做法只換網址，播放器和剪輯程式都不用動。
+- 先轉一份小的預覽檔：要在手機上多編碼一次，長影片要很久，還要多佔空間。
+- 讓背景程式直接讀存好的副本：副本可能還沒存完（0.11.2 的續存），使用者剛選的檔案背景程式也拿不到。以後副本存完的可以考慮。
+
+### 驗證
+
+- 【已驗證，單元測試】Range 規則、8 MiB 上限、416、標頭、網址格式與不含檔名、iPhone 的判斷、退回 `blob:` 的條件、
+  先不預覽的大小、被關掉的紀錄（切到背景、做完、太舊、格式不對、存不了、最多 8 筆）、訊息與診斷資訊。
+- 【已驗證，E2E，Chromium 加上 iPhone 的瀏覽器名稱，所以走同一條路】新增 `e2e/playback.spec.ts`：
+  - 20 MB 的影片：網址不含檔名；從頭要只回 8 MiB 且總長正確；要結尾 100 位元組、超出範圍 416；
+    讀得到檔頭、跳到第 1 秒有畫面、接著播；
+  - 用 CDP 關掉背景程式，再要一次照常拿到；
+  - 頁面讀不到時自動改用 `blob:`，照樣播；
+  - 預覽時把網頁程序直接砍掉（和 iPhone 記憶體不夠時一樣，收不到任何離開事件），再打開：
+    - 通知與專案頁紀錄都在，診斷資訊不含檔名；
+    - 同樣大小的影片先不預覽；按「再試一次預覽」才載入；
+    - 自己重新整理不會再說一次。
+- 【已驗證，真的 WebKit】上表：新網址讀整支 1.5 GB，網頁程序多用約 60～80 MiB；舊的 `blob:` 到 1 GB 以上。
+- 【沒驗證】真的 iPhone 上 AVFoundation 用新網址播放：有沒有走背景程式、記憶體、播放順不順。
+  依據是上面的 WebKit 原始碼，和「Range 回一段、Content-Range 寫總長」這種 Safari 常見的串流做法。
+  如果 iPhone 根本不走背景程式，播放器會拿到 404、出錯：小於 256 MiB 退回 `blob:`，大於就先不預覽。不會比 0.11.3 更容易跳掉。

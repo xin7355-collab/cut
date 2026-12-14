@@ -50,6 +50,12 @@ export class PreviewMusic {
       return;
     }
     const url = mediaUrl(linked);
+    if (!url) {
+      // 太大先不預覽（mediaServer.ts）：這段音樂預覽時不出聲，輸出照常混進去。
+      this.clipId = null;
+      if (!element.paused) element.pause();
+      return;
+    }
     if (element.getAttribute("src") !== url) {
       element.setAttribute("src", url);
       element.load();

@@ -4,6 +4,7 @@ import { activeCaptions, captionDrawStyle, drawCaptionLayout, layoutCaptions } f
 import { gradeKey } from "../media/color";
 import { FrameGrader } from "../media/colorGl";
 import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
+import { blockedNote, guardPlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
 import { musicSegments, segmentIndexAt, sourceTimeAt, visualSegments, type Segment, type VisualSegment } from "../media/plan";
 import { PreviewMusic } from "../media/previewMusic";
 import { cssPlacementOf } from "../media/placement";
@@ -44,6 +45,8 @@ type Mode = { kind: "video"; index: number } | { kind: "timer"; index: number; w
  */
 export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: PreviewProps) {
   const media = useMedia(sessionKey);
+  /** 影片網址能不能用、哪支改回 blob: 了：變了就重新載入停住時的那一格（mediaServer.ts）。 */
+  const serverVersion = useMediaServerVersion();
   const segments = useMemo(() => visualSegments(view), [view]);
   const music = useMemo(() => musicSegments(view), [view]);
   const style = useMemo(() => captionDrawStyle(doc), [doc]);
@@ -75,6 +78,9 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   const current = segmentIndexAt(segments, playhead);
   const currentSegment = current >= 0 ? segments[current]! : null;
   const currentMissing = currentSegment !== null && !media.has(currentSegment.assetId);
+  const currentLinked = currentSegment ? media.get(currentSegment.assetId) : undefined;
+  // 每次畫面更新都重算（serverVersion 變了也會重畫）：太大先不預覽時，說明原因和還能做什麼。
+  const currentBlocked = currentLinked ? blockedNote(currentLinked.file, currentLinked.info.kind) : null;
 
   // 畫面大小照專案比例，最高佔螢幕 38%，直式影片也不會把時間軸擠到看不見。
   useLayoutEffect(() => {
@@ -205,12 +211,19 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     Object.assign(glow.style, { display: "block", left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`, opacity: String(effect.flash) });
   }, [paintGrade]);
 
-  /** 把 <video> 換成某個片段、跳到對應位置。回傳 null 代表這段沒有可播的檔案。 */
+  /** 把 <video> 換成某個片段、跳到對應位置。回傳 null 代表這段沒有可播的檔案（沒連結，或太大先不預覽）。 */
   const load = useCallback((segment: Segment, time: number): LinkedMedia | null => {
     const element = video.current;
     const linked = latest.current.media.get(segment.assetId);
     if (!element || !linked) return null;
     const url = mediaUrl(linked);
+    if (!url) {
+      if (element.getAttribute("src")) {
+        element.removeAttribute("src");
+        element.load();
+      }
+      return null;
+    }
     if (element.getAttribute("src") !== url) {
       element.setAttribute("src", url);
       element.load();
@@ -279,8 +292,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
         stop();
         return;
       }
-      // 剛換片段、還在跳轉時 currentTime 是舊值：先不動播放頭，免得時間軸往回閃一下。
-      if (element.seeking || state.current.pendingSeek !== null) {
+      // 剛換片段、還在跳轉時 currentTime 是舊值；還沒讀到檔頭時（剛換網址）currentTime 是 0：先不動播放頭，免得時間軸往回閃一下。
+      if (element.seeking || state.current.pendingSeek !== null || element.readyState < HTMLMediaElement.HAVE_METADATA) {
         state.current.frame = requestAnimationFrame(tick);
         return;
       }
@@ -348,7 +361,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     }
     setStill(null);
     setShowVideo(segment !== null && load(segment, playhead) !== null);
-  }, [playing, playhead, segments, media, load, photoUrl]);
+  }, [playing, playhead, segments, media, load, photoUrl, serverVersion]);
 
   // 停住時、片段或畫面大小改了：照播放頭那一格重新套轉場效果。
   useEffect(() => {
@@ -369,6 +382,18 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     grader.current?.dispose();
     grader.current = null;
   }, []);
+
+  // 影片網址播放出錯時自動改用 blob: 網址接著播（mediaServer.ts）。沒有片段時兩個播放器都不在畫面上，有了才看著。
+  const hasSegments = segments.length > 0;
+  useEffect(() => {
+    if (!hasSegments) return;
+    const unguardVideo = video.current ? guardPlayback(video.current) : null;
+    const unguardMusic = musicElement.current ? guardPlayback(musicElement.current) : null;
+    return () => {
+      unguardVideo?.();
+      unguardMusic?.();
+    };
+  }, [hasSegments]);
 
   useEffect(() => {
     const element = video.current;
@@ -451,6 +476,11 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
         ) : currentMissing ? (
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-amber-200">{currentSegment?.kind === "image" ? "這張照片還沒連結" : "這段影片還沒連結"}</p>
+        ) : currentBlocked ? (
+          <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 space-y-2 text-center text-sm text-amber-200" data-testid="preview-blocked">
+            <p>{currentBlocked.text}</p>
+            {currentBlocked.retry ? <Button onClick={retryPreview}>再試一次預覽</Button> : null}
+          </div>
         ) : null}
       </div>
       </div>

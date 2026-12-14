@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { AssetView } from "@cut/project-adapter";
+import { playbackUrl, releasePlayback } from "./mediaServer";
 
 /** 讀影片、聲音、照片後得到的資訊（probe.ts 產生）。型別放這裡，主程式不必為了型別載入影音函式庫。 */
 export interface MediaInfo {
@@ -32,7 +33,6 @@ type Library = ReadonlyMap<string, LinkedMedia>;
 const libraries = new Map<string, Library>();
 const EMPTY: Library = new Map();
 const listeners = new Set<() => void>();
-const urls = new WeakMap<File, string>();
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -84,21 +84,16 @@ export function useMedia(sessionKey: string | null | undefined): Library {
   );
 }
 
-/** 給預覽用的網址：同一個檔案只建一次，換掉或忘記時才釋放，避免一直捲動時建出一堆網址吃記憶體。 */
-export function mediaUrl(media: LinkedMedia): string {
-  let url = urls.get(media.file);
-  if (!url) {
-    url = URL.createObjectURL(media.file);
-    urls.set(media.file, url);
-  }
-  return url;
+/**
+ * 給預覽用的網址：同一個檔案只建一次，換掉或忘記時才釋放，避免一直捲動時建出一堆網址吃記憶體。
+ * iPhone 上的大影片用背景程式的網址（mediaServer.ts），其他用 blob:；null 是這支先不能預覽（blockedNote 說明原因）。
+ */
+export function mediaUrl(media: LinkedMedia): string | null {
+  return playbackUrl(media.file, media.info.kind);
 }
 
 function revoke(file: File): void {
-  const url = urls.get(file);
-  if (!url) return;
-  URL.revokeObjectURL(url);
-  urls.delete(file);
+  releasePlayback(file);
 }
 
 export interface MatchCandidate {

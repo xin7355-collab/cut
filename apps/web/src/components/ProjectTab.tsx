@@ -11,6 +11,7 @@ import { forgetMedia, linkMedia, type MediaInfo } from "../media/library";
 import { deleteMediaCopies, saveMediaCopies, useCopyUsage } from "../media/mediaCopies";
 import { formatBytes } from "../lib/format";
 import { copyText } from "../lib/share";
+import { startupCrashReport } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
 import { FilePickButton, MediaNotice } from "./media";
 import { Button, Card, Help, Stat } from "./ui";
@@ -125,8 +126,25 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
           <p>影片素材在電腦裡，所以手機上預設沒有畫面；如果同樣的影片也在這支手機上，打開專案後可以連結它們，就能預覽、直接在手機輸出 MP4。</p>
           <p>目前只對照 Editkin 0.15 公開原始碼的格式驗證過；0.34 能不能直接打開還沒實測，電腦上的原檔請先留著。</p>
         </Help>
+        <CrashRecord />
         <StorageNote controller={controller} />
       </Card>
+    </div>
+  );
+}
+
+/** 這次打開時發現上次網頁沒有正常結束（lib/stepGuard.ts）：通知會消失，這裡一直留到下次重新整理，方便複製給開發者。 */
+function CrashRecord() {
+  const report = startupCrashReport();
+  if (!report) return null;
+  const copy = () => void copyText(report).then((ok) => toast(ok ? "已複製：回報問題時貼上（不含檔名和影片內容）。" : "這個瀏覽器不允許複製：長按上面的文字選取後複製。", ok ? "success" : "error"));
+  return (
+    <div className="mt-3">
+      <Help summary="上次網頁沒有正常結束的紀錄">
+        <p>回報「會跳掉」的問題時，把這段貼給開發者：只有版本、手機瀏覽器、當時在做什麼，不含檔名和影片內容。</p>
+        <pre className="select-text whitespace-pre-wrap break-all rounded-lg bg-slate-900 p-2 text-xs text-slate-300" data-testid="crash-report">{report}</pre>
+        <Button onClick={copy}>複製診斷資訊</Button>
+      </Help>
     </div>
   );
 }

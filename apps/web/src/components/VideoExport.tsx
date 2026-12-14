@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatClock, safeFileStem, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { useMedia } from "../media/library";
+import { blockedNote, guardPlayback, playbackUrl, releasePlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
 import { buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
 import type { SoundMode } from "../media/exportAudio";
 import type { RenderResult } from "../media/render";
 import { shareFile } from "../lib/share";
+import { startStep } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
 import { holdScreen } from "../lib/wakeLock";
 import { MediaNotice } from "./media";
@@ -13,7 +15,7 @@ import { Button } from "./ui";
 type Status =
   | { kind: "idle" }
   | { kind: "rendering"; done: number; total: number; elapsedMs: number; stage?: "fonts" | "loudness"; fraction?: number }
-  | { kind: "done"; result: RenderResult; url: string }
+  | { kind: "done"; result: RenderResult }
   | { kind: "error"; message: string };
 
 function formatBytes(bytes: number): string {
@@ -41,7 +43,11 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
   const announce = useRef<HTMLParagraphElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   const previousKind = useRef(status.kind);
-  const resultUrl = status.kind === "done" ? status.url : null;
+  const resultVideo = useRef<HTMLVideoElement>(null);
+  const resultFile = status.kind === "done" ? status.result.file : null;
+  // 輸出的影片可能有好幾 GB：和預覽一樣，iPhone 上用背景程式的網址播（mediaServer.ts），版本變了就重新取網址。
+  useMediaServerVersion();
+  const resultUrl = resultFile ? playbackUrl(resultFile, "video") : null;
 
   // 開始、完成、取消時按下的那顆按鈕會被換掉，焦點會掉回頁首：移到現在的狀態訊息（VoiceOver 會唸出進度或「完成」），
   // 回到待命時移回「開始輸出影片」，鍵盤與切換控制的使用者不用從頭找。
@@ -54,8 +60,11 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
   }, [status.kind]);
 
   useEffect(() => () => {
-    if (resultUrl) URL.revokeObjectURL(resultUrl);
-  }, [resultUrl]);
+    if (resultFile) releasePlayback(resultFile);
+  }, [resultFile]);
+  // 網址晚一點才好（剛打開 App、按了再試一次）時播放器才出現：那時才開始看著。
+  const resultPlayable = resultUrl !== null;
+  useEffect(() => (resultFile && resultPlayable && resultVideo.current ? guardPlayback(resultVideo.current) : undefined), [resultFile, resultPlayable]);
   // 離開匯出頁（或關掉專案）時取消進行中的輸出，不在背景偷偷跑。
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -74,6 +83,11 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
     const controller = new AbortController();
     abort.current = controller;
     const release = holdScreen();
+    // 萬一輸出到一半網頁被 iPhone 關掉，下次打開說清楚，診斷資訊裡有停在哪一步（lib/stepGuard.ts）。
+    let reached = "準備中";
+    const step = startStep("export", Math.max(0, ...[...media.values()].map((linked) => linked.file.size)), {
+      detail: () => `畫質 ${quality}；聲音 ${sound}；${plan.frameCount} 格、${plan.video.length} 段影片；${reached}`,
+    });
     try {
       const { renderVideo } = await import("../media/render");
       const result = await renderVideo({
@@ -84,11 +98,18 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
         signal: controller.signal,
         sound,
         fade,
-        onProgress: (progress) => setStatus({
-          kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs, stage: progress.stage, fraction: progress.fraction,
-        }),
+        onProgress: (progress) => {
+          reached = progress.stage === "fonts"
+            ? "載入字型"
+            : progress.stage === "loudness"
+              ? `量音量 ${Math.round((progress.fraction ?? 0) * 100)}%`
+              : `第 ${progress.frame}／${progress.frameCount} 格`;
+          setStatus({
+            kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs, stage: progress.stage, fraction: progress.fraction,
+          });
+        },
       });
-      setStatus({ kind: "done", result, url: URL.createObjectURL(result.file) });
+      setStatus({ kind: "done", result });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         setStatus({ kind: "idle" });
@@ -98,6 +119,7 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
       }
     } finally {
       release();
+      step.end();
       if (abort.current === controller) abort.current = null;
     }
   };
@@ -166,7 +188,14 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
           <p ref={announce} tabIndex={-1} className="text-sm text-emerald-100">✅ 完成：{status.result.file.name}・{formatClock(status.result.duration)}・{status.result.width}×{status.result.height}・{formatBytes(status.result.file.size)}{status.result.audioCodec ? "" : "・沒有聲音"}</p>
           {/* 沒聲音、少了背景音樂這類說明留在畫面上（不用會消失的通知），使用者存檔前一定看得到。 */}
           {status.result.notes.map((note) => <p key={note} className="text-sm text-amber-200">⚠️ {note}</p>)}
-          <video src={status.url} controls playsInline preload="metadata" className="max-h-[40vh] w-full rounded-lg bg-black" data-testid="render-preview" />
+          {resultUrl ? (
+            <video ref={resultVideo} src={resultUrl} controls playsInline preload="metadata" className="max-h-[40vh] w-full rounded-lg bg-black" data-testid="render-preview" />
+          ) : (
+            <div className="space-y-2 text-sm text-amber-200" data-testid="render-preview-blocked">
+              <p>{blockedNote(status.result.file, "video")?.text}</p>
+              {blockedNote(status.result.file, "video")?.retry ? <Button className="w-full" onClick={retryPreview}>再試一次預覽</Button> : null}
+            </div>
+          )}
           <Button tone="primary" className="w-full" onClick={() => save(status.result)}>存到相簿／分享</Button>
           <Button tone="ghost" className="w-full" onClick={() => void discard()}>重新輸出</Button>
         </div>
