@@ -6,7 +6,7 @@ import type { GraderPool } from "./colorGl";
 import { rasterSource } from "./frames";
 import { gradeRaster, rasterizeImage, releaseCanvas } from "./image";
 import { mediaUrl, type LinkedMedia } from "./library";
-import { guardPlayback } from "./mediaServer";
+import { guardPlayback, REREAD_MS, setSource } from "./mediaServer";
 import { isCutOut, isStepped, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { PreviewCutout, zoomStep } from "./previewCutout";
@@ -14,10 +14,9 @@ import { setPlaybackSpeed } from "./previewSounds";
 import { elementSource, PREVIEW_PIXELS, previewPixels } from "./previewStage";
 import { RasterCache } from "./rasterCache";
 import { Stage, steadied, stillZoom, type FrameSource, type StageProject } from "./stage";
+import { TimeKeeper } from "./timeKeeper";
 import { TitlePainter } from "./titles";
 
-/** 播放時和播放頭差多少秒以上才重新對時間（和背景音樂一樣）：太小會一直跳針。 */
-const DRIFT_SECONDS = 0.25;
 /** 解好的圖片最多留幾張。 */
 const MAX_RASTERS = 8;
 
@@ -33,9 +32,8 @@ export interface OverlayFrame {
 
 interface OverlayVideo {
   element: HTMLVideoElement;
+  keeper: TimeKeeper;
   unguard: () => void;
-  /** 上次要求跳到哪：同一個位置不重複要求（檔案比片段短時，永遠跳不到要求的位置）。 */
-  target: number | null;
 }
 
 /**
@@ -63,6 +61,7 @@ export class PreviewOverlays {
   private stageKey = "";
   /** 畫布上現在是哪幾段。 */
   private shown = "";
+  private again: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
 
   /** host：看不見的 <video> 放在哪個元素裡。onReady：畫面讀好了，停住時請再畫一次。 */
@@ -119,6 +118,7 @@ export class PreviewOverlays {
 
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.again);
     this.videos.forEach(release);
     this.videos.clear();
     this.cutouts.forEach((cutout) => cutout.dispose());
@@ -168,27 +168,24 @@ export class PreviewOverlays {
     if (!url) return null;
     const video = this.videos.get(level) ?? this.open();
     this.videos.set(level, video);
-    const { element } = video;
-    if (element.getAttribute("src") !== url) {
-      element.setAttribute("src", url);
-      element.load();
-      video.target = null;
-    }
+    const { element, keeper } = video;
+    if (setSource(element, url)) keeper.reset(true);
     const target = linked.info.startTime + sourceTimeAt(segment, time, 1 / project.fps);
-    const rolling = playing && !isStepped(segment);
-    if (rolling) {
+    const loaded = element.readyState >= HTMLMediaElement.HAVE_METADATA;
+    if (playing && !isStepped(segment)) {
       setPlaybackSpeed(element, segment, time, true);
-      if (element.paused) element.play().catch(() => undefined);
+      if (loaded) keeper.follow(target);
+      if (keeper.hold) element.pause();
+      else if (element.paused) element.play().catch(() => undefined);
     } else {
       element.pause();
+      if (loaded && !element.seeking) keeper.place(target);
+      // 檔案這裡壞掉，還不能再讀：停著時不會每一格都來，過一下自己再畫一次，不然拉到好的地方還是停在舊的畫面。
+      if (element.error) {
+        clearTimeout(this.again);
+        this.again = setTimeout(this.onReady, REREAD_MS);
+      }
     }
-    const ready = element.readyState >= HTMLMediaElement.HAVE_METADATA && !element.seeking;
-    if (ready && (rolling ? Math.abs(element.currentTime - target) > DRIFT_SECONDS : video.target === null || Math.abs(video.target - target) > 0.001)) {
-      element.currentTime = target;
-      video.target = target;
-    }
-    // 播放中時間自己會走：停下來的時候一定要重新對準。
-    if (rolling) video.target = null;
     return elementSource(element) ?? "waiting";
   }
 
@@ -200,9 +197,11 @@ export class PreviewOverlays {
     element.disablePictureInPicture = true;
     element.dataset.testid = "preview-overlay-video";
     element.className = "pointer-events-none absolute inset-0 h-full w-full opacity-0";
+    // 先看著再聽事件：重讀之後它會回到壞掉的那一秒，我們要的位置要在那之後才設。
+    const unguard = guardPlayback(element);
     for (const type of ["loadedmetadata", "loadeddata", "seeked"]) element.addEventListener(type, this.onReady);
     this.host.append(element);
-    return { element, unguard: guardPlayback(element), target: null };
+    return { element, keeper: new TimeKeeper(element, true), unguard };
   }
 }
 

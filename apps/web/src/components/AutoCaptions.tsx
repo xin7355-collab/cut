@@ -10,6 +10,7 @@ import {
 } from "../media/speech";
 import { loadPending, loadSettings, savePending, saveSettings, type CaptionSettings, type PendingRun } from "../media/speechPending";
 import type { RecognizeProgress } from "../media/speechRecognizer";
+import { brokenPartHelp } from "../media/unreadable";
 import { formatWhen } from "../lib/format";
 import { copyText } from "../lib/share";
 import { toast } from "../lib/toast";
@@ -254,7 +255,7 @@ export function AutoCaptions({ controller, view, onBusy, onShowLines }: {
         setStatus({ kind: "idle" });
         toast("已取消自動字幕。");
       } else {
-        setStatus({ kind: "error", message: error instanceof Error ? error.message : String(error), choice });
+        setStatus({ kind: "error", message: brokenPartHelp(error) ?? (error instanceof Error ? error.message : String(error)), choice });
       }
     } finally {
       pending.current = null;

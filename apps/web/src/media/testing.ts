@@ -73,6 +73,9 @@ export function footage(seconds: number, lively: (time: number) => boolean = () 
 
 export type Seen = Record<string, Footage>;
 
+/** 假裝下載好的內建配樂：檔案比要用的那一段長。 */
+export const fakeSong = (id: string) => ({ file: { name: `${id}.mp3` }, info: { kind: "audio", duration: 200, width: null, height: null, videoCodec: null, audioCodec: "mp3" } }) as unknown as LinkedMedia;
+
 /** 不用瀏覽器的一鍵短影音工具：seen 是每個素材看過的結果，沒給的就是平平的、清楚的畫面。 */
 export function shortToolsFor(seen: Seen = {}, more: Partial<ShortTools> = {}): ShortTools {
   let next = 0;
@@ -86,6 +89,7 @@ export function shortToolsFor(seen: Seen = {}, more: Partial<ShortTools> = {}): 
       photos: new Map(), portraits: [],
     }),
     listen: async () => null,
+    song: async (id) => fakeSong(id),
     beats: async () => null,
     people: async () => new Map(),
     takenAt: async () => new Map(),
@@ -151,4 +155,87 @@ export function fakeShot({ x = 0, y = 0, angle = 0, zoom = 1, gain = 1, plain = 
     }
   }
   return { width, height, pixels };
+}
+
+/** 假的 <audio>／<video>：時間靠 pass() 往前走。照真的瀏覽器量到的樣子，可以設成各種難搞的播放器。 */
+export class FakePlayer extends EventTarget {
+  readonly tagName = "AUDIO";
+  readonly dataset: Record<string, string> = {};
+  paused = true;
+  muted = false;
+  volume = 1;
+  playbackRate = 1;
+  preservesPitch = true;
+  readyState = 0;
+  error: { code: number } | null = null;
+  /** 實際放到檔案的第幾秒；跳過幾次、讀過幾次檔。 */
+  heard = 0;
+  jumps = 0;
+  loads = 0;
+  private src: string | null = null;
+  private loading = 0;
+  private jumping = 0;
+  private stuck = false;
+  private readonly how: { ahead: number; broken: number; wakes: number; jumpTakes: (to: number) => number; damaged: (at: number) => boolean };
+
+  /**
+   * ahead：回報的時間比實際快幾秒；broken：接下來幾次一開始就讀不起來；wakes：第一次開始放要多等幾秒；jumpTakes：跳到第幾秒要花多久；
+   * damaged：放到第幾秒會讀不出來。
+   */
+  constructor(how: { ahead?: number; broken?: number; wakes?: number; jumpTakes?: (to: number) => number; damaged?: (at: number) => boolean } = {}) {
+    super();
+    this.how = { ahead: 0, broken: 0, wakes: 0, jumpTakes: () => 0.08, damaged: () => false, ...how };
+  }
+
+  get seeking(): boolean { return this.jumping > 0; }
+  get currentTime(): number { return this.heard + (this.paused || this.seeking || this.stuck ? 0 : this.how.ahead); }
+  set currentTime(value: number) {
+    this.jumps += 1;
+    this.heard = value;
+    // 讀到檔頭之前設時間，WebKit 會一直停在那一秒。
+    this.stuck = this.readyState < 1;
+    this.jumping = this.stuck ? 0 : this.how.jumpTakes(value);
+  }
+  getAttribute() { return this.src; }
+  setAttribute(_: string, value: string) { this.src = value; }
+  removeAttribute() { this.src = null; }
+  load() {
+    Object.assign(this, { readyState: 0, error: null, paused: true, heard: 0, loading: 0.15, jumping: 0, stuck: false });
+    this.loads += 1;
+    this.dispatchEvent(new Event("emptied"));
+    this.dispatchEvent(new Event("loadstart"));
+  }
+  play() {
+    if (this.paused) this.dispatchEvent(new Event("play"));
+    this.paused = false;
+    return Promise.resolve();
+  }
+  pause() {
+    if (!this.paused) this.dispatchEvent(new Event("pause"));
+    this.paused = true;
+  }
+  /** 接下來幾次又讀不起來。 */
+  breakNext(times: number) { this.how.broken = times; }
+
+  /** 過了 seconds 秒。 */
+  pass(seconds: number) {
+    if (this.src && this.readyState < 1 && this.loading > 0 && (this.loading -= seconds) <= 0) {
+      this.how.broken -= 1;
+      this.readyState = this.how.broken >= 0 ? 0 : 4;
+      if (this.how.broken >= 0) this.fail(4);
+      else this.dispatchEvent(new Event("loadedmetadata"));
+    }
+    if (this.jumping > 0) this.jumping -= seconds;
+    else if (this.readyState && !this.error && !this.paused && !this.stuck && (this.how.wakes -= seconds) < 0) {
+      this.heard += seconds * this.playbackRate;
+      if (this.how.damaged(this.heard)) this.fail(3);
+    }
+  }
+
+  private fail(code: number) {
+    // Chrome 的順序：先自己暫停（還沒通知），再送 error。
+    this.paused = true;
+    this.error = { code };
+    this.dispatchEvent(new Event("error"));
+  }
 }

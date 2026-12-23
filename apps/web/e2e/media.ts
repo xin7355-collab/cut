@@ -61,6 +61,30 @@ export function makeBigVideo(dir: string, name: string, extraBytes: number): str
   return path;
 }
 
+/** 中間壞掉的影片（像下載到一半、錄影被中斷）：第 from～to 秒的畫面資料塗掉，檔頭和其他地方都好好的。每秒一個關鍵影格。 */
+export function makeDamagedVideo(dir: string, name: string, { seconds, from, to }: { seconds: number; from: number; to: number }): string {
+  const path = join(dir, name);
+  run("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", `testsrc2=size=320x180:rate=30:duration=${seconds}`,
+    "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`,
+    "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path,
+  ]);
+  return damage(path, "v", from, to);
+}
+
+/** 把檔案裡第 from～to 秒的畫面（v）或聲音（a）塗掉。 */
+export function damage(path: string, stream: "v" | "a", from: number, to: number): string {
+  const packets = run("ffprobe", ["-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time,size,pos", "-of", "csv=p=0", path]).toString().trim().split("\n");
+  const bytes = readFileSync(path);
+  for (const packet of packets) {
+    const [time, size, position] = packet.split(",").map(Number) as [number, number, number];
+    if (time >= from && time < to) bytes.fill(0xff, position, position + size);
+  }
+  writeFileSync(path, bytes);
+  return path;
+}
+
 /**
  * 有停頓的測試影片：audio 是 ffmpeg aevalsrc 的式子（t = 秒），null 代表沒有聲音軌。
  * 用來測「自動剪掉空白」：哪幾秒有聲音是自己定的，剪完的位置可以算得出來。

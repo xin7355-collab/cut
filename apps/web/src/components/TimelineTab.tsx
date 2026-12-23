@@ -261,7 +261,7 @@ export function TimelineTab(props: TimelineProps) {
         {linkedAny ? <div hidden={group !== "add"}><AddMedia controller={controller} view={view} playhead={aligned} /></div> : null}
         {hasClips && linkedAny ? (
           <div className="space-y-2" hidden={group !== "sound"}>
-            <AddMusic controller={controller} view={view} playhead={aligned} />
+            <AddMusic controller={controller} view={view} playhead={aligned} active={group === "sound" && !selected} />
             <BeatCut controller={controller} view={view} active={group === "sound" && !selected} onPreview={previewBeat} onBeats={setBeats} />
             <AddSound controller={controller} view={view} playhead={aligned} />
             <RecordVoice narration={narration} view={view} playhead={aligned} />

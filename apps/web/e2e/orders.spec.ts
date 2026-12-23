@@ -124,12 +124,12 @@ test("聽不懂的請 AI 來看：只送這句話和影片多長、幾段；AI �
 
   reply = {
     status: 200,
-    body: { ok: true, reply: { orders: [{ do: "speed", rate: 2, clip: 1 }, { do: "title", text: "出發囉" }], cannot: "沒辦法配上有氣勢的音樂。" }, used: { day: 2, month: 3 }, limits: { day: 40, month: 400 } },
+    body: { ok: true, reply: { orders: [{ do: "speed", rate: 2, clip: 1 }, { do: "title", text: "出發囉" }, { do: "song", mood: "epic" }], cannot: "沒辦法讓音樂只在開場。" }, used: { day: 2, month: 3 }, limits: { day: 40, month: 400 } },
   };
   await card.getByRole("button", { name: /請 AI/ }).click();
   await expect(card.getByText("AI 聽懂的是這些")).toBeVisible();
-  await expect(card.getByRole("list", { name: "會做這些事" }).getByRole("listitem")).toHaveText([/第 1 段.*2 倍/, "開頭加標題「出發囉」"]);
-  await expect(card.getByTestId("edit-orders-hints")).toContainText("沒辦法配上有氣勢的音樂。");
+  await expect(card.getByRole("list", { name: "會做這些事" }).getByRole("listitem")).toHaveText([/第 1 段.*2 倍/, "開頭加標題「出發囉」", "背景音樂：放一首內建的（有氣勢）"]);
+  await expect(card.getByTestId("edit-orders-hints")).toContainText("沒辦法讓音樂只在開場。");
   await expect(card.getByTestId("edit-orders-unknown")).toHaveCount(0);
   await expect(card).toContainText("AI 次數：今天 2／40");
   await expect(total(page, "00:06:00")).toBeVisible();
@@ -139,7 +139,8 @@ test("聽不懂的請 AI 來看：只送這句話和影片多長、幾段；AI �
   expect(last.authorization).toBe(`Bearer ${PASSCODE}`);
   expect(last.body).toEqual({ v: 1, text: sentence, film: { seconds: 6, clips: 2, captions: false, music: false } });
 
-  await card.getByRole("button", { name: "照做（2 件，可復原）" }).click();
+  await card.getByRole("button", { name: "照做（3 件，可復原）" }).click();
   await expect(total(page, "00:04:15")).toBeVisible();
-  await expect(card.getByTestId("edit-orders-done").getByRole("listitem")).toHaveCount(2);
+  await expect(card.getByTestId("edit-orders-done").getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "片段：配樂：交響樂終章" })).toBeVisible();
 });

@@ -13,8 +13,9 @@ import type { LinkedMedia } from "../media/library";
 import { describeProblems, readPicked, rememberMedia } from "../media/pickedFiles";
 import { CANVAS_FORMATS } from "../media/placement";
 import { mainVideoTrack } from "../media/plan";
-import { musicIn, NO_STYLE, PICK_WAYS, SHORT_LENGTHS, shortStyleOf, type ShortPrefs } from "../media/shortPrefs";
+import { musicChoice, musicIn, NO_MUSIC, NO_STYLE, PICK_WAYS, SHORT_LENGTHS, shortStyleOf, songChosen, STYLE_MUSIC, type ShortPrefs } from "../media/shortPrefs";
 import { shortTools } from "../media/shortTools";
+import { songById, songChoice, songMegabytes, SONGS } from "../media/songs";
 import { toast } from "../lib/toast";
 import { MUSIC_ACCEPT } from "./AddMusic";
 import { aiNotReady, AiPrivacy, AiServiceSettings } from "./AiService";
@@ -22,11 +23,11 @@ import { FilePickButton } from "./media";
 import { ScanProgress, useScan } from "./Scan";
 import { Button, CheckField, Choice, FoldArrow, Help, Section } from "./ui";
 
-const NO_MUSIC = "none";
 /** 維持專案現在的比例。 */
 const OWN_FORMAT = "own";
 
-interface Song {
+/** 使用者自己的歌。 */
+interface OwnSong {
   id: string;
   name: string;
   /** 剛在這裡選的、還沒連結到專案的檔案。 */
@@ -50,27 +51,31 @@ export function AutoShort({ controller, view, prefs, onPrefs, onReview, onDone }
   const doc = session.history.present;
   const { media, scan, cancel, percent } = useScan(controller, view);
   const [format, setFormat] = useState<string>(OWN_FORMAT);
-  const [added, setAdded] = useState<readonly Song[]>([]);
-  /** 使用者自己選過的；沒選過（null）就用專案開頭在放的那一首。 */
-  const [music, setMusic] = useState<string | null>(null);
+  const [added, setAdded] = useState<readonly OwnSong[]>([]);
+  /** 在「配樂」選單上選過的（NO_MUSIC、STYLE_MUSIC、內建的或自己的哪一首）；沒選過是 null。 */
+  const [picked, setPicked] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [fromNow, setFromNow] = useState(false);
   const [settings, setSettings] = useState<ServiceSettings>(() => loadServiceSettings());
   const [reading, setReading] = useState(false);
   const [stage, setStage] = useState("");
   /** 剛剪好的那一版（第 take 版）怎麼剪的；復原、又改過就不是它了。 */
-  const [made, setMade] = useState<{ doc: JsonObject; take: number; short: ShortResult; notes: string[] } | null>(null);
+  const [made, setMade] = useState<{ doc: JsonObject; take: number; short: ShortResult; song: string | null; notes: string[] } | null>(null);
   const mine = useLiveQuery(savedStyles, [], []);
 
   const history = useMemo(() => shortHistory(session), [session]);
   const now = useRef(session);
   now.current = session;
   const songs = useMemo(() => {
-    const known: Song[] = musicIn([doc, ...(history?.takes ?? [])]).filter(({ id }) => media.has(id));
+    const known: OwnSong[] = musicIn([doc, ...(history?.takes ?? [])]).filter(({ id }) => media.has(id));
     return [...known, ...added.filter(({ id }) => !known.some((song) => song.id === id))];
   }, [doc, history, media, added]);
-  const opening = openingSong(view)?.assetId;
-  const chosenSong = songs.find(({ id }) => id === (music ?? opening)) ?? null;
+  const style = shortStyleOf(prefs.style, mine);
+  const playing = openingSong(view);
+  const opening = playing && (songById(playing.bundled) ?? songs.find(({ id }) => id === playing.assetId))?.id;
+  const music = musicChoice({ picked, opening: opening ?? null, history, prefs, styled: style !== null });
+  const builtIn = songChosen(music, style);
+  const ownSong = songs.find(({ id }) => id === music);
   const shown = made?.doc === doc ? made : null;
   const result = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -81,6 +86,12 @@ export function AutoShort({ controller, view, prefs, onPrefs, onReview, onDone }
 
   const choose = (patch: Partial<ShortPrefs>) => onPrefs({ ...prefs, ...patch });
 
+  const chooseMusic = (id: string) => {
+    setPicked(id);
+    // 自己的歌跟著專案走；其他的記下來，下一支影片先選好。
+    if (id === NO_MUSIC || id === STYLE_MUSIC || songById(id)) choose({ music: id });
+  };
+
   const pickSong = async (files: File[]) => {
     setReading(true);
     try {
@@ -90,15 +101,14 @@ export function AutoShort({ controller, view, prefs, onPrefs, onReview, onDone }
         toast(`讀不到這個音樂檔。${describeProblems(failed)}`, "error");
         return;
       }
-      const song: Song = { id: `asset-${globalThis.crypto.randomUUID()}`, name: fresh.file.name, fresh };
+      const song: OwnSong = { id: `asset-${globalThis.crypto.randomUUID()}`, name: fresh.file.name, fresh };
       setAdded((all) => [...all, song]);
-      setMusic(song.id);
+      setPicked(song.id);
     } finally {
       setReading(false);
     }
   };
 
-  const style = shortStyleOf(prefs.style, mine);
   const canvas = CANVAS_FORMATS.find(({ id }) => id === format) ?? null;
   const own = CANVAS_FORMATS.find(({ width, height }) => width === view.width && height === view.height);
   const notReady = prefs.by === "ai" ? aiNotReady(settings) : null;
@@ -110,15 +120,15 @@ export function AutoShort({ controller, view, prefs, onPrefs, onReview, onDone }
     // 「不變」是和現在看到的一樣：剪之前的可能是橫的，上一版已經做成直的。
     const shape = canvas ?? (again ? own : null) ?? null;
     const started = doc;
-    const linked = chosenSong && (media.get(chosenSong.id) ?? chosenSong.fresh);
+    const linked = ownSong && (media.get(ownSong.id) ?? ownSong.fresh);
     void scan({
       kind: "footage", what: "剪短影音", amount: `${mainVideoTrack(view)?.clips.length ?? 0} 段`,
       explain: (error) => (error instanceof ShortError ? error.message : null),
       work: ({ media: library, signal, onProgress }) => makeShort(base, {
         seconds: prefs.seconds, by: prefs.by, style, format: shape, placing: prefs.placing, byTime: prefs.byTime, title, takes: again ? history.takes : [],
-        music: linked ? { assetId: chosenSong.id, picked: { name: linked.file.name, info: linked.info } } : null,
+        music: builtIn ?? (linked ? { assetId: ownSong.id, picked: { name: linked.file.name, info: linked.info } } : null),
       }, shortTools({
-        media: linked ? new Map([...library, [chosenSong.id, linked]]) : library, signal, settings,
+        media: linked ? new Map([...library, [ownSong.id, linked]]) : library, signal, settings,
         onStage: (text, _step, whole) => {
           setStage(text);
           onProgress(whole);
@@ -126,10 +136,14 @@ export function AutoShort({ controller, view, prefs, onPrefs, onReview, onDone }
       })),
       use: async (short) => {
         const latest = now.current;
-        const put = await adopt(controller, latest, started, { label: `一鍵短影音（${SHORT_LENGTHS.find(({ value }) => value === prefs.seconds)!.label}）`, doc: short.doc, short: true });
+        const put = await adopt(controller, latest, started, {
+          label: `一鍵短影音（${SHORT_LENGTHS.find(({ value }) => value === prefs.seconds)!.label}）`, doc: short.doc, short: true, ...(music === STYLE_MUSIC && builtIn ? { styleSong: builtIn.id } : {}),
+        });
         if (!put) return;
-        if (chosenSong?.fresh && !media.has(chosenSong.id)) rememberMedia(session.key, [[chosenSong.id, chosenSong.fresh]]);
-        setMade({ doc: put.doc, take: (shortHistory(latest)?.takes.length ?? 0) + 1, short, notes: [...short.notes, ...put.notes] });
+        if (ownSong?.fresh && !media.has(ownSong.id)) rememberMedia(session.key, [[ownSong.id, ownSong.fresh]]);
+        // 接下來選單照剪好的這一版顯示：選的那一首已經在裡面了；之後自己拿掉、換掉，選單也跟著。
+        setPicked(null);
+        setMade({ doc: put.doc, take: (shortHistory(latest)?.takes.length ?? 0) + 1, short, song: builtIn?.label ?? null, notes: [...short.notes, ...put.notes] });
         onDone(short.seconds);
       },
     });
@@ -167,9 +181,21 @@ export function AutoShort({ controller, view, prefs, onPrefs, onReview, onDone }
         onChange={(id) => choose({ style: id })}
       />
       <div className="grid grid-cols-[1fr_auto] items-end gap-2">
-        <Choice label="配樂（換畫面會對到拍子）" value={chosenSong?.id ?? NO_MUSIC} disabled={percent !== null} options={[{ value: NO_MUSIC, label: "不要音樂" }, ...songs.map(({ id, name }) => ({ value: id, label: name }))]} onChange={setMusic} />
+        <Choice
+          label="配樂（換畫面會對到拍子）"
+          value={music}
+          disabled={percent !== null}
+          options={[
+            { value: NO_MUSIC, label: "不要音樂" },
+            ...(style ? [{ value: STYLE_MUSIC, label: `照風格選：${songById(style.song)!.label}` }] : []),
+            ...songs.map(({ id, name }) => ({ value: id, label: name })),
+            ...SONGS.map((song) => ({ value: song.id, label: songChoice(song) })),
+          ]}
+          onChange={chooseMusic}
+        />
         <FilePickButton accept={MUSIC_ACCEPT} what="音樂檔" multiple={false} disabled={percent !== null || reading} onFiles={pickSong} testId="auto-short-music">{reading ? "讀取中…" : "＋ 選音樂"}</FilePickButton>
       </div>
+      {builtIn ? <p className="text-xs text-slate-400">內建的配樂免費、可以商用，第一次用到才下載（這首 {songMegabytes(builtIn)}）。想先聽：到「聲音」的「背景音樂」。</p> : null}
       <details className="rounded-xl bg-slate-900/60 px-3">
         <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden"><FoldArrow />更多設定</summary>
         <div className="space-y-3 pb-3">
@@ -191,7 +217,7 @@ export function AutoShort({ controller, view, prefs, onPrefs, onReview, onDone }
 
       {shown ? (
         <div ref={result} className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="auto-short-result">
-          <p className="text-slate-100">第 {shown.take} 版剪好了：{describeShort(shown.short)}。</p>
+          <p className="text-slate-100">第 {shown.take} 版剪好了：{describeShort(shown.short)}。{shown.song ? `配樂是「${shown.song}」。` : ""}</p>
           {shown.notes.length ? <ul className="list-disc space-y-1 pl-5 text-amber-200" data-testid="auto-short-notes">{shown.notes.map((note) => <li key={note}>{note}</li>)}</ul> : null}
           <p>它看不懂劇情，請按播放從頭看一遍。不滿意就換一版，或直接點時間軸上的片段改。</p>
         </div>

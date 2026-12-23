@@ -2,13 +2,12 @@ import { speedAt } from "@cut/project-adapter";
 import { decodeSound, wakeAudio } from "./audioOut";
 import { mediaUrl, type LinkedMedia } from "./library";
 import { edgeFade, musicFadeSeconds } from "./mastering";
-import { guardPlayback } from "./mediaServer";
+import { guardPlayback, setSource } from "./mediaServer";
 import { sourceTimeAt, type AudioSegment, type Segment } from "./plan";
+import { TimeKeeper } from "./timeKeeper";
 
 type Media = ReadonlyMap<string, LinkedMedia>;
 
-/** 和播放頭差多少秒以上才重新對時間：太小會一直跳針（換段時影片要跳轉一下），太大會聽得出對不上。 */
-const DRIFT_SECONDS = 0.25;
 const EPSILON = 1e-6;
 
 /** 速度差多少以上才改：曲線變速每一刻都不一樣，每格都改播放速度，Safari 會一頓一頓的。 */
@@ -133,6 +132,7 @@ class EffectPlayer {
 interface Player extends PlayerState {
   element: HTMLAudioElement;
   gain: GainNode | null;
+  keeper: TimeKeeper;
   unguard: () => void;
 }
 
@@ -150,7 +150,7 @@ export class PreviewSounds {
   private videoGain: GainNode | null = null;
 
   constructor(elements: readonly HTMLAudioElement[], private readonly video: HTMLVideoElement) {
-    this.players = elements.map((element) => ({ element, gain: null, clipId: null, url: null, unguard: guardPlayback(element) }));
+    this.players = elements.map((element) => ({ element, gain: null, clipId: null, url: null, keeper: new TimeKeeper(element), unguard: guardPlayback(element) }));
   }
 
   /**
@@ -214,24 +214,21 @@ export class PreviewSounds {
   }
 
   private play(player: Player, segment: AudioSegment, linked: LinkedMedia, url: string, time: number): void {
-    const { element } = player;
-    if (element.getAttribute("src") !== url) {
-      element.setAttribute("src", url);
-      element.load();
-      player.clipId = null;
-    }
-    player.url = url;
-    const waiting = time < segment.start - EPSILON;
+    const { element, keeper } = player;
     const target = linked.info.startTime + sourceTimeAt(segment, Math.max(time, segment.start));
-    // 還在跳轉時 currentTime 不準，等跳完再比；還沒讀到檔頭時設 currentTime 會等讀到再跳（規格的預設起點）。
-    if (player.clipId !== segment.clipId || (!element.seeking && Math.abs(element.currentTime - target) > DRIFT_SECONDS)) element.currentTime = target;
+    const reread = setSource(element, url);
+    if (reread || player.clipId !== segment.clipId) keeper.reset(reread);
+    player.url = url;
     player.clipId = segment.clipId;
-    if (waiting) {
+    const loaded = element.readyState >= HTMLMediaElement.HAVE_METADATA;
+    if (time < segment.start - EPSILON) {
       if (!element.paused) element.pause();
+      if (loaded) keeper.place(target);
       return;
     }
     setPlaybackSpeed(element, segment, time);
-    this.setVolume(player, previewGain(segment, time));
+    if (loaded) keeper.follow(target);
+    this.setVolume(player, keeper.ready ? previewGain(segment, time) : 0);
     element.dataset.clip = segment.clipId;
     element.dataset.volume = String(segment.volume);
     if (element.paused) element.play().catch(() => undefined);

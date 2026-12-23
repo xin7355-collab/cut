@@ -32,14 +32,14 @@ export const simplify = (raw: string) => SAME_WORDS.reduce((text, [word, same]) 
 
 /** 用講的常常沒有標點，在這些字前面試著斷句。TOPIC：開始講另一樣東西。ACTION：開始講另一個動作。DEGREE：前一件講完了才算（「太暗了｜亮一點」）。 */
 const TOPIC = `${ANY_NUMBER}(?:分鐘?半?|秒鐘?)(?:就好|就行|就夠|以?內|左右|剛剛?好)|(?:背景)?音樂|配樂|bgm|music|字幕|字(?=[要會太再也都可放用改換大小有好很])|(?:原本|現場|[講說]話|影片|環境|背景|海浪)的?聲音|聲音|(?:原|人|現場|環境|背景|[講說]話|[風雨車笑掌歌]|海浪|鞭炮|狗叫|喇叭)[聲音]|現場|講話|畫面|顏色|配色|色調|濾鏡|filter|段[跟和與]段|換(?:段|畫面|鏡頭|景)(?=的?(?:時候|地方))|[轉過換]場|transition|節奏|速度|長度|時間(?!軸|順序|先後|排)|標題|片名|title|封面|整[支部個]|全部|其[他它]|剩[下的]|影片|照片|每[一張]?[段張個]|倒數第\\s*${ANY_NUMBER}|第\\s*${ANY_NUMBER}\\s*${PIECE}|最[前後]面?|[前後]面|[前後](?=\\s*${ANY_NUMBER}\\s*[秒分段個])|中間(?=[有的沒])|開頭|結尾|片[頭尾]|一開始|因為|這樣`;
-const ACTION = "把|將|幫我?|請|加上?|配(?=[個一點上些首])|剪[成掉]?|刪掉?|做成|對[調換]|[互交]換|(?:[改換調弄]|變(?!色))[成掉]?|放|用|套用?|[照按]|不要|不用|去掉|拿掉|跟著|對準|防手?震?|重新|挑|選|留|只|翻譯|降|縮短|濃縮|抓|控制|從|慢慢";
+const ACTION = "把|將|幫我?|請|加上?|配(?=[個一點上些首]|.{1,8}(?:音樂|歌))|剪[成掉]?|刪掉?|做成|對[調換]|[互交]換|(?:[改換調弄]|變(?!色))[成掉]?|放(?!的)|用|套用?|[照按]|不要|不用|去掉|拿掉|跟著|對準|防手?震?|重新|挑|選|留|只|翻譯|降|縮短|濃縮|抓|控制|從|慢慢|再[剪做來]一[版次支]|我(?=(?:等一?下|待會|晚點|之後|會|要)*(?:自己|等一?下|待會|晚點|之後))";
 const DEGREE = `亮|暗|暖|冷|鮮|快|慢(?!慢)|黑白|彩色|[大小]聲(?!音)|[大小]一?點|放大|縮小|短|長|高|低|往[上下]|太|晃|手?抖|手震|模?糊|沒(?=[講說人有在])|空白|停頓|人(?=要|在|不)|[他她牠]|${ANY_NUMBER}(?=秒|分[鐘半\\d一二三四五])|\\d+:\\d\\d`;
 /** 空格也可能是停頓；數字旁邊的不算（「剪成 60 秒」）。 */
 const STARTS = { gap: /\s+/y, topic: new RegExp(TOPIC, "iy"), degree: new RegExp(DEGREE, "y"), action: new RegExp(ACTION, "y") } as const;
 export const HAS_TOPIC = new RegExp(TOPIC, "i");
 export const OPENS_TOPIC = new RegExp(`^\\s*(?:${TOPIC})`, "i");
-/** 只有主題、或只有動作，還沒講完（「防手震」「縮短」自己就是一件事）。 */
-export const BARE = new RegExp(`^(?!防手震|縮短|${ANY_NUMBER})(?:${TOPIC}|${ACTION})$`, "i");
+/** 只有主題、或只有動作，還沒講完（「防手震」「縮短」「再剪一版」自己就是一件事）。 */
+export const BARE = new RegExp(`^(?!防手震|縮短|再|${ANY_NUMBER})(?:${TOPIC}|${ACTION})$`, "i");
 /** 講到這些字，前一件事多半講完了。 */
 const DONE_WORDS = "[照按依][^，。\\s]{1,8}排|一點點?|一些|一次|一版|一下|了|秒鐘?|分鐘?|倍|就好|就行|就夠|可以|以?內|[進出過上下起回][去來]|[啊啦喔哦吧嗎呢耶囉齁]";
 export const CLOSED = new RegExp(`(?:${DONE_WORDS}|掉)\\s*$`);
@@ -57,9 +57,11 @@ const CUTTING = /[剪刪砍切拿去]掉?(?:大概|大約|約|個)*\s*$/;
 const HOW_LONG = new RegExp(`^${ANY_NUMBER}[秒分](?!.*以內|鐘?(?:[到至~～-]|[以之][前後]|開始))`);
 const CUT_SOME = new RegExp(`^(?:幫我?)?(?:[剪刪砍切拿]掉?(?:大概|大約|約|個)*${ANY_NUMBER}[秒分]|[剪縮]短|剪掉?一[點些])`);
 /** 還沒說完的字尾，和「把這支｜影片…」「把」後面還沒說要做什麼的。 */
-const DANGLING = new RegExp(`(?:[把將在到被給讓成剩約]|成可以|不要|沒有?|太|很|更|最|也|都|要|有點|[這那]個)$|[把將](?:(?!${DOING}).)*$`);
-/** 「把它剪掉」說的是前面那句的東西，不能和前面分開。 */
-const BACKWARD = /^[把將][它牠他她這那]/;
+const DANGLING = new RegExp(`(?:[把將在到被給讓成剩約就]|成可以|不要|沒有?|[較要]有|太|很|更|最|也|都|要|有點|[這那]個|[我你他她它也都才還不己製]會)$|[把將](?:(?!${DOING}).)*$`);
+/** 「把它剪掉」「小聲一點不要蓋過我講話」說的是前面那句的東西，不能和前面分開。 */
+const BACKWARD = /^(?:[把將][它牠他她這那]|不[要會能]?[蓋壓][過住到])/;
+/** 「換成輕｜音樂」：是一個詞。 */
+const KIND_OF_MUSIC = /(?:輕|純|古典|流行|電子|搖滾|爵士|鋼琴|背景)$/;
 /** 聽得出來是在要求什麼（「像韓劇那樣浪漫一點」）；「要給廟裡的人看」只是在說原因，「換畫面的地方」只是在說哪裡。 */
 export const WISHING = new RegExp(`^(?!.*的(?:地方|畫面|片段|部分|鏡頭|時候)$).*(?:${DOING}|想要|希望|一點|像)`);
 /** 沒有動作、也沒在嫌什麼：只是在說明（「這是我們去澎湖拍的」「家長會要放的」）。 */
@@ -111,13 +113,15 @@ export function breaksIn(raw: string): Break[] {
 /** 這裡切得開嗎：前面那一段要是講完的話。 */
 export function mayCut(left: string, { kind, next, open }: Break): boolean {
   if (kind === "end") return true;
-  if (BACKWARD.test(next) || NOT_ASKING.test(left) || (WRITING.test(left) && !AFTER_WORDS.test(next))) return false;
+  if (BACKWARD.test(next) || NOT_ASKING.test(left) || (WRITING.test(left) && !AFTER_WORDS.test(next)) || (next.startsWith("音樂") && KIND_OF_MUSIC.test(left))) return false;
   // 「字幕不要｜音樂也不要」切得開；「字幕不要｜放太大」是「不要放」。
   if (NOT_WANTED.test(left)) return kind !== "action" && kind !== "degree";
   if (open || BARE.test(simplify(left)) || DANGLING.test(left) || OPENS_NEXT.test(left)) return false;
   // 「太暗的｜畫面」「精彩的地方｜剪成…」：只是在形容，還沒說要做什麼。
   if (/的(?:地方|畫面|片段|部分|鏡頭|時候|東西|人)?$/.test(left) && !DOES.test(left)) return false;
   if ((AN_END.test(left) && !DOES.test(left) && CUT_SOME.test(next)) || (CUTTING.test(left) && HOW_LONG.test(next))) return false;
+  // 「從第 10 秒開始｜放音樂」：說的是音樂從哪裡開始，不是前面 10 秒不要。
+  if (/(?:開始|起)\s*$/.test(left) && /^(?:才|再|就)?[放加配播]/.test(next)) return false;
   // 「字幕那個變色的功能｜幫我關掉」。
   if (kind === "action" && /的(?:功能|效果|特效)$/.test(left) && !DOES.test(left)) return false;
   return kind !== "degree" || CLOSED.test(left);

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { NEUTRAL_COLOR, type ColorValues } from "@cut/editor-core";
 import { createGrade, filterPatch, FILTER_PRESETS } from "../src/media/color";
-import { clipButtons, expect, expectNoHorizontalOverflow, openTool, seekSeconds } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, openTool, seekSeconds, selectClip } from "./helpers";
 import { areaColor, downloadVideo, exportVideo, makePhoto, makeVideo, probe, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
@@ -56,7 +56,7 @@ test("濾鏡：預覽與輸出照 Editkin 的調色公式；黑邊維持全黑�
   await page.getByTestId("video-input").setInputFiles([tan, narrow, plain]);
   await expect(clipButtons(page)).toHaveCount(3);
 
-  await clipButtons(page).nth(0).click();
+  await selectClip(page, 0);
   await openTool(page, "濾鏡");
   const picker = page.getByTestId("color-picker");
   const filter = picker.getByLabel("濾鏡", { exact: true });
@@ -82,14 +82,14 @@ test("濾鏡：預覽與輸出照 Editkin 的調色公式；黑邊維持全黑�
   // 套用到全部片段：其他兩段一起改；復原一次全部拿掉。
   await picker.getByRole("button", { name: "把這段的濾鏡套用到全部片段" }).click();
   await expect(page.getByText("已套用到其他 2 段。")).toBeVisible();
-  await clipButtons(page).nth(2).click();
+  await selectClip(page, 2);
   await expect(filter).toHaveValue("custom");
   await expect(picker.getByLabel("飽和度")).toHaveValue("1.6");
   await page.getByRole("button", { name: "復原：濾鏡套用到全部片段" }).click();
   await expect(filter).toHaveValue("");
 
   // 第二段（4:3）用復古（黑色拉高）：預覽的濾鏡只蓋在畫面內容上，左右黑邊不調色。
-  await clipButtons(page).nth(1).click();
+  await selectClip(page, 1);
   // 播放頭原本在 0（第一段）：移到第二段中間，預覽才是這一段。
   await seekSeconds(page, 4);
   await filter.selectOption("vintage");
@@ -165,7 +165,7 @@ test("濾鏡：不能用顯示晶片時改用 CPU 計算，顏色一樣，輸出
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([tan, plain]);
   await expect(clipButtons(page)).toHaveCount(2);
-  await clipButtons(page).nth(0).click();
+  await selectClip(page, 0);
   await openTool(page, "濾鏡");
   await page.getByTestId("color-picker").getByLabel("濾鏡", { exact: true }).selectOption("mono");
   await expect(page.getByRole("button", { name: "復原：濾鏡：黑白" })).toBeVisible();

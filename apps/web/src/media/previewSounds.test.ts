@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_MUSIC_ROLE, NARRATION_ROLE, SOUND_EFFECT_ROLE } from "@cut/project-adapter";
+import type { LinkedMedia } from "./library";
 import { mainVolumes, trackSounds, type AudioSegment } from "./plan";
-import { assignPlayers, dueEffects, previewGain, type PlayerState } from "./previewSounds";
-import { edit, movie, soundCommands, viewOf } from "./testing";
+import { assignPlayers, dueEffects, previewGain, PreviewSounds, type PlayerState } from "./previewSounds";
+import { edit, FakePlayer, movie, soundCommands, viewOf } from "./testing";
 
 const segment = (clipId: string, start: number, end: number, more: Partial<AudioSegment> = {}): AudioSegment => ({ clipId, assetId: `asset-${clipId}`, start, end, sourceStart: 0, volume: 1, role: "voice", timing: null, ...more }) as AudioSegment;
 const idle: PlayerState = { clipId: null, url: null };
@@ -60,6 +61,119 @@ describe("dueEffects：該排進去的音效", () => {
   it("從音效的中間開始播：從那裡接著放；快放完的就不放了", () => {
     expect(dueEffects(list, 5.3, new Set()).map((item) => [item.segment.clipId, item.delay, Number(item.late.toFixed(3))])).toEqual([["ding", 0, 0.3], ["pop", 0, 0.15]]);
     expect(dueEffects(list, 5.49, new Set())).toEqual([]);
+  });
+});
+
+describe("PreviewSounds：音樂跟著畫面走", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  interface Hard {
+    /** 畫面實際走到第幾秒：頓住時不動；null 是使用者按了暫停。 */
+    clock?: (time: number) => number | null;
+    broken?: number;
+    jumpTakes?: (to: number) => number;
+    damaged?: (at: number) => boolean;
+  }
+
+  /** 播 seconds 秒（每秒 60 格）。回傳第一個播放器的每一格：[畫面第幾秒, 聽到歌的第幾秒, 音量]。 */
+  function listen(song: AudioSegment | AudioSegment[], ahead: number, seconds: number, { clock = (time) => time, ...how }: Hard = {}) {
+    const songs = [song].flat();
+    vi.stubGlobal("HTMLMediaElement", { HAVE_METADATA: 1 });
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now * 1000);
+    const players = [new FakePlayer({ ahead, ...how }), new FakePlayer({ ahead })];
+    const sounds = new PreviewSounds(players as unknown as HTMLAudioElement[], new FakePlayer() as unknown as HTMLVideoElement);
+    const media = new Map(songs.map(({ assetId }) => [assetId, { file: new File(["x"], `${assetId}.mp3`), info: { kind: "audio", startTime: 0, duration: 200 } } as unknown as LinkedMedia]));
+    const seen: Array<[time: number, heard: number, volume: number]> = [];
+    for (let frame = 0; frame < seconds * 60; frame += 1) {
+      const time = clock(now);
+      if (time === null) sounds.pause();
+      else {
+        sounds.sync(songs, media, time);
+        seen.push([time, players[0]!.heard, players[0]!.volume]);
+      }
+      for (const player of players) player.pass(1 / 60);
+      now += 1 / 60;
+    }
+    return { seen, jumps: players[0]!.jumps, loads: players[0]!.loads };
+  }
+
+  const talk = segment("talk", 0, 30, { sourceStart: 16 });
+  /** 出聲之後，聽到的和畫面最多差幾秒。 */
+  const worst = (seen: ReturnType<typeof listen>["seen"]) => Math.max(...seen.filter(([, , volume]) => volume > 0).map(([time, heard]) => Math.abs(heard - 16 - time)));
+
+  it("從歌的中間開始：讀到檔頭才跳過去（先跳的話 WebKit 會停在那一秒），跳之前不出聲", () => {
+    const { seen, jumps } = listen(talk, 0, 4);
+    expect(worst(seen)).toBeLessThan(0.25);
+    expect(jumps).toBe(1);
+    // 讀檔頭的那一下是無聲的，不會先冒出開頭的前奏。
+    const first = seen.find(([, , volume]) => volume > 0)!;
+    expect(first[0]).toBeLessThan(0.3);
+    expect(first[1]).toBeGreaterThanOrEqual(16);
+  });
+
+  it("回報的時間比聽到的快一秒：不會以為對不上、一直跳", () => {
+    const { seen, jumps } = listen(talk, 1, 4);
+    expect(worst(seen)).toBeLessThan(0.25);
+    expect(jumps).toBe(1);
+  });
+
+  it("同一個檔案的下一段：提早跳過去等著，輪到它馬上從對的地方出聲", () => {
+    const parts = [segment("one", 0, 2, { assetId: "asset-talk", sourceStart: 16 }), segment("two", 5, 9, { assetId: "asset-talk", sourceStart: 40 })];
+    const { seen, jumps } = listen(parts, 1, 8);
+    const second = seen.filter(([time]) => time >= 5);
+    expect(jumps).toBe(2);
+    expect(Math.max(...second.map(([time, heard]) => Math.abs(heard - 40 - (time - 5))))).toBeLessThan(0.05);
+  });
+
+  it("跳到另一首歌：播放器之前放過別的，一樣等跳到對的地方才出聲，不會先冒出新歌的前奏、也不會照上一首多跳", () => {
+    // 第一首跳一次要 1 秒（所以學會先多跳 1 秒），第三首很快。
+    const songs = [segment("one", 0, 7), segment("two", 7.5, 8), segment("three", 9, 40, { sourceStart: 16 })];
+    const { seen, loads } = listen(songs, 0, 9, { clock: (time) => (time < 7 ? time : time + 10), jumpTakes: (to) => (to < 10 ? 1 : 0.08) });
+    expect(loads, "同一個播放器換了歌").toBe(2);
+    const third = seen.filter(([time, , volume]) => time > 16 && volume > 0);
+    expect(third.length).toBeGreaterThan(60);
+    expect(Math.max(...third.map(([time, heard]) => Math.abs(heard - 16 - (time - 9))))).toBeLessThan(0.25);
+  });
+
+  it("一直對不上、正隔久一點再試的時候，按暫停、往後拉一點再播：馬上跳過去，不用等", () => {
+    // 每次跳轉都比上次多花 0.3 秒。
+    let turn = 0;
+    const { seen } = listen(talk, 0, 16, { jumpTakes: () => 0.3 * (turn += 1), clock: (time) => (time < 11 ? time : time < 15 ? null : time - 2) });
+    // 停在第 11 秒，從第 13 秒接著播：第一格就跳過去了（跳得慢的播放器會再往前多跳一點）。
+    const first = seen.find(([time]) => time > 12)!;
+    expect(first[1] - 16).toBeGreaterThanOrEqual(first[0] - 0.05);
+  });
+
+  it("歌的中間壞了 3 秒：那一段沒聲音，過了就自己接回來（最多晚 2 秒多），不會一直重讀", () => {
+    const { seen, loads } = listen(talk, 0, 12, { damaged: (at) => at > 20 && at < 23 });
+    const after = seen.filter(([time]) => time > 9.5);
+    expect(Math.max(...after.map(([time, heard]) => Math.abs(heard - 16 - time)))).toBeLessThan(0.25);
+    expect(loads).toBeLessThan(12);
+  });
+
+  it("連兩次都讀不起來：過 2 秒再讀，不會整首都沒聲音；真的打不開的也只是隔 2 秒試一下", () => {
+    const { seen, loads } = listen(talk, 0, 6, { broken: 2 });
+    expect(loads).toBe(3);
+    const after = seen.filter(([time]) => time > 3);
+    expect(Math.max(...after.map(([time, heard]) => Math.abs(heard - 16 - time)))).toBeLessThan(0.25);
+    expect(listen(talk, 0, 10, { broken: 99 }).loads).toBeLessThan(12);
+  });
+
+  it("音樂檔一開始讀不起來：自己再讀一次，從對的地方接上；真的壞掉的只多試一次", () => {
+    const { seen, loads } = listen(talk, 0, 3, { broken: 1 });
+    expect(seen.slice(-60).every(([, , volume]) => volume > 0)).toBe(true);
+    expect([worst(seen) < 0.25, loads]).toEqual([true, 2]);
+    expect(listen(talk, 0, 3, { broken: 9 }).loads).toBe(3);
+  });
+
+  it.each([0, 1])("換段時畫面頓了半秒：音樂對回來一次就好（回報快 %d 秒）", (ahead) => {
+    const { seen, jumps } = listen(talk, ahead, 5, { clock: (time) => (time < 2 ? time : time < 2.5 ? 2 : time - 0.5) });
+    expect(worst(seen.slice(-60))).toBeLessThan(0.25);
+    expect(jumps).toBe(2);
   });
 });
 

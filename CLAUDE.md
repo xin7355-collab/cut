@@ -89,10 +89,12 @@
   - `apps/web/src/media/silence.ts`（判斷規則，Node 可測）＋`silenceLevels.ts`（量聲音）：自動剪掉空白，剪的動作是 `smart_cut_clip`（和 Editkin 對照過）。
   - `apps/web/src/media/addMedia.ts`（規則，Node 可測）＋`components/AddMedia.tsx`：建好後再加影片、照片（`import_asset`＋`add_clip`）。照片輸出走 `image.ts`（一段只畫一次、用完釋放）。
   - 聲音（0.16.0，時間軸的「聲音」組）：背景音樂 `addMusic.ts`（比影片短就接到片尾：`cut.loop`，每次修改後由 `editor-core/src/music.ts` 重新鋪）、
-    內建音效 `sounds.ts`（清單＋打在點上的時間）＋`public/sounds/`（CC0，用到才下載：`bundledSounds.ts`）＋`addSound.ts`、
+    內建音效 `sounds.ts`（清單＋打在點上的時間）＋`public/sounds/`、內建配樂 `songs.ts`（清單＋用到哪一段）＋`public/music/`（0.20.0），都是 CC0、用到才下載（`bundledSounds.ts`）、
+    專案檔只記代號：檔名不能改、內容也不能換（手機一直留著舊的），要換就用新檔名；放音效 `addSound.ts`、
     旁白 `narration.ts`（對時間，Node 可測）＋`recorder.ts`＋`recordingFile.ts`＋`components/RecordVoice.tsx`、
     卡點 `beats.ts`（找拍子，Node 可測）＋`beatMeter.ts`＋`beatCuts.ts`（算剪哪裡）。
-    預覽的聲音都走 `previewSounds.ts`＋`audioOut.ts`（iOS 不能設 `volume`，音量經 Web Audio）；自動剪之後疊在上面的聲音跟著移：`cutShift.ts` 的 `cutBatch()`。
+    預覽的聲音都走 `previewSounds.ts`＋`audioOut.ts`（iOS 不能設 `volume`，音量經 Web Audio；別的地方要出聲先呼叫 `takeSound()`，兩邊才不會一起響）；自動剪之後疊在上面的聲音跟著移：`cutShift.ts` 的 `cutBatch()`。
+    播放器跟著播放頭一律用 `timeKeeper.ts`（聲音、子母畫面共用，Node 可測），不要自己比 `currentTime`（WebKit 會報得比聽到的快）；讀到檔頭前不能設時間：從中間開始放用 `playFrom()`。
   - `apps/web/src/media/stage.ts`：畫一格（位置 → 濾鏡 → 轉場），輸出（`render.ts`＋`frames.ts`）和預覽（`previewStage.ts`）共用：新的畫面效果加在這裡，不要兩邊各寫一次。
     平常預覽走 `<video>`＋CSS，`needsStage()` 說需要時才用畫布。
   - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
@@ -148,5 +150,6 @@
   - 原檔永遠不覆蓋；不認得的欄位原封保留；改完只擋「新出現的錯誤」。
   - 讀使用者選的大檔（影片）不用 `Blob.stream()`：WebKit 沒有背壓，會整支讀進記憶體、網頁被系統關掉（0.11.3）；用 `slice().arrayBuffer()` 一塊一塊讀。
   - `<video>`／`<audio>` 的網址一律用 `mediaServer.ts` 的 `playbackUrl()`，不要自己 `URL.createObjectURL`：iOS 會把 `blob:` 影片整段讀進記憶體（0.11.4）。
+    播放器用 `guardPlayback()` 看著：好好的檔案偶爾也會讀不起來，會自己重讀（0.20.0）。解碼的錯誤用 `unreadable.ts` 包起來，才說得出是哪一支、第幾秒。
   - 和 Editkin 0.34 的相容性還沒實測：介面與文件都不能宣稱已整合（實測步驟在 `docs/editkin-compatibility/IMPORT-EXPORT.md` §6）。
   - 改剪輯規則要補單元測試；改 `apps/web` 的行為要補 E2E。

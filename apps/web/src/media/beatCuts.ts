@@ -2,7 +2,7 @@ import { alignTime, NARRATION_ROLE, SOUND_EFFECT_ROLE, timelineOffsetAt, type Pr
 import type { EditCommand } from "@cut/editor-core";
 import type { SongBeats } from "./beats";
 import { cutBatch, type Cut } from "./cutShift";
-import { trackSounds, type AudioSegment } from "./plan";
+import { soundRole, trackSounds, type AudioSegment } from "./plan";
 import { cutCommands, cutsOf, cutTargets, defaultId, SKIP_TEXT, type TimeRange } from "./silence";
 
 /**
@@ -27,6 +27,8 @@ export interface BeatOptions {
 export interface Song {
   clipId: string;
   assetId: string;
+  /** 內建的配樂是哪一首（songs.ts）；使用者自己的歌是 null。 */
+  bundled: string | null;
   name: string;
   segments: AudioSegment[];
 }
@@ -41,10 +43,13 @@ export function songsIn(view: ProjectView): Song[] {
     const key = clips.get(segment.clipId)?.loop?.song ?? segment.clipId;
     const song = songs.get(key);
     if (song) song.segments.push(segment);
-    else songs.set(key, { clipId: segment.clipId, assetId: segment.assetId, name: asset.name, segments: [segment] });
+    else songs.set(key, { clipId: segment.clipId, assetId: segment.assetId, bundled: asset.bundled, name: asset.name, segments: [segment] });
   }
   return [...songs.values()];
 }
+
+/** 背景音樂。電腦版放的、不知道是不是音樂的聲音不算。 */
+export const musicOf = (view: ProjectView): Song[] => songsIn(view).filter(({ assetId }) => soundRole(view.assetById.get(assetId)) === "music");
 
 /** 用到這首歌的哪一段（素材的秒數）。 */
 export function usedRange(song: Song): TimeRange {

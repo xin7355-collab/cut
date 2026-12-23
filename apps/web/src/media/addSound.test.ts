@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildView, SOUND_EFFECT_ROLE, validateEditable, type JsonObject } from "@cut/project-adapter";
+import { BACKGROUND_MUSIC_ROLE, buildView, bundledSoundUri, SOUND_EFFECT_ROLE, validateEditable, type JsonObject } from "@cut/project-adapter";
 import { applyEdit } from "@cut/editor-core";
 import { bundledAssets, planSound, soundTimes } from "./addSound";
 import { soundRole } from "./plan";
 import { hitOf, soundEffect } from "./sounds";
-import { edit, movie, titleCommand } from "./testing";
+import { edit, movie, soundCommands, titleCommand } from "./testing";
 import { jointCommands } from "./transitions";
 
 const FPS = 30;
@@ -55,7 +55,9 @@ describe("planSound（加音效）", () => {
     expect(asset).toMatchObject({ name: "音效：咻", bundled: "air-whoosh", role: SOUND_EFFECT_ROLE });
     expect(soundRole(asset)).toBe("effect");
     expect(view.tracks.at(-1)).toMatchObject({ id: "audio-sfx", name: "音效", kind: "audio" });
-    expect(bundledAssets(view)).toEqual([{ assetId: asset.id, sound: "air-whoosh" }]);
+    // 要從網站抓回來的：內建的音效、配樂；使用者自己的檔案、已經不在清單上的不算。
+    const more = buildView(edit(next, ...["happy-adventure", "以前有的"].flatMap((id) => soundCommands(next, id, 0, 5, { track: id, role: BACKGROUND_MUSIC_ROLE, uri: bundledSoundUri(id) })), ...soundCommands(next, "mine", 0, 5, { track: "mine", role: BACKGROUND_MUSIC_ROLE })));
+    expect(bundledAssets(more)).toEqual([{ assetId: asset.id, sound: "air-whoosh" }, { assetId: "asset-happy-adventure", sound: "happy-adventure" }]);
     expect(validateEditable(next).filter((issue) => issue.level === "error")).toEqual([]);
   });
 

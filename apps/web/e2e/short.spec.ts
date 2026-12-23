@@ -50,7 +50,8 @@ test("照畫面剪：長度剛好、拍壞的不用、直式留模糊背景、�
 
   await card.getByRole("button", { name: "開始剪" }).click();
   const result = page.getByTestId("auto-short-result");
-  await expect(result).toContainText(/第 1 版剪好了：15\.0 秒、\d 段，照畫面挑；避開 3 個拍壞的地方。/, { timeout: 120_000 });
+  // 沒選音樂：照 Vlog 風格配一首內建的，換畫面也對到它的拍子。
+  await expect(result).toContainText(/第 1 版剪好了：15\.0 秒、\d 段，照畫面挑；避開 3 個拍壞的地方；(\d) 次換畫面，\1 次在音樂的拍子上。配樂是「悠閒的午後」。/, { timeout: 120_000 });
   await expect(total(page, "00:15:00")).toBeVisible();
   await expect(page.getByTestId("preview-box")).toBeInViewport({ ratio: 0.9 });
   await expectNoHorizontalOverflow(page);

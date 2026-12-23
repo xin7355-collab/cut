@@ -4,6 +4,7 @@ import { karaokeWith } from "./captionPresets";
 import { FILTER_PRESETS, filterPatch } from "./color";
 import type { StyleParts } from "./myStyle";
 import type { Size } from "./placement";
+import type { SongId } from "./songs";
 import { TITLE_LOOKS, type TitleLook } from "./titleStyles";
 
 /**
@@ -42,58 +43,60 @@ export interface EditStyle {
   caption: CaptionDesign;
   /** 開頭標題的樣式。 */
   title: string;
+  /** 沒有自己選音樂時，配哪一首內建的。 */
+  song: SongId;
 }
 
 export const EDIT_STYLES: readonly EditStyle[] = [
   {
     id: "cinema", label: "電影感", use: "旅遊、風景、紀錄", shot: 3.5, ambience: 0.4, filter: "soft",
     transition: { presetId: "cut.dissolve", duration: 0.5, every: 2 },
-    caption: { size: 0.045, color: "#FFFFFF", outline: "#000000", serif: true, karaoke: "off" }, title: "white-plain",
+    caption: { size: 0.045, color: "#FFFFFF", outline: "#000000", serif: true, karaoke: "off" }, title: "white-plain", song: "orchestral-ending",
   },
   {
     id: "vlog", label: "Vlog", use: "日常生活", shot: 2.5, punch: true, ambience: 0.6, filter: "bright",
     transition: { presetId: "chromatic_whip_cut", duration: 0.35, every: 4 },
-    caption: { size: 0.06, color: "#FFFFFF", outline: "#1F2937", karaoke: "off" }, title: "black-on-white",
+    caption: { size: 0.06, color: "#FFFFFF", outline: "#1F2937", karaoke: "off" }, title: "black-on-white", song: "casual-afternoon",
   },
   {
     id: "viral", label: "網紅短影音", use: "TikTok、Reels、Shorts", shot: 1.5, hook: true, punch: true, ambience: 0.5, filter: "vivid",
     transition: { presetId: "lens_blur_cut", duration: 0.2, every: 3 },
-    caption: { size: 0.078, color: "#FFFFFF", outline: "#000000", karaoke: "word" }, title: "yellow-outline",
+    caption: { size: 0.078, color: "#FFFFFF", outline: "#000000", karaoke: "word" }, title: "yellow-outline", song: "power-of-the-beat",
   },
   {
     id: "ad", label: "商業廣告", use: "商品、店家", shot: 2, hook: true, ambience: 0.3, filter: "bright",
     transition: { presetId: "cut.push_left", duration: 0.35, every: 2 },
-    caption: { size: 0.062, color: "#FFFFFF", outline: "#1D4ED8", panel: "#1D4ED8E6", karaoke: "off" }, title: "white-on-blue",
+    caption: { size: 0.062, color: "#FFFFFF", outline: "#1D4ED8", panel: "#1D4ED8E6", karaoke: "off" }, title: "white-on-blue", song: "power-of-the-beat",
   },
   {
     id: "food", label: "美食", use: "餐飲", shot: 2, hook: true, ambience: 0.6, filter: "warm",
     transition: { presetId: "lens_blur_cut", duration: 0.35, every: 3 },
-    caption: { size: 0.065, color: "#FFF3C4", outline: "#7C2D12", karaoke: "off" }, title: "black-on-yellow",
+    caption: { size: 0.065, color: "#FFF3C4", outline: "#7C2D12", karaoke: "off" }, title: "black-on-yellow", song: "casual-afternoon",
   },
   {
     id: "family", label: "親子回憶", use: "家庭、旅遊", shot: 3, ambience: 0.6, filter: "warm",
     transition: { presetId: "cut.dissolve", duration: 0.5, every: 2 },
-    caption: { size: 0.06, color: "#FFFFFF", outline: "#BE185D", karaoke: "off" }, title: "black-on-white",
+    caption: { size: 0.06, color: "#FFFFFF", outline: "#BE185D", karaoke: "off" }, title: "black-on-white", song: "a-place-i-call-home",
   },
   {
     id: "sport", label: "熱血運動", use: "運動、活動", shot: 1.2, hook: true, punch: true, ambience: 0.5, filter: "punchy",
     transition: { presetId: "prism_flash_cut", duration: 0.2, every: 2 },
-    caption: { size: 0.075, color: "#FFE14D", outline: "#000000", italic: true, karaoke: "off" }, title: "yellow-outline",
+    caption: { size: 0.075, color: "#FFE14D", outline: "#000000", italic: true, karaoke: "off" }, title: "yellow-outline", song: "techno-drive",
   },
   {
     id: "news", label: "新聞紀錄", use: "活動、事件", shot: 3, ambience: 0.8, filter: null,
     transition: null,
-    caption: { size: 0.055, color: "#FFFFFF", outline: "#000000", panel: "#000000B3", karaoke: "off" }, title: "white-on-blue",
+    caption: { size: 0.055, color: "#FFFFFF", outline: "#000000", panel: "#000000B3", karaoke: "off" }, title: "white-on-blue", song: "now-thats-automation",
   },
   {
     id: "daily", label: "生活紀錄", use: "日常", shot: 3, ambience: 0.7, filter: "vintage",
     transition: { presetId: "luma_fade", duration: 0.5, every: 4 },
-    caption: { size: 0.05, color: "#FFFFFF", outline: "#44403C", karaoke: "off" }, title: "white-plain",
+    caption: { size: 0.05, color: "#FFFFFF", outline: "#44403C", karaoke: "off" }, title: "white-plain", song: "summer-memories",
   },
   {
     id: "funny", label: "搞笑娛樂", use: "趣味", shot: 1.8, punch: true, ambience: 0.8, filter: "vivid",
     transition: { presetId: "cut.spin", duration: 0.35, every: 4 },
-    caption: { size: 0.085, color: "#FFFFFF", outline: "#000000", karaoke: "box" }, title: "black-on-yellow",
+    caption: { size: 0.085, color: "#FFFFFF", outline: "#000000", karaoke: "box" }, title: "black-on-yellow", song: "happy-adventure",
   },
 ];
 

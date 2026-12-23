@@ -68,24 +68,27 @@ describe("工作階段", () => {
 
   it("一鍵剪之前的樣子：連剪好幾次、剪完又修過都找得到；換回以前的版本之後就不算了", () => {
     const full = edited();
-    const shorter = (session: Session, name: string) => {
+    const shorter = (session: Session, name: string, styleSong?: string) => {
       const doc = applyToSession(session, { type: "update_caption", captionId: "caption-2", patch: { text: name } }).history.present;
-      const next = replaceDocument(session, { label: `一鍵短影音：${name}`, text: serializeEditkin(doc, session.original.formatting), kind: "short" });
+      const next = replaceDocument(session, { label: `一鍵短影音：${name}`, text: serializeEditkin(doc, session.original.formatting), kind: "short", ...(styleSong ? { styleSong } : {}) });
       if (!("history" in next)) throw new Error(next.message);
       return next;
     };
     const base = full.history.present;
     expect(shortHistory(full)).toBeNull();
     const first = shorter(full, "第一版");
-    expect(shortHistory(first)).toEqual({ before: base, takes: [first.history.present] });
-    const second = shorter(first, "第二版");
+    expect(shortHistory(first)).toEqual({ before: base, takes: [first.history.present], styleSong: null });
+    // 配樂是照風格挑的哪一首，看最近剪的那一版。
+    const second = shorter(first, "第二版", "happy-adventure");
     const tuned = applyToSession(second, { type: "update_caption", captionId: "caption-2", patch: { text: "自己改的" } });
     // 剪好之後自己改的不算進那一版：要記的是那一次挑了哪些畫面。
-    expect(shortHistory(tuned)).toEqual({ before: base, takes: [first.history.present, second.history.present] });
+    expect(shortHistory(tuned)).toEqual({ before: base, takes: [first.history.present, second.history.present], styleSong: "happy-adventure" });
+    expect(shortHistory(undoSession(undoSession(tuned)))!.styleSong).toBeNull();
     // 重新開啟之後也找得到。
     const restored = restoreSession({ key: "key-1", fileName: "a", createdAt: 1 }, TEXT, snapshot(tuned));
     if (!("history" in restored)) throw new Error(restored.message);
     const found = shortHistory(restored)!;
+    expect(found.styleSong).toBe("happy-adventure");
     expect(serializeEditkin(found.before, full.original.formatting)).toBe(sessionText(full));
     expect(found.takes.map((doc) => serializeEditkin(doc, full.original.formatting))).toEqual([first, second].map(sessionText));
 

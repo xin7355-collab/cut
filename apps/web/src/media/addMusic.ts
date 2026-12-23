@@ -1,4 +1,4 @@
-import { BACKGROUND_MUSIC_ROLE, newMediaAsset, newTimelineClip, usableFrames, type ClipView, type ProjectView, type TrackView } from "@cut/project-adapter";
+import { BACKGROUND_MUSIC_ROLE, bundledSoundId, newMediaAsset, newTimelineClip, usableFrames, type ClipView, type ProjectView, type TrackView } from "@cut/project-adapter";
 import { loopPieces, MIN_LOOP_SECONDS, type AssetInput, type ClipInput, type EditCommand } from "@cut/editor-core";
 import type { PickedMedia } from "./addMedia";
 import { mainEnd, soundRole } from "./plan";
@@ -10,6 +10,14 @@ export const MUSIC_VOLUMES = [
   { value: 0.5, label: "50%" },
   { value: 1, label: "100%（原本的音量）" },
 ] as const;
+
+/** 要放的音樂：手機裡選的檔案，或內建的（songs.ts）。 */
+export interface PickedMusic extends PickedMedia {
+  /** 從音樂的第幾秒開始放；不給是從頭。 */
+  from?: number;
+  /** 內建的配樂是哪一首（bundledSoundUri）；手機裡選的檔案不給。 */
+  uri?: string;
+}
 
 export interface MusicOptions {
   /** 從時間軸的第幾秒開始放。 */
@@ -71,7 +79,7 @@ export function freeTrackId(view: ProjectView, base: string): string {
  * - 自動接到片尾的音樂正在放：新的從這裡接手，原本那首由剪輯核心自動縮短。
  * - 自己排好的音樂正在放：不加。疊兩首會打架，要不要切掉原本那首由使用者決定。
  */
-export function planMusic(view: ProjectView, picked: PickedMedia, options: MusicOptions): MusicPlan {
+export function planMusic(view: ProjectView, picked: PickedMusic, options: MusicOptions): MusicPlan {
   const newId = options.newId ?? (() => globalThis.crypto.randomUUID());
   const { info } = picked;
   if (info.kind === "image" || (info.kind === "video" && !info.audioCodec)) return { ok: false, error: `「${picked.name}」沒有聲音，請選音樂檔（MP3、M4A）。` };
@@ -81,7 +89,11 @@ export function planMusic(view: ProjectView, picked: PickedMedia, options: Music
   if (end < 1) return { ok: false, error: "先加影片或照片，再加音樂。" };
   const start = Math.max(0, frameOf(options.start));
   if (start >= end) return { ok: false, error: "播放頭已經在影片最後面了：把播放頭移到要開始放音樂的地方。" };
-  const available = usableFrames(info.duration, fps);
+  // 專案裡已經有這首內建的配樂（剪掉了、或剛換掉）：用同一個素材，不要每換一次就多一筆。長度照那一筆，超過的話專案會打不開。
+  const bundled = picked.uri ? bundledSoundId(picked.uri) : null;
+  const known = view.assetById.get(options.assetId ?? "") ?? (bundled ? view.assets.find((asset) => asset.bundled === bundled && asset.role === BACKGROUND_MUSIC_ROLE) : undefined);
+  const skipped = usableFrames(picked.from ?? 0, fps);
+  const available = usableFrames(Math.min(info.duration, known?.duration ?? info.duration), fps) - skipped;
   if (available < 1) return { ok: false, error: `「${picked.name}」太短了（不到 1/${Math.round(fps)} 秒）。` };
 
   const nameOf = (clip: ClipView) => view.assetById.get(clip.assetId)?.name ?? "音樂";
@@ -103,15 +115,15 @@ export function planMusic(view: ProjectView, picked: PickedMedia, options: Music
   const pieces = loop ? loopPieces(span, available, fps) : [{ at: 0, frames: Math.min(available, span) }];
   const last = pieces.at(-1)!;
 
-  const assetId = options.assetId ?? `asset-${newId()}`;
+  const assetId = known?.id ?? options.assetId ?? `asset-${newId()}`;
   const clipId = `clip-${newId()}`;
   const trackId = lane?.id ?? freeTrackId(view, "audio-music-a");
   const commands: EditCommand[] = replaced.map((song) => ({ type: "delete_clip", clipId: song.clip.id }));
   if (!lane) commands.push({ type: "add_track", track: { id: trackId, name: "配樂 A", kind: "audio", locked: false, muted: false, clips: [] } });
   // 標成背景音樂：輸出時（手機與電腦版 Editkin 都一樣）頭尾淡入淡出、有人講話時自動壓低。
-  const asset = newMediaAsset({ id: assetId, name: picked.name, kind: info.kind as "video" | "audio", duration: info.duration, role: BACKGROUND_MUSIC_ROLE, width: info.width, height: info.height });
-  const clip = newTimelineClip({ id: clipId, assetId, trackId, timelineStart: start / fps, sourceStart: 0, duration: pieces[0]!.frames / fps, volume: options.volume });
-  if (!view.assetById.has(assetId)) commands.push({ type: "import_asset", asset: asset as unknown as AssetInput });
+  const asset = newMediaAsset({ id: assetId, name: picked.name, kind: info.kind as "video" | "audio", duration: info.duration, role: BACKGROUND_MUSIC_ROLE, uri: picked.uri, width: info.width, height: info.height });
+  const clip = newTimelineClip({ id: clipId, assetId, trackId, timelineStart: start / fps, sourceStart: skipped / fps, duration: pieces[0]!.frames / fps, volume: options.volume });
+  if (!known) commands.push({ type: "import_asset", asset: asset as unknown as AssetInput });
   commands.push({ type: "add_clip", clip: clip as ClipInput });
   // 這首歌的代號要另外取，不能和片段 id 一樣：一樣的字串會被當成「電腦版的東西指到這個片段」，之後就刪不掉。
   if (loop) commands.push({ type: "set_clip_own", clipId, patch: { loop: `song-${newId()}` } });

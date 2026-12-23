@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, openProjectTool, openTool } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, openProjectTool, openTool, selectClip } from "./helpers";
 import { downloadVideo, exportVideo, makeTalkVideo, probe, test, tone } from "./media";
 
 /** 0～1 秒安靜、1～3 秒有聲音（440Hz）、3～4.5 秒安靜、4.5～6 秒有聲音：像「講一句、停一下、再講一句」。 */
@@ -89,10 +89,10 @@ test("自動剪掉空白：有轉場的片段照樣剪，轉場留在頭尾、�
   await page.getByTestId("video-input").setInputFiles([media.red, talk, media.blue]);
   await expect(clipButtons(page)).toHaveCount(3);
   const picker = page.getByTestId("transition-picker");
-  await clipButtons(page).nth(0).click();
+  await selectClip(page, 0);
   await openTool(page, "轉場");
   await picker.getByLabel("轉場樣式").selectOption("luma_fade");
-  await clipButtons(page).nth(1).click();
+  await selectClip(page, 1);
   await picker.getByLabel("轉場樣式").selectOption("prism_flash_cut");
   await expect(page.getByRole("button", { name: "復原：轉場：閃白" })).toBeVisible();
 
@@ -109,20 +109,19 @@ test("自動剪掉空白：有轉場的片段照樣剪，轉場留在頭尾、�
   await expect(page.getByText("/ 00:10:03")).toBeVisible();
 
   // 講話那段剪成兩小段：第一小段保留和紅色之間的淡出淡入、和第二小段之間沒有轉場；第二小段保留和藍色之間的閃白。
-  // 第一小段沿用原片段的 id，剪之前就是選取的狀態：再點一下會取消選取，所以看狀態再點。
-  if ((await clipButtons(page).nth(1).getAttribute("aria-pressed")) !== "true") await clipButtons(page).nth(1).click();
+  await selectClip(page, 1);
   await expect(picker).toContainText("開頭和前一段之間有「淡出淡入（經過黑畫面）」轉場");
   await expect(picker.getByLabel("轉場樣式")).toHaveValue("");
-  await clipButtons(page).nth(2).click();
+  await selectClip(page, 2);
   await expect(picker).not.toContainText("開頭和前一段之間");
   await expect(picker.getByLabel("轉場樣式")).toHaveValue("prism_flash_cut");
-  await clipButtons(page).nth(3).click();
+  await selectClip(page, 3);
   await expect(picker).toContainText("開頭和前一段之間有「閃白」轉場");
 
   // 整批（拿掉轉場、剪、放回轉場）一次復原。
   await page.getByRole("button", { name: "復原：自動剪掉空白" }).click();
   await expect(clipButtons(page)).toHaveCount(3);
-  await clipButtons(page).nth(1).click();
+  await selectClip(page, 1);
   await expect(picker.getByLabel("轉場樣式")).toHaveValue("prism_flash_cut");
 });
 

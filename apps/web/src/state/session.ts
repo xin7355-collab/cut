@@ -17,6 +17,7 @@ export interface LoggedEdit {
   /** 換成哪一份內容。整份記下來：那個版本之後被刪掉，復原紀錄照樣重建得出來。 */
   text?: string;
   kind?: ReplacementKind;
+  styleSong?: string;
 }
 
 /** file：開電腦存的專案檔；phone：在手機上用影片建立（沒有「原始檔」可以另存，沒改過也能存出）。 */
@@ -122,6 +123,8 @@ export interface Replacement {
   label: string;
   text: string;
   kind?: ReplacementKind;
+  /** 短影音的配樂是照剪輯風格挑的這一首（songs.ts 的代號）：還在放它的話，換了風格音樂才跟著換。 */
+  styleSong?: string;
 }
 
 /** 整份換掉（回到存過的版本、自動剪輯的結果），算一個可以復原的動作。和現在一模一樣時不動；內容讀不懂（資料壞掉）回傳錯誤。 */
@@ -137,6 +140,8 @@ export interface ShortHistory {
   before: JsonObject;
   /** 剪過的每一版（剛剪好、還沒自己修的樣子），舊的在前。 */
   takes: JsonObject[];
+  /** 最近那一版照剪輯風格挑了哪一首內建的配樂；不是照風格挑的是 null。 */
+  styleSong: string | null;
 }
 
 /**
@@ -148,12 +153,14 @@ export function shortHistory({ log, history: { past, present } }: Session): Shor
   const forgotten = log.length - past.length;
   let before: JsonObject | null = null;
   const takes: JsonObject[] = [];
+  let last: LoggedEdit | undefined;
   for (let index = log.length - 1; index >= forgotten && log[index]!.kind !== "restore"; index -= 1) {
     if (log[index]!.kind !== "short") continue;
+    last ??= log[index]!;
     before = past[index - forgotten]!.doc;
     takes.unshift(past[index + 1 - forgotten]?.doc ?? present);
   }
-  return before && { before, takes };
+  return before && { before, takes, styleSong: last?.styleSong ?? null };
 }
 
 /** 目前內容的文字（和存進手機的一樣）：存版本用。 */

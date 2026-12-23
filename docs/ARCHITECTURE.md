@@ -26,12 +26,14 @@
    - 預覽用 `<video>` 播手機上的影片。iPhone 上 16 MiB 以上的影音不用 `blob:` 網址（iOS 的 WebKit 會把 `blob:` 影片整段讀進記憶體），
      改用背景程式的網址 `/cut/__media/<亂數>.<副檔名>`（0.11.4）：
      背景程式（`src/sw.ts`）不記任何東西，把每個 Range 請求轉給頁面；頁面（`media/mediaServer.ts`）用 `slice().arrayBuffer()` 讀那一段，
-     一次最多回 8 MiB，播放器自己再要下一段。出錯就那支改回 `blob:`；iPhone 上 256 MiB 以上不退，先不預覽並說明，剪輯和輸出照常；
+     一次最多回 8 MiB，播放器自己再要下一段。連檔頭都讀不到，那支就改回 `blob:`；iPhone 上 256 MiB 以上不退，先不預覽並說明，剪輯和輸出照常；
+   - 播到一半出錯：自己重讀一次、從同一秒接著播（`guardPlayback()`）；同一個地方又壞掉就停下來說明（0.20.0）；
    - 字幕用和輸出相同的排版程式畫在畫面上。
 5. 「匯出」→「開始輸出影片」：
    - 影像：逐格解碼 → 畫到畫布（黑底、等比縮放、字幕）→ H.264 編碼；
    - 聲音：解碼 → 重新取樣成 48 kHz 立體聲 → 混音 → AAC（iPhone）或 Opus 編碼；
-   - 兩者封裝成 MP4。
+   - 兩者封裝成 MP4；
+   - 檔案有一段壞掉、解不開：說得出是哪一支、第幾秒（`unreadable.ts`，看影片、聽聲音的工具共用），剪掉那一段就能輸出（0.20.0）。
 6. 「存到相簿／分享」：交給 iPhone 分享選單，選「儲存影片」。
 7. 剪輯內容存在 IndexedDB；選的影片在網站自己的檔案空間（OPFS）存一份副本（0.4.0）。
    - 背景執行緒一塊一塊抄（一次讀 8 MB、寫完才讀下一塊），不把整支影片讀進記憶體；同一支影片用在好幾個專案只存一份。
@@ -110,7 +112,9 @@
    - AI 翻譯：一段最多 40 句、900 字，一段一段送到使用者自己的 AI 服務，每一句都要有翻譯，少一句整段不收；
      某一段失敗時其他段照樣加上、說是哪一段，再按一次只翻剩下的；
    - 預覽、封面、輸出用同一支 `captionPainter.ts` 畫。
-20. 「時間軸」→「聲音」（0.16.0：背景音樂、卡點、音效、錄旁白）：
+20. 「時間軸」→「聲音」（0.16.0：背景音樂、卡點、音效、錄旁白；0.20.0 加上內建配樂）：
+   - 內建配樂 12 首（`songs.ts`，檔案在 `public/music/`，CC0）：和音效一樣用到才下載、專案檔只記代號；`from`～`to` 是用到的那一段，
+     重複時接在拍子上。清單裡有每一首的大小，下載下來不一樣就重抓。試聽（`AddMusic.tsx`）和預覽共用 `audioOut.ts` 的 `takeSound()`，不會同時出聲；
    - 背景音樂比影片短就從頭再放、一路接到片尾（`cut.loop`，`editor-core/music.ts`）：第一段是使用者放的，後面幾段每次修改後重新鋪，
      所以影片剪短、加長、換順序都不用自己調；接的地方重疊、交叉淡化。同一個時間加第二首就是換掉；
    - 音效 49 個放在 `public/sounds/`（CC0），用到才下載、下載過就留在手機（`sw.ts`），專案檔只記代號；
@@ -120,6 +124,8 @@
    - 卡點：找出音樂的拍子（`beats.ts`），把片段剪短到拍子上（`beatCuts.ts`），音樂不動。拍子標在時間尺上；
    - 自動剪（剪空白、AI 剪輯導演、卡點）後，音效、旁白、子母畫面跟著它對到的畫面移動；AI 剪輯導演剪掉一句話時，旁白也剪在同一個地方（`cutShift.ts`）；
    - 預覽（`previewSounds.ts`）：3 個 `<audio>` 輪流放音樂和旁白，音效用 Web Audio 排時間；音量都經 Web Audio（iOS 不能用 JavaScript 設 `volume`）。
+     跟著播放頭由 `timeKeeper.ts` 負責（子母畫面共用）：不全信播放器回報的 `currentTime`，也量跳一次要多久；一直對不上就隔久一點再跳，
+     不會斷斷續續（0.20.0，見 DECISIONS.md）。讀不出來的隔 2 秒再試（`setSource()`）。
 
 21. 選一段 →「去背」，和「整支」→「畫面自動跟著人」（0.17.0；都在手機上算，畫面不上傳）：
    - 引擎（LiteRT，約 11 MB）與兩個模型在網站自己的檔案裡，用到才下載（`vision.ts`：進度、重試、檢查大小），之後留在手機（`sw.ts`）。
@@ -145,7 +151,7 @@
    - 每做好一支就記一筆（`exportCache.ts`，0.19.0）：存檔時網頁被關掉、切去別的分頁再回來，「匯出」都還能打開來再存；只留最近一次的。
      一支就超過 200 MB 時先提醒；在 Safari 裡可以改用下載（一塊一塊寫，不吃網頁的記憶體），從主畫面打開的不行。
 24. 「自動」→「一鍵剪成短影音」（0.19.0；都在手機上算，影片不上傳）：
-   - 順序（`autoShort.ts` 的 `makeShort`）：配樂 → 照拍攝時間排 → 挑畫面或挑句子 → 剪 → 換比例 → 套風格 → 標題。
+   - 順序（`autoShort.ts` 的 `makeShort`）：配樂（0.20.0 起，專案裡還沒有音樂就照風格配一首內建的；`shortPrefs.ts` 的 `musicChoice()` 決定選單是哪一個）→ 照拍攝時間排 → 挑畫面或挑句子 → 剪 → 換比例 → 套風格 → 標題。
      全部在專案的副本上做（`draft.ts`），做完才整份換上去（`state/adopt.ts`）：一筆復原，中途取消或出錯，原本的專案一點都沒動；
    - 照畫面（`shots.ts`）：每 0.1 秒打一次分數＝清楚亮度 ×（有沒有東西在動、多大聲），扣掉拍壞的（`badTakes.ts`），
      一次挑一個最值得的，換畫面對到配樂的拍子；字幕整句留或整句不留。看影片用第 22 項的紀錄，多記一份「有沒有東西在動」（`action.ts`）；
@@ -206,7 +212,7 @@
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
 | `packages/director-protocol` | AI 功能（挑句子 `plan.ts`、字幕翻譯 `translate.ts`、看懂一句話 `orders.ts`、寫標題簡介 `describe.ts`）手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
 | `services/ai-proxy` | AI 服務（Cloudflare Worker）：金鑰只在這裡；Origin 與通關密語檢查、每天／每月次數（Durable Object）、用 ai-model-router 選模型（[README](../services/ai-proxy/README.md)） |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片（addMedia 規則、image 把照片畫成輸出尺寸）、聲音（addMusic 背景音樂、sounds 內建音效清單、bundledSounds 下載、addSound 放音效、narration 旁白對時間、recorder 錄音、recordingFile 整理錄音檔、beats 找拍子、beatMeter 解碼量拍子、beatCuts 算剪哪裡、audioOut 出聲設定、previewSounds 預覽）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、一次好幾種比例（formats 換比例、exportVersions 一支一支做、exportCache 記住做好的）、看懂畫面（footage 逐格看、footageScan 看過的留著、samples 看幾個時間點、motion 鏡頭怎麼動、cameraLog、looks 清不清楚、steady 防手震的路徑、steadyEdit 存什麼、alike 像不像、badTakes 拍壞的、badTakesScan、coverPick 封面建議、shownFrame 預覽時畫面上是哪一格）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、去背（cutout 公式與修邊；cutoutGl 顯示晶片版；cutoutFrames 輸出、previewCutout 預覽；cutoutChoice 選單）、看畫面的 AI（vision 下載與排隊、visionWorker 背景執行緒、people 把模型輸出換成框）、畫面跟著人（follow 鏡頭怎麼走、followScan 看影片、followEdit 存什麼）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，四個 AI 功能共用）、自動剪輯（draft 在副本上一次做很多修改、autoShort 一鍵短影音的流程、shots 挑畫面、keyLines 挑句子、action 有沒有東西在動、shortTools 看影片聽聲音問 AI、shortPrefs 記住上次的設定、editStyles 剪輯風格、removeParts 剪掉指定的幾段）、用說的剪（orders 聽懂一段話、orderBreaks 從哪裡切開、orderRules 一小句的規則、orderPlaces 時間與第幾段、orderMissed 漏掉的、ordersService 問 AI、orderRun 照做）、發文的標題簡介（postText）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片（addMedia 規則、image 把照片畫成輸出尺寸）、聲音（addMusic 背景音樂、songs 內建配樂清單、sounds 內建音效清單、bundledSounds 下載、addSound 放音效、narration 旁白對時間、recorder 錄音、recordingFile 整理錄音檔、beats 找拍子、beatMeter 解碼量拍子、beatCuts 算剪哪裡、audioOut 出聲設定、previewSounds 預覽）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、一次好幾種比例（formats 換比例、exportVersions 一支一支做、exportCache 記住做好的）、看懂畫面（footage 逐格看、footageScan 看過的留著、samples 看幾個時間點、motion 鏡頭怎麼動、cameraLog、looks 清不清楚、steady 防手震的路徑、steadyEdit 存什麼、alike 像不像、badTakes 拍壞的、badTakesScan、coverPick 封面建議、shownFrame 預覽時畫面上是哪一格）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、去背（cutout 公式與修邊；cutoutGl 顯示晶片版；cutoutFrames 輸出、previewCutout 預覽；cutoutChoice 選單）、看畫面的 AI（vision 下載與排隊、visionWorker 背景執行緒、people 把模型輸出換成框）、畫面跟著人（follow 鏡頭怎麼走、followScan 看影片、followEdit 存什麼）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，四個 AI 功能共用）、自動剪輯（draft 在副本上一次做很多修改、autoShort 一鍵短影音的流程、shots 挑畫面、keyLines 挑句子、action 有沒有東西在動、shortTools 看影片聽聲音問 AI、shortPrefs 記住上次的設定、editStyles 剪輯風格、removeParts 剪掉指定的幾段）、用說的剪（orders 聽懂一段話、orderBreaks 從哪裡切開、orderRules 一小句的規則、orderPlaces 時間與第幾段、orderMissed 漏掉的、ordersService 問 AI、orderRun 照做）、發文的標題簡介（postText）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |

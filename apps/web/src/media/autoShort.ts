@@ -1,10 +1,9 @@
 import type { EditCommand } from "@cut/editor-core";
 import { buildView, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
-import type { PickedMedia } from "./addMedia";
-import { planMusic } from "./addMusic";
+import { planMusic, type MusicOptions, type PickedMusic } from "./addMusic";
 import { badParts } from "./badTakes";
 import type { Watched } from "./badTakesScan";
-import { songsIn, timelineBeats, type Song } from "./beatCuts";
+import { musicOf, songsIn, timelineBeats, type Song } from "./beatCuts";
 import { CLEAR_BEAT, type SongBeats } from "./beats";
 import type { Measure } from "./captions";
 import { cutBatch, type Cut } from "./cutShift";
@@ -24,6 +23,7 @@ import { chooseShots, paceOf, partsOf, phrasesIn, STEP, timeShots, worthOf, type
 import { cutDownTo, cutTargets, type SilenceLevels, type TimeRange } from "./silence";
 import { planSkim, type SkimPlan } from "./skim";
 import { DEFAULT_ZOOM, planSlowZoom } from "./slowZoom";
+import { songToAdd, type BundledSong } from "./songs";
 import { orderByTime } from "./takenAt";
 import { headline, type TitleLook } from "./titleStyles";
 import { formatLength } from "../lib/format";
@@ -46,7 +46,7 @@ export class ShortError extends Error {
 /** auto：字幕夠多就照講的話，不然照畫面。ai：請雲端 AI 看字幕挑句子。 */
 export type PickBy = "auto" | "scene" | "talk" | "ai";
 
-export interface ShortStyle extends Pick<EditStyle, "shot" | "hook" | "punch" | "ambience"> {
+export interface ShortStyle extends Pick<EditStyle, "shot" | "hook" | "punch" | "ambience" | "song"> {
   label: string;
   parts: (size: Size) => StyleParts;
   title: TitleLook;
@@ -61,8 +61,8 @@ export interface ShortOptions {
   /** null 是維持現在的比例。 */
   format: CanvasFormat | null;
   placing: Placing;
-  /** 從影片開頭放的音樂；null 是不要音樂，keep 是原本的音樂都不動。 */
-  music: { assetId: string; picked: PickedMedia } | "keep" | null;
+  /** 從影片開頭放的音樂：內建的哪一首（用到才下載），或使用者自己的歌（assetId 是專案裡的代號）；null 是不要音樂，keep 是原本的音樂都不動。 */
+  music: BundledSong | { assetId: string; picked: PickedMusic } | "keep" | null;
   /** 先照拍攝時間排。 */
   byTime: boolean;
   /** 開頭的標題；空的就不加。 */
@@ -82,6 +82,8 @@ export interface ShortTools {
   /** 時間軸每一格多大聲；這支手機量不到、影片沒有聲音是 null。 */
   listen: (view: ProjectView) => Promise<SilenceLevels | null>;
   beats: (song: Song) => Promise<SongBeats | null>;
+  /** 拿內建的配樂（songs.ts），第一次要下載。 */
+  song: (id: string) => Promise<LinkedMedia>;
   people: (clips: readonly ClipView[], fps: number) => Promise<ReadonlyMap<string, readonly Sighting[]>>;
   /** 主畫面每個素材的拍攝時間。 */
   takenAt: (clips: readonly ClipView[]) => Promise<ReadonlyMap<string, number | null>>;
@@ -118,7 +120,7 @@ const EPSILON = 1e-6;
 const TALK_LINES = 5;
 const TALK_SHARE = 0.35;
 /** 音樂放多大聲：有人講話時墊在底下；只有畫面時音樂是主角。 */
-const MUSIC_VOLUME = { talk: 0.3, scene: 0.6 } as const;
+export const MUSIC_VOLUME = { talk: 0.3, scene: 0.6 } as const;
 
 const clipsOf = (view: ProjectView) => [...(mainVideoTrack(view)?.clips ?? [])].sort((a, b) => a.start - b.start);
 const lengthOf = (shots: readonly Shot[]) => shots.reduce((sum, { from, to }) => sum + to - from, 0);
@@ -133,15 +135,29 @@ export function openingSong(view: ProjectView): Song | null {
   return songsIn(view).find(({ segments }) => segments[0]!.start < 0.5 / view.fps) ?? null;
 }
 
-/** 配樂換成 music 這一首（null 是不要）；開頭本來就在放這一首就不動。電腦版放的、不知道是不是音樂的聲音不刪。 */
-function settleMusic(draft: Draft, music: ShortOptions["music"], volume: number, newId: () => string): void {
-  const { view } = draft;
-  if (music === "keep" || (music && openingSong(view)?.assetId === music.assetId)) return;
-  draft.apply(songsIn(view).filter(({ assetId }) => soundRole(view.assetById.get(assetId)) === "music").map(({ clipId }) => ({ type: "delete_clip", clipId })));
-  if (!music) return;
-  const plan = planMusic(draft.view, music.picked, { start: 0, volume, loop: true, assetId: music.assetId, newId });
+/** 背景音樂全部換成這一首，一路接到片尾；null 是全部拿掉。 */
+export function swapMusic(draft: Draft, picked: PickedMusic | null, options: Omit<MusicOptions, "loop">): void {
+  draft.apply(musicOf(draft.view).map(({ clipId }) => ({ type: "delete_clip", clipId })));
+  if (!picked) return;
+  const plan = planMusic(draft.view, picked, { ...options, loop: true });
   if (!plan.ok) throw new ShortError(plan.error);
   draft.apply(plan.command);
+}
+
+/** 配樂換成 music 這一首（null 是不要）；開頭本來就在放這一首就不動。 */
+async function settleMusic(draft: Draft, music: ShortOptions["music"], volume: number, { song, signal, newId }: Pick<ShortTools, "song" | "signal" | "newId">): Promise<void> {
+  if (music === "keep") return;
+  const playing = openingSong(draft.view);
+  if (!music || "picked" in music) {
+    if (!music || playing?.assetId !== music.assetId) swapMusic(draft, music?.picked ?? null, { start: 0, volume, assetId: music?.assetId, newId });
+    return;
+  }
+  if (playing?.bundled === music.id) return;
+  const linked = await song(music.id).catch((error: unknown) => {
+    signal.throwIfAborted();
+    throw new ShortError(`${reasonOf(error)}不想等的話，把「配樂」改成「不要音樂」。`);
+  });
+  swapMusic(draft, songToAdd(music, linked.info), { start: 0, volume, newId });
 }
 
 /** 原本的轉場先拿掉：換畫面的地方會全部重來，風格也會放上自己的；轉場資料不完整的片段這樣也剪得動。 */
@@ -246,7 +262,7 @@ export async function makeShort(base: JsonObject, options: ShortOptions, tools: 
   if (!clipsOf(draft.view).length) throw new ShortError("主畫面還沒有影片：先到「加入」加影片或照片。");
   const by = wayOf(draft.view, options.by);
 
-  settleMusic(draft, options.music, MUSIC_VOLUME[by], tools.newId);
+  await settleMusic(draft, options.music, MUSIC_VOLUME[by], tools);
   const transitions = clearTransitions(draft.view);
   draft.apply(transitions);
   if (transitions.length && !style) notes.push("換畫面的地方都重來了，原本的轉場已經拿掉；要的話再到「轉場」加。");

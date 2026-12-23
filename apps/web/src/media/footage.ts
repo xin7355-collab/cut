@@ -1,5 +1,6 @@
 import type { LinkedMedia } from "./library";
 import { MOTION_SIZE } from "./motion";
+import { unreadable } from "./unreadable";
 
 /** 從頭到尾看一段影片的每一格（防手震、找廢片共用）：打開影片、縮成小圖交給 Watcher，中間不留任何一格。 */
 
@@ -71,29 +72,33 @@ export async function openFootage(linked: LinkedMedia): Promise<OpenFootage | nu
   return {
     async watch({ from, to, watcher }, { signal, onSeconds }) {
       let reached = from;
-      for await (const sample of sink.samples(asset.startTime + from, asset.startTime + to)) {
-        const time = sample.timestamp - asset.startTime;
-        try {
-          signal.throwIfAborted();
-          if (watcher.wants(time)) {
-            const scale = MOTION_SIZE / Math.max(sample.displayWidth, sample.displayHeight);
-            const width = Math.max(1, Math.round(sample.displayWidth * scale));
-            const height = Math.max(1, Math.round(sample.displayHeight * scale));
-            if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
-            // 縮小很多倍：不用平滑的話，細紋會變成每一格都不一樣的雜點，被當成在晃。
-            ctx.imageSmoothingQuality = "high";
-            sample.draw(ctx, 0, 0, width, height);
-            watcher.look(time, { width, height, pixels: ctx.getImageData(0, 0, width, height).data });
+      try {
+        for await (const sample of sink.samples(asset.startTime + from, asset.startTime + to)) {
+          const time = sample.timestamp - asset.startTime;
+          try {
+            signal.throwIfAborted();
+            if (watcher.wants(time)) {
+              const scale = MOTION_SIZE / Math.max(sample.displayWidth, sample.displayHeight);
+              const width = Math.max(1, Math.round(sample.displayWidth * scale));
+              const height = Math.max(1, Math.round(sample.displayHeight * scale));
+              if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+              // 縮小很多倍：不用平滑的話，細紋會變成每一格都不一樣的雜點，被當成在晃。
+              ctx.imageSmoothingQuality = "high";
+              sample.draw(ctx, 0, 0, width, height);
+              watcher.look(time, { width, height, pixels: ctx.getImageData(0, 0, width, height).data });
+            }
+          } finally {
+            sample.close();
           }
-        } finally {
-          sample.close();
+          if (time > reached) onSeconds(time - reached);
+          reached = Math.max(reached, time);
+          if (performance.now() - rested > BREATH_MS) {
+            await new Promise((resolve) => setTimeout(resolve));
+            rested = performance.now();
+          }
         }
-        if (time > reached) onSeconds(time - reached);
-        reached = Math.max(reached, time);
-        if (performance.now() - rested > BREATH_MS) {
-          await new Promise((resolve) => setTimeout(resolve));
-          rested = performance.now();
-        }
+      } catch (error) {
+        throw unreadable(error, asset.name, `的第 ${reached.toFixed(1)} 秒附近`);
       }
       if (to > reached) onSeconds(to - reached);
     },

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openProjectTool, openTool, seekSeconds } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openProjectTool, openTool, seekSeconds, selectClip } from "./helpers";
 import { areaColor, downloadVideo, exportVideo, makeVideo, probe, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
@@ -66,7 +66,7 @@ test("畫面比例：橫的影片改直式、全部填滿、轉 90°、往下移
   await expect(layer).toHaveAttribute("style", /scale\(3\.1605\)/);
 
   // 第一段轉 90°：照新角度重算大小（16:9 轉直剛好放滿 9:16，完整顯示就是填滿）。
-  await clipButtons(page).nth(0).click();
+  await selectClip(page, 0);
   await openTool(page, "畫面");
   const picker = page.getByTestId("frame-picker");
   await expect(picker.getByLabel("這段的擺法")).toHaveValue("fill");
@@ -91,7 +91,7 @@ test("畫面比例：橫的影片改直式、全部填滿、轉 90°、往下移
 
   // 第三段往下移 1/4 畫面、不透明度 50%：擺法變成自訂，整體顯示「各段不同」。
   await seekSeconds(page, 7);
-  await clipButtons(page).nth(2).click();
+  await selectClip(page, 2);
   await page.getByTestId("frame-adjust").locator("summary").click();
   await picker.getByLabel("上下位置").fill("25");
   await expect(page.getByRole("button", { name: "復原：位置：上下" })).toBeVisible();

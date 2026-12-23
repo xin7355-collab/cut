@@ -1,8 +1,10 @@
+import { formatClock } from "@cut/project-adapter";
 import { ALL_FORMATS, AudioSampleSink, BlobSource, Input, VideoSampleSink } from "mediabunny";
 import type { AudioPlacement, PcmSource } from "./audio";
 import type { LinkedMedia } from "./library";
 import type { AudioSegment, Segment } from "./plan";
 import { stretchedSource, stretchRange } from "./timeStretch";
+import { unreadable } from "./unreadable";
 
 /** 打開的一支素材：輸出影片與自動字幕共用（兩邊都要「照時間軸把聲音解出來」）。 */
 export interface OpenedAsset {
@@ -50,10 +52,28 @@ export function clipPlacement(segment: Segment & Pick<AudioSegment, "ducks">, st
 export function clipSound(asset: OpenedAsset, segment: Segment): PcmSource {
   const sourceStart = asset.startTime + segment.sourceStart;
   const duration = segment.end - segment.start;
-  if (!segment.timing) return pcmSource(asset, sourceStart - MARGIN_SECONDS, sourceStart + duration + MARGIN_SECONDS);
+  const { start, offset } = clipPlacement(segment, asset.startTime, 1);
+  if (!segment.timing) return located(pcmSource(asset, sourceStart - MARGIN_SECONDS, sourceStart + duration + MARGIN_SECONDS), asset.name, start, offset);
   const options = { timing: segment.timing, duration, sourceStart };
   const range = stretchRange(options);
-  return stretchedSource(pcmSource(asset, range.from, range.to), options);
+  return located(stretchedSource(pcmSource(asset, range.from, range.to), options), asset.name, start, offset);
+}
+
+/** 解到一半失敗時，說得出是哪一支、時間軸第幾秒。 */
+export function located(source: PcmSource, name: string, start: number, offset: number): PcmSource {
+  let reached = start;
+  return {
+    async next() {
+      try {
+        const chunk = await source.next();
+        if (chunk) reached = Math.max(start, chunk.timestamp + chunk.channels[0]!.length / chunk.sampleRate - offset);
+        return chunk;
+      } catch (error) {
+        throw unreadable(error, name, `的聲音在時間軸 ${formatClock(reached)} 附近`, true);
+      }
+    },
+    close: () => source.close(),
+  };
 }
 
 function pcmSource(asset: OpenedAsset, from: number, to: number): PcmSource {

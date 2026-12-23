@@ -1,4 +1,4 @@
-import { isFrozen } from "@cut/project-adapter";
+import { formatClock, isFrozen } from "@cut/project-adapter";
 import type { GradeUse, GraderPool } from "./colorGl";
 import { gradeKey } from "./color";
 import { CutoutSupply } from "./cutoutFrames";
@@ -9,6 +9,7 @@ import type { LinkedMedia } from "./library";
 import { isCutOut, segmentIndexAt, sourceTimeAt, type Segment, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { steadied, stillZoom, type FrameSource } from "./stage";
+import { unreadable } from "./unreadable";
 
 /** 取格時往後偏一點點：避免 2.9999999 秒這種浮點誤差拿到上一格。比 240 fps 的一格（4 毫秒）小很多。 */
 const SAMPLE_NUDGE = 1e-4;
@@ -65,11 +66,21 @@ export class TrackFrames {
       if (!segment || !isStill(segment) || this.still?.key !== stillKey(segment)) this.releaseStill();
       if (segment) {
         this.hint = index;
-        this.reader = await this.open(segment, frame);
+        this.reader = await this.read(segment, frame, () => this.open(segment, frame));
       }
     }
-    const source = this.reader ? await this.reader.next() : null;
+    const { reader } = this;
+    const source = segment && reader ? await this.read(segment, frame, () => reader.next()) : null;
     return segment && { segment, source: source && (await this.cutouts.dress(segment, steadied(segment, source, this.context.media))) };
+  }
+
+  /** 解不開時說得出是哪一支、時間軸第幾秒。 */
+  private async read<T>(segment: VisualSegment, frame: number, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      throw unreadable(error, this.context.media.get(segment.assetId)!.file.name, `在時間軸 ${formatClock(frame / this.context.fps)} 附近`);
+    }
   }
 
   /** 第 frame 格要換到的下一段；同一段、空隙是 null。 */

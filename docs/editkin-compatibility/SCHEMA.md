@@ -257,7 +257,7 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊�
 |---|---|---|
 | `role` | `narration` | 手機錄的旁白：輸出時當成人聲（背景音樂會讓它） |
 | `role` | `sound-effect` | 內建音效：不當成人聲，音樂不會因為它變小聲 |
-| `uri` | `cut-sounds/<代號>.mp3` | 掌鏡內建的音效，檔案在 `https://xin7355-collab.github.io/cut/sounds/<代號>.mp3`（CC0）。打開專案時自動抓回來，不存進影片副本 |
+| `uri` | `cut-sounds/<代號>.mp3` | 掌鏡內建的聲音（CC0）：音效在 `https://xin7355-collab.github.io/cut/sounds/<代號>.mp3`，配樂（0.20.0，`role` 是 `background-music`）在 `https://xin7355-collab.github.io/cut/music/<代號>.mp3`。打開專案時自動抓回來，不存進影片副本 |
 
 - `cut.steady.path` 解開 base64 之後，一格 8 個位元組，是 4 個 16 位元的小端序整數：
   離上一格多久（無號，萬分之一秒；第一格是 0）、往右移多少、往下移多少、順時針轉多少（有號，十萬分之一；移動以畫面**寬度**為單位，上下也是，角度是弧度）。

@@ -9,7 +9,8 @@ import { EDIT_STYLES, partsOfStyle, titleLookOf, type EditStyle } from "./editSt
 import { CANVAS_FORMATS } from "./placement";
 import { PUNCH_SCALE } from "./punch";
 import { stitch, type SkimPlan } from "./skim";
-import { edit, footage, GOOD, movie, shortToolsFor, soundCommands, titleCommand, viewOf } from "./testing";
+import { songById } from "./songs";
+import { edit, fakeSong, footage, GOOD, movie, shortToolsFor, soundCommands, titleCommand, viewOf } from "./testing";
 
 const TALL = { width: 1080, height: 1920 };
 
@@ -106,6 +107,25 @@ describe("一鍵短影音：照畫面", () => {
     expect(openingSong(other)?.assetId).toBe("asset-other");
     const quiet = viewOf((await run(result.doc, {}, tools)).doc);
     expect(quiet.tracks.filter(({ kind }) => kind === "audio").flatMap(({ clips }) => clips)).toEqual([]);
+  });
+
+  it("內建的配樂：現在才下載，從頭放、換畫面對到拍子；已經在放的不再下載，換成別首原本的就拿掉", async () => {
+    const asked: string[] = [];
+    const tools = shortToolsFor({}, { beats: async () => BEATS, song: async (id) => { asked.push(id); return fakeSong(id); } });
+    const playing = (doc: JsonObject) => openingSong(viewOf(doc))?.bundled;
+    const first = await run(movie([20, 20]), { music: songById("casual-afternoon")! }, tools);
+    expect(playing(first.doc)).toBe("casual-afternoon");
+    expect(first.beat!.aligned).toBe(first.beat!.joints);
+    const [clip] = viewOf(first.doc).tracks.filter(({ kind }) => kind === "audio").flatMap(({ clips }) => clips);
+    // 跳過 16 秒的前奏；沒有人講話，音樂是主角。
+    expect(clip).toMatchObject({ start: 0, sourceStart: 16, volume: 0.6, loop: { part: 1 } });
+    expect(asked).toEqual(["casual-afternoon"]);
+    const again = await run(first.doc, { music: songById("casual-afternoon")! }, tools);
+    expect([playing(again.doc), asked.length]).toEqual(["casual-afternoon", 1]);
+    const other = await run(first.doc, { music: songById("techno-drive")! }, tools);
+    expect(viewOf(other.doc).tracks.filter(({ kind }) => kind === "audio").flatMap(({ clips }) => clips)).toHaveLength(1);
+    expect(playing(other.doc)).toBe("techno-drive");
+    expect(playing((await run(first.doc, { music: "keep" }, tools)).doc)).toBe("casual-afternoon");
   });
 
   it("音樂沒有明顯的拍子：照樣剪，老實說沒有對拍子", async () => {
@@ -330,6 +350,17 @@ describe("做不到、但不影響剪的事", () => {
     const alone = await run(edit(movie([40]), ...say([1, 4, "第一句話"], [6, 9, "第二句話"])), { by: "ai" }, shortToolsFor({}, { ask: fails }));
     expect(alone.notes[0]).toBe("能用的內容不夠 15 秒，剪出來 6.9 秒。");
     expect(alone.notes).toContain("AI 沒有挑成，這一版是手機自己挑的：連不上網路。");
+  });
+
+  it("內建的配樂下載不了：不交出沒有音樂的影片，說怎麼辦；下載到一半取消就停", async () => {
+    const music = songById("techno-drive")!;
+    const failed = run(movie([30]), { music }, shortToolsFor({}, { song: fails }));
+    await expect(failed).rejects.toThrow(ShortError);
+    await expect(failed).rejects.toThrow("連不上網路。不想等的話，把「配樂」改成「不要音樂」。");
+    const task = new AbortController();
+    const cancelled = run(movie([30]), { music }, shortToolsFor({}, { signal: task.signal, song: async () => { task.abort(); return Promise.reject(task.signal.reason as Error); } }));
+    // 原封不動丟出去：包成「連不上網路…」的話，按了取消還會跳出錯誤訊息。
+    await expect(cancelled).rejects.toBe(task.signal.reason);
   });
 
   it("按了取消就停，不會當成失敗繼續剪", async () => {

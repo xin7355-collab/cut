@@ -17,6 +17,12 @@ describe("提到了，卻沒有哪件事在做", () => {
     expect(missed("前面三秒剪掉", { do: "cut", from: 0, to: 3 })).toBe(0);
   });
 
+  it("換了音樂：「鋼琴聲」「背景聲」說的是音樂，不是影片原本的聲音", () => {
+    expect(missed("換成溫柔一點的鋼琴聲", { do: "song", mood: "tender" })).toBe(0);
+    expect(missed("這個背景聲不搭換一首", { do: "song" })).toBe(0);
+    expect(missed("換一首講話聲大一點", { do: "song" })).toBe(1);
+  });
+
   it("標題裡的字什麼都可能有，不算提到", () => {
     expect(missed("標題寫音樂好大聲3秒剪掉", { do: "title", text: "音樂好大聲3秒剪掉" })).toBe(0);
   });

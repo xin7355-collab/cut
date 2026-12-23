@@ -32,11 +32,17 @@ export function nav(page: Page, name: string) {
 
 export const clipButtons = (page: Page) => page.getByRole("button", { name: /^片段：/ });
 
-/** 選第 index 個片段。已經選著就不點：再點一次是取消選取。 */
+/**
+ * 選第 index 段；已經選著的不點（再點會取消選取）。
+ * 片段在畫面外時，Playwright 會自己把時間軸捲過去；掌鏡看不是手指在滑，又捲回播放頭那裡（Timeline.tsx 的 onScroll），
+ * 剛好撞在一起就點空了，所以沒選到要再點。真的手指沒有這個問題：看得到的才點得到。
+ */
 export async function selectClip(page: Page, index: number) {
   const clip = clipButtons(page).nth(index);
-  if ((await clip.getAttribute("aria-pressed")) !== "true") await clip.click();
-  await expect(clip).toHaveAttribute("aria-pressed", "true");
+  await expect(async () => {
+    if ((await clip.getAttribute("aria-pressed")) !== "true") await clip.click();
+    await expect(clip).toHaveAttribute("aria-pressed", "true", { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 /** 片段面板一次只看一組工具：切到「轉場」「濾鏡」…（換選別的片段時會留在同一組）。 */

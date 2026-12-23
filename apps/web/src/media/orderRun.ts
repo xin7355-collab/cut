@@ -1,11 +1,13 @@
-import { BAD_SHOTS, type FilmFacts, type Order } from "@cut/director-protocol";
+import { BAD_SHOTS, ORDER_MOODS, type FilmFacts, type Order } from "@cut/director-protocol";
 import type { CaptionStylePatch, EditCommand } from "@cut/editor-core";
 import { buildView, formatClock, isFrozen, isObject, OWN_KEY, withOwn, type CaptionStyleView, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { formatLength } from "../lib/format";
 import type { AutoColorPlan } from "./autoColor";
-import { describeShort, makeShort, openingSong, reasonOf, reshape, sortByTime, type ShortResult, type ShortStyle, type ShortTools } from "./autoShort";
+import {
+  describeShort, makeShort, MUSIC_VOLUME, openingSong, reasonOf, reshape, sortByTime, swapMusic, talksALot, type ShortResult, type ShortStyle, type ShortTools,
+} from "./autoShort";
 import { badParts, surelyBad } from "./badTakes";
-import { songsIn } from "./beatCuts";
+import { musicOf } from "./beatCuts";
 import { karaokeCommand, karaokeWith } from "./captionPresets";
 import { FILTER_PRESETS, filterPatch } from "./color";
 import { Draft } from "./draft";
@@ -14,11 +16,12 @@ import { clipsToFollow } from "./formats";
 import { styleCommands } from "./myStyle";
 import { orderText } from "./orders";
 import { CANVAS_FORMATS } from "./placement";
-import { framable, isAnimated, mainEnd, mainVideoTrack, soundRole, sourceSizeOf } from "./plan";
+import { framable, isAnimated, mainEnd, mainVideoTrack, sourceSizeOf } from "./plan";
 import { lostCommands, removeParts, type ClipPart } from "./removeParts";
 import { NO_STYLE, SHORT_LENGTHS, type ShortPrefs } from "./shortPrefs";
 import { cutTargets, loadSilenceSettings, planSilenceCuts, silenceTargets, SKIP_TEXT } from "./silence";
 import { DEFAULT_ZOOM, planSlowZoom } from "./slowZoom";
+import { otherSong, songById, songToAdd } from "./songs";
 import { DEFAULT_STEADY_ZOOM } from "./steady";
 import { STEADY_WHY, steadyCommands } from "./steadyEdit";
 import { addTitle, headline, TITLE_TEMPLATES } from "./titleStyles";
@@ -82,7 +85,6 @@ const colorable = (clip: ClipView) => clip.analysis.canMove && !isAnimated(clip)
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 const canvasOf = (id: string) => CANVAS_FORMATS.find((format) => format.id === id)!;
 const sizedLike = (view: ProjectView) => CANVAS_FORMATS.find(({ width, height }) => width === view.width && height === view.height) ?? null;
-const musicOf = (view: ProjectView) => songsIn(view).filter(({ assetId }) => soundRole(view.assetById.get(assetId)) === "music");
 /** 有聲音的影片（照片沒有）。 */
 const sounding = (view: ProjectView) => (clip: ClipView) => view.assetById.get(clip.assetId)?.kind === "video";
 const aboutTime = (order: Order) => order.do === "cut" || order.do === "delete_clip" || order.do === "move_clip" || ("clip" in order && order.clip !== undefined);
@@ -120,7 +122,7 @@ export function orderProblem(order: Order, orders: readonly Order[], scene: Orde
     case "caption_size": case "caption_place": case "caption_color": case "word_by_word": case "remove_captions":
       return !view.captions.length ? "還沒有字幕：到「字幕」用「自動字幕」產生。" : view.editable.captionStyle || order.do === "remove_captions" ? null : "這份專案的字幕樣式只能檢視。";
     case "music":
-      return musicOf(view).length ? null : "還沒有背景音樂：到「聲音」的「背景音樂」加。";
+      return musicOf(view).length || orders.some((other) => other.do === "song") ? null : "還沒有背景音樂：說「加一首輕快的音樂」，或到「聲音」的「背景音樂」加。";
     default:
       return null;
   }
@@ -205,10 +207,10 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
   const settled = new Set<Order>();
   const of = <Name extends Order["do"]>(...names: Name[]) => orders.filter((order): order is Kind<Name> => (names as string[]).includes(order.do) && !settled.has(order));
 
-  /** 做一件事：做不成就當作沒做過，記下原因，其他照做；按了取消就真的停。work 可以回傳比原本說的更清楚的結果。 */
+  /** 做一件事：做不成就當作沒做過，記下原因，其他照做；按了取消就真的停。work 可以回傳比原本說的更清楚的結果。回傳有沒有做成。 */
   type Result = string | readonly string[] | void;
-  const attempt = async (asked: readonly Order[], work: () => Result | Promise<Result>) => {
-    if (!asked.length) return;
+  const attempt = async (asked: readonly Order[], work: () => Result | Promise<Result>): Promise<boolean> => {
+    if (!asked.length) return false;
     const before = draft.doc;
     const said = asked.map(orderText);
     const problem = asked.map((order) => orderProblem(order, orders, { view: current, history })).find(Boolean);
@@ -217,10 +219,12 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
       const result = await work();
       tools.signal.throwIfAborted();
       done.push(...(result ? [result].flat() : said));
+      return true;
     } catch (error) {
       tools.signal.throwIfAborted();
       draft = new Draft(before);
       notes.push(`沒有做「${said.join("、")}」：${reasonOf(error)}`);
+      return false;
     }
   };
   /** 第幾段（剪開了就是它的每一小段）；沒說第幾段是主畫面全部。 */
@@ -326,6 +330,21 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
   await attempt(of("music").filter(({ change }) => change === "remove"), () => {
     draft.apply(musicOf(draft.view).map(({ clipId }) => ({ type: "delete_clip", clipId })));
   });
+  // 換歌也在剪短之前：換畫面要對的是新的這一首。
+  const swapped = await attempt(of("song"), async () => {
+    const { mood = null } = of("song").at(-1)!;
+    // 要從剪之前的影片重來時，正在放哪一首、多大聲，看的是現在這一版。
+    const { view } = over ? { view: current } : draft;
+    const songs = musicOf(view);
+    const [playing] = songs;
+    const song = otherSong(mood, playing?.bundled ?? null);
+    if (!song) throw new Error(`內建的「${ORDER_MOODS[mood!]}」只有現在這一首：換一種感覺說說看，或到「聲音」的「背景音樂」選自己的歌。`);
+    const { info } = await tools.song(song.id);
+    const volume = view.tracks.flatMap(({ clips }) => clips).find(({ id }) => id === playing?.clipId)?.volume ?? MUSIC_VOLUME[talksALot(draft.view) ? "talk" : "scene"];
+    swapMusic(draft, songToAdd(song, info), { start: over ? 0 : playing?.segments[0]!.start ?? 0, volume, newId });
+    if (songs.length > 1) notes.push(`原本的 ${songs.length} 首音樂都換掉了。`);
+    return `配樂${playing ? "換成" : "放上"}「${song.label}」（${ORDER_MOODS[song.mood]}）`;
+  });
 
   let short: OrderOutcome["short"] = null;
   const [shorten, again] = [of("shorten").at(-1), of("again").at(-1)];
@@ -335,7 +354,7 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
     // 換一版：樣子、比例、音樂都和現在這一版一樣，只有挑的畫面不一樣。
     const styleId = style?.style ?? (over ? prefs.style : "");
     const shape = format ? canvasOf(format.format) : over ? sizedLike(current) : null;
-    const song = over && !of("music").some(({ change }) => change === "remove") ? openingSong(current) : null;
+    const song = over && !swapped && !of("music").some(({ change }) => change === "remove") ? openingSong(current) : null;
     const linked = song && media.get(song.assetId);
     const seconds = shorten?.seconds ?? lastLength(history!.takes);
     const reshaped = shape !== null && (shape.width !== draft.view.width || shape.height !== draft.view.height);
@@ -343,10 +362,10 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
     const placing = follow.length ? "follow" : prefs.placing;
     const result = await makeShort(draft.doc, {
       seconds, by, style: styleOf(styleId), format: shape, placing, byTime: over && prefs.byTime, title: title?.text ?? "", takes: over ? history!.takes : [],
-      music: song ? (linked ? { assetId: song.assetId, picked: { name: linked.file.name, info: linked.info } } : "keep") : over ? null : "keep",
+      music: song ? songById(song.bundled) ?? (linked ? { assetId: song.assetId, picked: { name: linked.file.name, info: linked.info } } : "keep") : over && !swapped ? null : "keep",
     }, tools);
     draft = new Draft(result.doc);
-    short = { result, prefs: { seconds: SHORT_LENGTHS.find(({ value }) => value === seconds)?.value ?? prefs.seconds, style: styleId || NO_STYLE, placing, by, byTime: prefs.byTime } };
+    short = { result, prefs: { seconds: SHORT_LENGTHS.find(({ value }) => value === seconds)?.value ?? prefs.seconds, style: styleId || NO_STYLE, placing, by, byTime: prefs.byTime, music: prefs.music } };
     const together = [style, format, title, ...(reshaped ? follow : [])].filter((order) => order !== undefined);
     together.forEach((order) => settled.add(order));
     notes.push(...result.notes);
@@ -475,7 +494,9 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
   await attempt(of("music").filter(({ change }) => change !== "remove"), () => {
     const { change } = of("music").at(-1)! as { change: "louder" | "softer" };
     const clips = new Map(draft.view.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, clip] as const)));
-    draft.apply(musicOf(draft.view).map(({ clipId }) => ({ type: "set_clip_volume", clipId, volume: louder(clips.get(clipId)!.volume, change, UNMUTED.music) })));
+    const songs = musicOf(draft.view);
+    if (!songs.length) throw new Error("沒有背景音樂。");
+    draft.apply(songs.map(({ clipId }) => ({ type: "set_clip_volume", clipId, volume: louder(clips.get(clipId)!.volume, change, UNMUTED.music) })));
   });
   for (const order of of("sound").sort((a, b) => (a.clip ?? 0) - (b.clip ?? 0))) {
     await attempt([order], () => {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react";
 import { timelineOffsetAt, type JsonObject, type ProjectView } from "@cut/project-adapter";
+import { takeSound } from "../media/audioOut";
 import { captionDrawStyle } from "../media/captions";
 import { gradeKey } from "../media/color";
 import { GraderPool } from "../media/colorGl";
@@ -371,7 +372,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       }
       return null;
     }
-    if (element.getAttribute("src") !== url) {
+    // 出錯過的播放器不會自己好：再按一次播放、移到別的地方時重新讀檔。
+    if (element.getAttribute("src") !== url || element.error) {
       element.setAttribute("src", url);
       element.load();
     }
@@ -427,7 +429,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       state.current.mode = { kind: "video", index };
       playSound(element, segment, time);
       element.play().catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        // 檔案讀不出來（NotSupportedError）：正在重讀，還是不行會另外說明（onBroken）。
+        if (error instanceof DOMException && ["AbortError", "NotSupportedError"].includes(error.name)) return;
         toast("iPhone 沒讓影片播放：請再按一次播放。若開著靜音模式，影片會沒有聲音。", "info");
         stop();
       });
@@ -458,6 +461,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       }
       // 剛換片段、還在跳轉時 currentTime 是舊值；還沒讀到檔頭時（剛換網址）currentTime 是 0：先不動播放頭，免得時間軸往回閃一下。
       if (element.seeking || state.current.pendingSeek !== null || element.readyState < HTMLMediaElement.HAVE_METADATA) {
+        // 子母畫面也停一下：自己繼續放會跑到前面去，回頭還要再跳一次。
+        overlayPlayer.current?.stop();
         state.current.frame = requestAnimationFrame(tick);
         return;
       }
@@ -508,6 +513,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   };
 
   const begin = (start: number): boolean => {
+    takeSound(stop);
     if (start !== playhead) report(start, true);
     Object.assign(state.current, { reported: start, from: start });
     if (!enter(start)) return false;
@@ -529,6 +535,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
 
   useImperativeHandle(controls, () => ({
     unlock() {
+      takeSound(stop);
       unlockSound();
       soundPlayer.current?.pause();
       video.current?.play().catch(() => undefined);
@@ -586,14 +593,23 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   // 播放器不見了，接在它們上面的聲音也要一起收掉，下次播放再重新接到新的播放器。
   const hasSegments = segments.length > 0;
   useEffect(() => {
-    if (!hasSegments || !video.current) return;
-    const unguard = guardPlayback(video.current);
+    const element = video.current;
+    if (!hasSegments || !element) return;
+    const unguard = guardPlayback(element);
+    /** 重讀過還是讀不出來（順序：guardPlayback 先處理）：停下來說明，不然畫面停在那裡、音樂一直放，看不出怎麼了。 */
+    const onBroken = () => {
+      if (!element.error || state.current.mode === null) return;
+      stop();
+      toast("影片播到這裡讀不出來。再按一次播放試試；每次都停在同一個地方，就是檔案那一段壞了，可以把那一段剪掉。", "error");
+    };
+    element.addEventListener("error", onBroken);
     return () => {
+      element.removeEventListener("error", onBroken);
       unguard();
       soundPlayer.current?.dispose();
       soundPlayer.current = null;
     };
-  }, [hasSegments]);
+  }, [hasSegments, stop]);
 
   useEffect(() => {
     const element = video.current;

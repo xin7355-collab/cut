@@ -49,10 +49,14 @@ export function Help({ summary, children }: { summary: string; children: ReactNo
 export const STICKY_PREVIEW = "top-[calc(3.75rem+env(safe-area-inset-top))] z-10 bg-slate-900 pb-2 group-has-[textarea:focus]/tab:static! [@media(min-height:600px)]:sticky";
 
 /** 可以展開的一列工具：收起來只佔一行，手機上才看得到全部有什麼。busy：正在忙的時候不讓它收起來。 */
-export function Section({ title, testId, busy = false, children }: { title: ReactNode; testId: string; busy?: boolean; children: ReactNode }) {
+export function Section({ title, testId, busy = false, onFold, children }: { title: ReactNode; testId: string; busy?: boolean; onFold?: () => void; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const toggled = (now: boolean) => {
+    setOpen(now);
+    if (!now) onFold?.();
+  };
   return (
-    <details className="rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open || busy} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid={testId}>
+    <details className="rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open || busy} onToggle={(event) => toggled(event.currentTarget.open)} data-testid={testId}>
       <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
         <FoldArrow />
         {title}

@@ -8,6 +8,7 @@ import {
   type SilenceLevels, type SilenceSettings, type TimeRange,
 } from "../media/silence";
 import { SilenceError, measureSilenceLevels } from "../media/silenceLevels";
+import { brokenPartHelp } from "../media/unreadable";
 import { formatLength } from "../lib/format";
 import { toast } from "../lib/toast";
 import { startStep } from "../lib/stepGuard";
@@ -82,7 +83,7 @@ export function SilenceCut({ controller, view, onPreview }: { controller: Sessio
         kind: "error",
         message: error instanceof SilenceError
           ? error.message
-          : `分析聲音時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`,
+          : brokenPartHelp(error) ?? `分析聲音時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`,
       });
     } finally {
       release();

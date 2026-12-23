@@ -49,6 +49,38 @@ export function wakeAudio(current: AudioContext | null = null): AudioContext | n
   }
 }
 
+let silence: (() => void) | null = null;
+
+/** 換這裡出聲：別的地方正在放的先停（stop 是把這裡停掉的函式）。預覽和試聽疊在一起，兩邊都聽不清楚，錄旁白時還會被錄進去。 */
+export function takeSound(stop: () => void): void {
+  if (silence !== stop) silence?.();
+  silence = stop;
+}
+
+/** 最多等檔頭幾毫秒：萬一手機要開始播了才肯讀，就先播再說。 */
+const HEADER_WAIT_MS = 2000;
+
+/**
+ * 換成放 url，從檔案的第 at 秒開始。wanted：等的時候可能已經按了停止、改聽別首，那就不要出聲。
+ * 讀不起來時的重讀靠 mediaServer.ts 的 guardPlayback。
+ *
+ * 讀到檔頭才跳過去：在那之前設 currentTime，WebKit 會一直停在那一秒、沒有聲音。
+ * 跳了有時候也沒生效、從頭開始放（WebKitGTK 五次有一次）：播起來發現不對就再跳一次。
+ */
+export async function playFrom(element: HTMLMediaElement, url: string, at: number, wanted: () => boolean): Promise<void> {
+  element.src = url;
+  element.ontimeupdate = () => {
+    if (!element.paused && !element.seeking && element.currentTime < at - 1) element.currentTime = at;
+  };
+  await new Promise<void>((resolve) => {
+    element.onloadedmetadata = () => resolve();
+    setTimeout(resolve, HEADER_WAIT_MS);
+  });
+  if (!wanted()) return;
+  if (Math.abs(element.currentTime - at) > 0.05) element.currentTime = at;
+  await element.play();
+}
+
 const decoded = new WeakMap<File, Promise<AudioBuffer>>();
 
 /** 整個解開放在記憶體：只給幾秒的短音效用（一個幾百 KB），不能拿來開整首歌、整支影片。 */

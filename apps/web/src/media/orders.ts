@@ -1,11 +1,11 @@
 import {
-  BAD_SHOTS, CAPTION_PLACES, CAPTION_SIZES, MAX_ORDERS, MUSIC_CHANGES, ORDER_COLORS, ORDER_FILTERS, ORDER_FORMATS, ORDER_STYLES, ORDER_TRANSITIONS, SOUND_CHANGES, ZOOM_MOVES,
+  BAD_SHOTS, CAPTION_PLACES, CAPTION_SIZES, MAX_ORDERS, MUSIC_CHANGES, ORDER_COLORS, ORDER_FILTERS, ORDER_FORMATS, ORDER_MOODS, ORDER_STYLES, ORDER_TRANSITIONS, SOUND_CHANGES, ZOOM_MOVES,
   type FilmFacts, type Order,
 } from "@cut/director-protocol";
 import { ASKING, BARE, BEGGING, breaksIn, CLOSED, DOES, HAS_TOPIC, isTalk, mayCut, OPENS_TOPIC, simplify, thanked, tidy, WISHING, type Break } from "./orderBreaks";
 import { missedIn } from "./orderMissed";
 import { ANY_NUMBER, clipsIn, PIECE, pointedAt, POINTING, secondsIn, timed } from "./orderPlaces";
-import { asksBack, asksWhichClip, BAD, BLURRED, clock, cutsOneEnd, isAnswered, isGuess, isOrder, isPace, isPart, isVague, JOINT, ordersOf, PART_OF_FILM, PERSON, pointsAt, THING, understand, type Clause, type Found } from "./orderRules";
+import { aboutSong, asksBack, asksWhichClip, BAD, BLURRED, clock, cutsOneEnd, isAnswered, isGuess, isOrder, isPace, isPart, isVague, JOINT, ordersOf, PART_OF_FILM, PERSON, pointsAt, THING, understand, type Clause, type Found } from "./orderRules";
 import { rateLabel } from "./speed";
 
 /**
@@ -26,7 +26,7 @@ export interface Heard {
 /** 給使用者照抄、再改成自己要的：每一種能做的事都有一句。 */
 export const ORDER_EXAMPLES = [
   "幫我剪成 60 秒", "把不好看的畫面刪掉", "把沒講話的空白剪掉", "幫我做成電影風格", "做成直式，把小朋友放在畫面中間", "前面加上標題「澎湖三天兩夜」", "最後加上「謝謝觀看」",
-  "字幕放大一點，往上移", "音樂小聲一點", "換畫面的地方加溶解轉場", "前面 5 秒剪掉", "第 3 段刪掉", "第 2 段快一點", "畫面不要那麼晃", "太暗了，調亮一點", "照拍攝時間排", "不滿意，換一版",
+  "字幕放大一點，往上移", "音樂換成輕快的", "音樂小聲一點", "換畫面的地方加溶解轉場", "前面 5 秒剪掉", "第 3 段刪掉", "第 2 段快一點", "畫面不要那麼晃", "太暗了，調亮一點", "照拍攝時間排", "不滿意，換一版",
 ] as const;
 
 /** 改的是哪個東西；一樣的話後面說的算數。比哪一種切法好時會一直問，記下來才不會每次重算。 */
@@ -40,12 +40,17 @@ function thingOf(order: Order): string {
 }
 
 /** 改同一個東西的只留最後說的，照說的先後排。「糊的剪掉，晃的也剪掉」不是改口：合成一件。 */
-export function lastSaid(orders: readonly Order[]): Order[] {
+export function lastSaid(said: readonly Order[]): Order[] {
+  // 「音樂拿掉，換一首輕快的」「換一首，算了，不要音樂」：後面說的才算。
+  const song = said.findLastIndex((order) => order.do === "song"), silent = said.findLastIndex((order) => order.do === "music" && order.change === "remove");
+  const orders = song < 0 || silent < 0 ? said : said.filter((order) => (song > silent ? order.do !== "music" || order.change !== "remove" : order.do !== "song"));
   const last = new Map(orders.map((order, index) => [thingOf(order), index]));
   const bad = orders.filter((order) => order.do === "remove_bad");
   const kinds = bad.every((order) => order.kinds) && new Set(bad.flatMap((order) => order.kinds!));
-  return orders.filter((order, index) => last.get(thingOf(order)) === index)
-    .map((order) => (order.do !== "remove_bad" || bad.length < 2 ? order : { do: "remove_bad", ...(kinds && kinds.size < 3 ? { kinds: [...kinds] } : {}) }));
+  // 「要歡樂的音樂，幫我換一首」：後面那句沒說感覺，要的還是歡樂的。
+  const mood = orders.findLast((order) => order.do === "song" && order.mood);
+  return orders.filter((order, index) => last.get(thingOf(order)) === index).map((order) => (order.do === "song" && mood ? mood
+    : order.do !== "remove_bad" || bad.length < 2 ? order : { do: "remove_bad", ...(kinds && kinds.size < 3 ? { kinds: [...kinds] } : {}) }));
 }
 
 const SLOW_ALONE = "節奏要慢一點：連長度一起說，例如「剪成 60 秒，節奏慢一點」。";
@@ -55,7 +60,8 @@ function settle(found: readonly Found[]): { orders: Order[]; hints: string[]; wo
   const firm = found.filter(isOrder);
   const told = new Set(firm.map(thingOf));
   // 「他講話超小聲，把第四段他的聲音調大」：說了是哪一段，就不用猜整支。
-  const said = (order: Order) => told.has(thingOf(order)) || (order.do === "shorten" && firm.some((other) => other.do === "again")) || (ON_ONE_CLIP.includes(order.do) && firm.some((other) => other.do === order.do));
+  // 「換一首，不要這麼吵」：沒說感覺的那句不算說過，合起來才是要換安靜一點的。
+  const said = (order: Order) => (order.do === "song" && order.mood ? firm.some((other) => other.do === "song" && other.mood) : told.has(thingOf(order))) || (order.do === "shorten" && firm.some((other) => other.do === "again")) || (ON_ONE_CLIP.includes(order.do) && firm.some((other) => other.do === order.do));
   // 節奏（多久換一個畫面）由剪輯風格決定，要重新剪才看得出來。
   const recut = found.flatMap(ordersOf).some((order) => order.do === "shorten" || order.do === "again");
   const all = found.map((item): Found => (!isPace(item) ? item : recut ? { guess: [{ do: "style", style: "cinema" }] } : SLOW_ALONE));
@@ -101,7 +107,7 @@ const listed = (raw: string) => simplify(raw).split("、").every((item) => LISTE
 /** 「標題：澎湖三天」「第二段：黑白」冒號前後是同一件事；「客人要求：」只是開場白。 */
 const LABEL = /(?:標題|片[頭尾]|開頭|結尾|結語|最後|前面|字|字幕|音樂|聲音|比例|尺寸|風格|濾鏡|轉場|速度|長度|顏色|色調)(?:上面?)?(?:就|要|請)?(?:是|寫著?|為|叫做?|用|打|[改換]成|要)?$/;
 /** 「換一個」：前面在說音樂、轉場就是換那個，沒有就是換一版。 */
-const ANOTHER_ONE = /^換(?:一?個|別的)(?:看看|好了|吧)*$/;
+const ANOTHER_ONE = /^換(?:一?[個條]|別的)(?:看看|好了|吧)*$/;
 const MARK = /[\ue000-\uf8ff]/g;
 
 /** 一件事講不到這麼長；也讓很長的一句話不用算太久。 */
@@ -109,9 +115,14 @@ const LONGEST_PART = 40;
 const OTHERS = /^[把將]?(?:其[他它]|剩下)的?(?:幾?段)?/;
 /** 講錯了只重說數字：「留最後三十秒，等一下，四十秒好了」換掉的是上一句的三十秒。 */
 const VALUES = [`${ANY_NUMBER}(?:分鐘?(?:半|${ANY_NUMBER}秒)?|秒鐘?)`, `${ANY_NUMBER}倍`, `第?${ANY_NUMBER}${PIECE}(?!字)`];
+/** 正在說要放哪一首。「換一首，溫馨一點的」「這首太嗨了，換慢一點的」：接著說的感覺是音樂的，不是影片的。 */
+const NEXT_SONG = "換一首音樂";
+/** 「這首是去年用的，太慢了」：說的是現在這首，不是影片。 */
+const THIS_SONG = "這首音樂";
 /** 說到這些，下一句沒再說一次主題時還是在講它。「那個字有夠小」說的是字幕，「畫面切過去好硬」說的是轉場。 */
 const subjectIn = (raw: string) => (/[擋遮][到住]/.test(raw) ? null
-  : raw.match(/字幕|標題|音樂|聲音|轉場|濾鏡|節奏/)?.[0] ?? (JOINT.test(raw) ? "轉場" : /(?:^|[^名數打文幾])字(?!卡|體)/.test(raw) ? "字幕" : raw.match(PERSON)?.[0] ?? null));
+  : /[這那][首條]/.test(raw) ? THIS_SONG : raw.match(/字幕|標題|音樂|聲音|轉場|濾鏡|節奏/)?.[0] ?? (JOINT.test(raw) ? "轉場" : /(?:^|[^名數打文幾])字(?!卡|體)/.test(raw) ? "字幕" : raw.match(PERSON)?.[0] ?? null));
+const ABOUT_FILM = /[做剪弄拍套]|風|版|影片|畫面|整[支個體]/;
 /** 剛說完是哪一段（「第五段是下雪的合歡山，色調冷一點」），接著說的這些還是那一段的。 */
 const OF_CLIP = /^(?:畫面|[顏配]色|色調|聲音|原音|濾鏡|速度)/;
 
@@ -151,6 +162,10 @@ const ON_THAT_CLIP: ReadonlyArray<Order["do"]> = ["brighten", "steady"];
 const FIX_IT = /^(?:處理|調整?|修|救|弄|改|排|對準|想辦法)(?:一下|看看|一[調修弄改]|一點|好)*$/;
 /** 「我講錯話的地方在一分十秒那邊，幫我剪掉」：前面只能回一句說明，這句說的還是那件事。 */
 const CUT_IT = /^(?:[剪刪拿去關]掉|不要)[了吧啦]*$/;
+/** 「字幕刪掉，啊，不對，不要刪」中間的「啊」不是一句話。 */
+const SIGH = /^[啊阿喔哦噢嗯呃欸唉哎蛤齁]+$/;
+/** 「小聲一點，不要蓋過我講話的聲音」：前面那句沒說是什麼，說的是音樂。 */
+const DROWNING = /[蓋壓][過住].*(?:[講說唸念]|聲)/;
 const onlyTold = (found: readonly Found[]) => found.length > 0 && found.every((item) => typeof item === "string");
 
 /** 使用者說的話 → 要做哪幾件事。film 用來算「最後一段」「最後 5 秒」，並擋掉不存在的時間。 */
@@ -161,8 +176,8 @@ export function hear(sentence: string, film: FilmFacts): Heard {
     if (OPTIONS.has(inside.trim()) && !/[加寫打放題字]|開頭|最後|前面/.test(sentence.slice(Math.max(0, at - 6), at))) return inside;
     return String.fromCharCode(0xe000 + quotes.push(inside.trim()) - 1);
   }))
-    // 「最後再加上…」的「再」不是在講下一件事；「顏色不對」不是在改口。
-    .replace(/(最後|結尾|片尾|開頭|前面)再(?=[加放寫補打])/g, "$1").replace(NOT_THIS, "$1").replace(/([色調線面音覺序例奏])(有點|好像|都)?不太?對/g, "$1怪怪的");
+    // 「最後再加上…」「不用再配樂」「我晚點再放」的「再」不是在講下一件事；「顏色不對」不是在改口。
+    .replace(/(最後|結尾|片尾|開頭|前面|[要用會必想能別]|需要|晚點|待會)再(?=[把幫加放換套用剪刪調拿配補寫打](?!一[次版個支遍]))/g, "$1").replace(NOT_THIS, "$1").replace(/([色調線面音覺序例奏])(有點|好像|都)?不太?對/g, "$1怪怪的");
   const quoteAt = (mark: string) => quotes[mark.charCodeAt(0) - 0xe000] ?? "";
   const plain = (raw: string) => raw.replace(MARK, (mark) => `「${quoteAt(mark)}」`).trim().replace(/、$/, "");
   const clauseOf = (raw: string): Clause => {
@@ -180,10 +195,13 @@ export function hear(sentence: string, film: FilmFacts): Heard {
     const title = subject === "標題" ? listen(subject + raw) : null;
     const aboutTitle = title?.some(isOrder) ? null : title;
     if (aboutTitle && /^字(?!幕)/.test(simplify(raw))) return aboutTitle;
+    // 「音樂換成輕快的，節奏快一點」：說的是那首歌，不是要把影片剪短。
+    if (subject === NEXT_SONG && /^節奏/.test(simplify(raw))) return listen(subject + raw);
     let found = listen(raw);
     let text = raw;
     // 「音樂太大聲，小聲一點」說的還是音樂，不是影片的聲音；「節奏太快，慢一點」說的還是節奏，不是整支放慢。
-    const still = (order: Order) => !("clip" in order) && (order.do === "sound" ? order.change !== "mute" && /音樂|配樂|bgm/i.test(subject) : order.do === "speed" && subject === "節奏");
+    const still = (order: Order) => !("clip" in order) && (order.do === "sound" ? order.change !== "mute" && subject.includes("音樂")
+      : (order.do === "speed" && (subject === "節奏" || subject === THIS_SONG)) || (subject === NEXT_SONG && ["speed", "style", "filter", "again"].includes(order.do) && !ABOUT_FILM.test(raw)));
     const same = !HAS_TOPIC.test(raw) && found?.length === 1 && found.flatMap(ordersOf).some(still);
     // 「段落中間，要那種慢慢暗掉的」：說的是轉場，不是畫面太暗。
     const joint = subject === "轉場" && Boolean(found?.length) && found!.every(isGuess);
@@ -195,6 +213,10 @@ export function hear(sentence: string, film: FilmFacts): Heard {
         if (there?.some((item) => ordersOf(item).some((order) => ON_THE_LIST.includes(order.do)))) return there;
       }
       if (told?.some(asksBack) || (!found && !told)) return null;
+      // 「音樂不要了，我只要留我自己…」：接上「音樂」才變成要放自己的歌的，不算聽懂。
+      if (!found && subject !== NEXT_SONG && told!.length > 0 && told!.every((item) => typeof item === "string" && aboutSong(item)) && !/[換改選挑找加放配用首歌唱]/.test(raw)) return null;
+      // 「換一首」後面隨便接什麼都還聽得出「換一首」：有多說感覺、大小聲、哪個歌手的才算聽懂。
+      if (!found && subject === NEXT_SONG && !ANOTHER_ONE.test(simplify(raw)) && !told!.some((item) => (typeof item === "string" ? !DOES.test(raw) : ordersOf(item).some((order) => order.do !== "song" || order.mood)))) return null;
       if (!found || told?.some((item) => isPace(item) || ordersOf(item).length)) [found, text] = [told!, subject + raw];
       if (same) return found;
     }
@@ -231,7 +253,7 @@ export function hear(sentence: string, film: FilmFacts): Heard {
     const orders = found?.flatMap(ordersOf) ?? [];
     const gone = orders.some((order) => !ON_ONE_CLIP.includes(order.do));
     return {
-      subject: subjectIn(raw) ?? subject,
+      subject: found?.some(aboutSong) ? NEXT_SONG : subjectIn(raw) ?? (subject === NEXT_SONG ? "音樂" : subject),
       clip: gone ? "" : clips ? `第${clips.join("、")}段` : HAS_TOPIC.test(raw) ? "" : clip || pointedAt(raw),
       // 「第三段不要動，畫面調亮」：聽懂了、不用做什麼，後面說的就是整支。
       stuck: !orders.length && found?.length !== 0,
@@ -319,7 +341,8 @@ export function hear(sentence: string, film: FilmFacts): Heard {
       said.splice(at);
       const clips = clipsIn(simplify(before.raw), film).at(-1);
       raw = raw.slice(back.length);
-      carry = { ...before.before, clip: clips ? `第${clips.join("、")}段` : before.before.clip };
+      // 「音樂拿掉，不對，不要拿掉，小聲一點就好」：做的事收回了，說的還是音樂。
+      carry = { ...before.before, subject: subjectIn(before.raw) ?? before.before.subject, clip: clips ? `第${clips.join("、")}段` : before.before.clip };
       mistaken = false;
     }
     // 「留最後三十秒，等一下，四十秒好了」：把上一句的數字換掉再聽一次。
@@ -335,10 +358,11 @@ export function hear(sentence: string, film: FilmFacts): Heard {
       mistaken = false;
       break;
     }
-    if (simplify(raw)) {
+    if (simplify(raw) && !SIGH.test(simplify(raw))) {
       const half = separator !== undefined && listed(raw);
       if (half) waiting = tookBack ? "" : `${raw}、`;
       else {
+        if (DROWNING.test(raw) && said.at(-1)?.found.flatMap(ordersOf).some((order) => order.do === "sound") && !HAS_TOPIC.test(said.at(-1)!.raw)) said.pop();
         const last = said.at(-1);
         // 「音樂太吵，唉，麻煩改一下」：前面說過怎麼了，這句沒有多說什麼。
         if (FIX_IT.test(simplify(raw)) && said.some((item) => item.found.length)) continue;
@@ -421,6 +445,7 @@ export function orderText(order: Order): string {
     case "word_by_word": return order.on ? "字幕講到哪個字就變色" : "關掉字幕逐字變色";
     case "remove_captions": return "刪掉全部字幕";
     case "music": return `背景音樂${nameOf(MUSIC_CHANGES, order.change)}`;
+    case "song": return `背景音樂：放一首內建的${order.mood ? `（${nameOf(ORDER_MOODS, order.mood)}）` : ""}`;
     case "sound": return `${order.clip ? `第 ${order.clip} 段` : "影片"}原本的聲音${nameOf(SOUND_CHANGES, order.change)}`;
   }
 }

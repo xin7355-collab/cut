@@ -1,6 +1,7 @@
 import { bundledSoundUri, newMediaAsset, newTimelineClip, SOUND_EFFECT_ROLE, usableFrames, type AssetView, type ProjectView, type TrackView } from "@cut/project-adapter";
 import type { AssetInput, ClipInput, EditCommand } from "@cut/editor-core";
 import { mainEnd, mainVideoTrack } from "./plan";
+import { songById } from "./songs";
 import { hitOf, soundEffect, type SoundEffect } from "./sounds";
 import { joints } from "./transitions";
 
@@ -118,8 +119,8 @@ export function planSound(view: ProjectView, sound: SoundEffect, options: { time
   return plan;
 }
 
-/** 時間軸上用到的內建聲音：素材 id → 哪一個。打開專案時照這份從網站抓檔案（bundledSounds.ts）。 */
+/** 時間軸上用到的內建聲音（音效、配樂）：素材 id → 哪一個。打開專案時照這份從網站抓檔案（bundledSounds.ts）。 */
 export function bundledAssets(view: ProjectView): Array<{ assetId: string; sound: string }> {
   const used = new Set(view.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
-  return view.assets.flatMap((asset) => (used.has(asset.id) && soundEffect(asset.bundled) ? [{ assetId: asset.id, sound: asset.bundled! }] : []));
+  return view.assets.flatMap(({ id, bundled }) => (used.has(id) && (soundEffect(bundled) ?? songById(bundled)) ? [{ assetId: id, sound: bundled! }] : []));
 }

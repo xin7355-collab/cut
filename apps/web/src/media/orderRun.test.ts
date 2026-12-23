@@ -3,6 +3,7 @@ import type { Order } from "@cut/director-protocol";
 import { BACKGROUND_MUSIC_ROLE, NARRATION_ROLE, SOUND_EFFECT_ROLE, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import type { EditCommand } from "@cut/editor-core";
 import { makeShort } from "./autoShort";
+import { musicOf } from "./beatCuts";
 import { filterOf } from "./color";
 import { EDIT_STYLES } from "./editStyles";
 import type { Sighting } from "./follow";
@@ -298,6 +299,91 @@ describe("換一版、比現在長", () => {
   });
 });
 
+describe("配樂換成內建的", () => {
+  const songs = (doc: JsonObject) => {
+    const view = viewOf(doc);
+    return musicOf(view).map(({ bundled, clipId, segments }) => ({ bundled, start: segments[0]!.start, volume: view.tracks.flatMap(({ clips }) => clips).find(({ id }) => id === clipId)!.volume }));
+  };
+  const song = (mood?: Extract<Order, { do: "song" }>["mood"]): Order => ({ do: "song", ...(mood ? { mood } : {}) });
+
+  it("還沒有音樂：放上那種感覺的，從頭放；有人講話就小聲一點", async () => {
+    const silent = await run(movie([20]), [song("epic")]);
+    expect(silent).toMatchObject({ done: ["配樂放上「交響樂終章」（有氣勢）"], notes: [] });
+    expect(songs(silent.doc)).toEqual([{ bundled: "orchestral-ending", start: 0, volume: 0.6 }]);
+    const talking = edit(movie([20]), ...say([0, 3, "第一句"], [3, 6, "第二句"], [7, 10, "第三句"], [11, 14, "第四句"], [15, 18, "第五句"]));
+    expect(songs((await run(talking, [song()])).doc)).toEqual([{ bundled: "casual-afternoon", start: 0, volume: 0.3 }]);
+  });
+
+  it("已經有音樂：換掉，開始的地方、大小聲照原本的；一直說「換一首」每次都不一樣", async () => {
+    let doc = edit(movie([40]), ...soundCommands(movie([40]), "song", 4, 30, { role: BACKGROUND_MUSIC_ROLE, volume: 0.4 }));
+    const heard = new Set<string | null>();
+    // 同一組工具用到底：假的編號才會一直往下數，不會每說一次又從 1 開始。
+    const tools = toolsFor(doc);
+    for (let turn = 0; turn < 4; turn += 1) {
+      const next = await run(doc, [song()], { tools });
+      expect(next.done).toEqual([expect.stringMatching(/^配樂換成「/)]);
+      [doc] = [next.doc];
+      expect(songs(doc)).toMatchObject([{ start: 4, volume: 0.4 }]);
+      heard.add(songs(doc)[0]!.bundled);
+    }
+    expect(heard.size).toBe(4);
+  });
+
+  it("好幾首音樂：全部換成一首，說清楚；連大小聲一起說也照做", async () => {
+    const base = movie([40]);
+    const doc = edit(base, ...soundCommands(base, "one", 0, 10, { role: BACKGROUND_MUSIC_ROLE, volume: 0.3 }), ...soundCommands(base, "two", 12, 10, { role: BACKGROUND_MUSIC_ROLE, volume: 0.3 }));
+    const { doc: result, notes, done } = await run(doc, [song("happy"), { do: "music", change: "louder" }]);
+    expect(notes).toEqual(["原本的 2 首音樂都換掉了。"]);
+    expect(done).toHaveLength(2);
+    expect(songs(result)).toMatchObject([{ bundled: "happy-adventure", start: 0 }]);
+    expect(songs(result)[0]!.volume).toBeGreaterThan(0.3);
+    // 本來沒有音樂：「加一首輕快的音樂，小聲一點」調的是剛放上去的那一首。
+    const fresh = await run(movie([20]), [song("happy"), { do: "music", change: "softer" }]);
+    expect(fresh).toMatchObject({ done: [expect.stringContaining("快樂冒險"), expect.any(String)], notes: [] });
+    expect(songs(fresh.doc)[0]!.volume).toBeLessThan(0.6);
+  });
+
+  it("只動背景音樂：電腦版放的、不知道是不是音樂的聲音留著", async () => {
+    const base = movie([20]);
+    const doc = edit(base, ...soundCommands(base, "wind", 0, 8), ...soundCommands(base, "old", 0, 8, { role: BACKGROUND_MUSIC_ROLE, track: "audio-music" }));
+    const names = (result: JsonObject) => {
+      const { assetById, tracks } = viewOf(result);
+      return tracks.filter(({ kind }) => kind === "audio").flatMap(({ clips }) => clips).map(({ assetId }) => assetById.get(assetId)!.name).sort();
+    };
+    expect(names((await run(doc, [song("energetic")])).doc)).toEqual(["wind.mp3", "配樂：節拍的力量"]);
+    expect(names((await run(doc, [{ do: "music", change: "remove" }])).doc)).toEqual(["wind.mp3"]);
+  });
+
+  it("那種感覺只有正在放的這首、下載不了：說明原因，音樂不動，其他照做", async () => {
+    const doc = (await run(movie([20]), [song("epic")])).doc;
+    await refused(doc, song("epic"), "內建的「有氣勢」只有現在這一首");
+    const offline = await run(doc, [song("happy"), { do: "filter", filter: "mono" }], { tools: toolsFor(doc, {}, { song: async () => Promise.reject(new Error("連不上網路，抓不到配樂。")) }) });
+    expect(offline.done).toEqual(["整支用「黑白」濾鏡"]);
+    expect(offline.notes).toEqual([expect.stringContaining("連不上網路，抓不到配樂。")]);
+    expect(songs(offline.doc)).toMatchObject([{ bundled: "orchestral-ending" }]);
+  });
+
+  it("一起說要剪短、換一版：剪好的那支用新的這首；沒說要換就留著現在這首", async () => {
+    const before = movie([40, 40]);
+    const measured: (string | null)[] = [];
+    const tools = toolsFor(before, {}, { beats: async ({ bundled }) => { measured.push(bundled); return null; } });
+    const first = await run(before, [{ do: "shorten", seconds: 15 }, song("warm")], { tools });
+    expect(mainEnd(viewOf(first.doc))).toBeCloseTo(15, 6);
+    expect(songs(first.doc)).toMatchObject([{ bundled: "a-place-i-call-home", start: 0 }]);
+    // 換畫面要對的是新的這一首。
+    expect(measured).toEqual(["a-place-i-call-home"]);
+    const options = { history: { before, takes: [first.doc] } };
+    expect(songs((await run(first.doc, [{ do: "again" }], { options, tools })).doc)).toMatchObject([{ bundled: "a-place-i-call-home" }]);
+    expect(songs((await run(first.doc, [{ do: "again" }, song("tense")], { options, tools })).doc)).toMatchObject([{ bundled: "now-thats-automation", start: 0 }]);
+    // 畫面從剪之前的重挑，「換一首」是從現在在放的那首換，大小聲也照現在的：剪之前的影片裡還沒有音樂。
+    const louder = await run(first.doc, [{ do: "music", change: "louder" }]);
+    const now = songs(louder.doc)[0]!;
+    const next = songs((await run(louder.doc, [{ do: "again" }, song()], { options, tools })).doc);
+    expect(next).toMatchObject([{ bundled: "summer-memories", start: 0, volume: now.volume }]);
+    expect(now.volume).toBeGreaterThan(0.6);
+  });
+});
+
 describe("做之前就說做不到", () => {
   const scene = { view: viewOf(movie([4, 6])), history: null };
   it.each<[Order, string]>([
@@ -325,6 +411,7 @@ const EVERY: Readonly<Record<Order["do"], Order>> = {
   filter: { do: "filter", filter: "mono" }, transitions: { do: "transitions", transition: "cut.blur" }, speed: { do: "speed", rate: 2 }, slow_zoom: { do: "slow_zoom", move: "in" },
   title: { do: "title", text: "標題" }, ending: { do: "ending", text: "再見" }, caption_size: { do: "caption_size", change: "smaller" }, caption_place: { do: "caption_place", place: "middle" },
   caption_color: { do: "caption_color", color: "red" }, word_by_word: { do: "word_by_word", on: true }, music: { do: "music", change: "softer" }, sound: { do: "sound", change: "mute" },
+  song: { do: "song", mood: "happy" },
 };
 
 describe("清單上的每一種動作都真的有做", () => {

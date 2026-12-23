@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_MUSIC_ROLE, buildView, NARRATION_ROLE, parseEditkinText, serializeEditkin, validateEditable, type JsonObject } from "@cut/project-adapter";
 import { applyEdit } from "@cut/editor-core";
-import { musicSummary, planMusic, type MusicOptions, type MusicPlan } from "./addMusic";
+import { musicSummary, planMusic, type MusicOptions, type MusicPlan, type PickedMusic } from "./addMusic";
 import type { MediaInfo } from "./library";
-import { edit, movie, soundCommands } from "./testing";
+import { songById, songToAdd } from "./songs";
+import { edit, fakeSong, movie, soundCommands } from "./testing";
 
 const song = (duration: number, name = "song.m4a", patch: Partial<MediaInfo> = {}) => ({
   name,
@@ -15,12 +16,12 @@ function ids(prefix = "t") {
   return () => `${prefix}${++next}`;
 }
 
-function plan(doc: JsonObject, picked: ReturnType<typeof song>, options: Partial<MusicOptions> = {}): MusicPlan & { ok: true } {
+function plan(doc: JsonObject, picked: PickedMusic, options: Partial<MusicOptions> = {}): MusicPlan & { ok: true } {
   const result = planMusic(buildView(doc), picked, { start: 0, volume: 0.3, loop: true, newId: ids(), ...options });
   if (!result.ok) throw new Error(result.error);
   return result;
 }
-const added = (doc: JsonObject, picked: ReturnType<typeof song>, options: Partial<MusicOptions> = {}) => applyEdit(doc, plan(doc, picked, options).command).doc;
+const added = (doc: JsonObject, picked: PickedMusic, options: Partial<MusicOptions> = {}) => applyEdit(doc, plan(doc, picked, options).command).doc;
 const refused = (doc: JsonObject, picked: ReturnType<typeof song>, options: Partial<MusicOptions> = {}) => planMusic(buildView(doc), picked, { start: 0, volume: 0.3, loop: true, ...options });
 
 /** 聲音軌上的片段：[軌道, 素材名稱, 開始, 結束]。 */
@@ -113,5 +114,43 @@ describe("planMusic（加背景音樂）", () => {
     const old = added(base, song(60, "old.m4a"));
     const locked = { ...old, tracks: (old.tracks as JsonObject[]).map((track) => (track.id === "audio-main" ? { ...track, locked: true } : track)) };
     expect(refused(locked, song(60, "new.m4a"))).toMatchObject({ ok: false, error: expect.stringContaining("鎖定") });
+  });
+});
+
+describe("內建的配樂", () => {
+  const builtIn = (id: string) => songToAdd(songById(id)!, fakeSong(id).info);
+  /** 聲音軌上的每一段：[從時間軸第幾秒, 到第幾秒, 從音樂的第幾秒開始]。 */
+  const pieces = (doc: JsonObject) => buildView(doc).tracks.filter((track) => track.kind === "audio").flatMap((track) => track.clips)
+    .map((clip) => [clip.start, clip.end, clip.sourceStart].map((value) => Number(value.toFixed(2)))).sort((a, b) => a[0]! - b[0]!);
+
+  it("跳過開頭的前奏；影片比較長就接回同一個地方，檔案後面多的不會放出來；記成網站上的檔案", () => {
+    const next = added(movie([60, 60]), builtIn("casual-afternoon"));
+    // 用第 16～81.2 秒；剩最後 1.2 秒時從第 16 秒再疊上去，剛好是第 64 秒（八個四小節）。
+    expect(pieces(next)).toEqual([[0, 65.2, 16], [64, 120, 16]]);
+    const view = buildView(next);
+    expect(view.assets.at(-1)).toMatchObject({ name: "配樂：悠閒的午後", bundled: "casual-afternoon", role: BACKGROUND_MUSIC_ROLE });
+    expect(validateEditable(next).filter((issue) => issue.level === "error")).toEqual([]);
+  });
+
+  it("換來換去：同一首只有一筆素材；換成別首，原本的拿掉", () => {
+    let doc = movie([20]);
+    for (const [turn, id] of ["happy-adventure", "techno-drive", "happy-adventure"].entries()) doc = added(doc, builtIn(id), { newId: ids(`turn${turn}-`) });
+    const view = buildView(doc);
+    expect(view.assets.map(({ bundled }) => bundled).filter(Boolean)).toEqual(["happy-adventure", "techno-drive"]);
+    expect(view.tracks.flatMap(({ clips }) => clips).filter(({ assetId }) => view.assetById.get(assetId)!.bundled).map(({ assetId }) => view.assetById.get(assetId)!.name)).toEqual(["配樂：快樂冒險"]);
+  });
+
+  it("專案裡記的長度比現在的清單短（以前的版本加的）：照專案那一筆，不會放超過、專案打不開", () => {
+    const happy = builtIn("happy-adventure");
+    const old = added(movie([60]), { ...happy, info: { ...happy.info, duration: 20 } });
+    const next = added(old, happy, { newId: ids("again") });
+    expect(pieces(next)[0]).toEqual([0, 20, 0]);
+    expect(validateEditable(next).filter((issue) => issue.level === "error")).toEqual([]);
+  });
+
+  it("從播放頭開始：從那裡接手，不是疊在一起", () => {
+    const doc = added(movie([20]), builtIn("happy-adventure"));
+    const next = added(doc, builtIn("orchestral-ending"), { start: 12, newId: ids("n") });
+    expect(pieces(next)).toEqual([[0, 12, 0], [12, 20, 60.4]]);
   });
 });

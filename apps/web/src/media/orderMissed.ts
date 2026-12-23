@@ -1,6 +1,6 @@
 import type { Order } from "@cut/director-protocol";
 import { secondsIn, spansIn, timed } from "./orderPlaces";
-import { ordersOf, type Found } from "./orderRules";
+import { MUSIC_SPAN, ordersOf, type Found } from "./orderRules";
 
 /**
  * 有沒有話沒聽到：句子裡提到的東西（幾秒、幾倍、聲音、顏色…）都要有一件事在做它。
@@ -13,14 +13,15 @@ const removes = (order: Order) =>
   || ("transition" in order && order.transition === "none") || ("filter" in order && order.filter === "none") || ("move" in order && order.move === "none") || ("on" in order && !order.on);
 
 const MENTIONS: ReadonlyArray<readonly [RegExp, (order: Order) => boolean]> = [
-  [/音樂|配樂|bgm|伴奏/i, does("music", "sound")],
-  [/聲|音量|收音|原音|靜音/, does("sound", "music", "remove_silence")],
+  [/音樂|配樂|bgm|伴奏/i, does("music", "song", "sound")],
+  [/聲(?!的?音樂)|音量|收音|原音|靜音/, does("sound", "music", "remove_silence")],
   [/字幕|字(?=[要小大太放往在用改變會跳])|[白黃橘橙紅粉紫藍綠黑]色的?字|大大的字/, does("caption_size", "caption_place", "caption_color", "word_by_word", "remove_captions", "title", "ending")],
   [/標題/, does("title", "ending")],
   [/轉場|過場/, does("transitions")],
   [/濾鏡|[顏配]色|色調|黑白|復古|鮮[豔艷]/, does("filter", "brighten", "caption_color", "word_by_word")],
   [/倍/, does("speed", "caption_size")],
-  [/[快慢]一?點|加速|放慢|快轉|慢動作/, does("speed", "style", "shorten", "slow_zoom")],
+  // 「音樂輕快一點」說的不是影片快慢。
+  [/[快慢]一?點|加速|放慢|快轉|慢動作/, does("speed", "style", "shorten", "slow_zoom", "song")],
   [/亮一?點|調亮|太暗/, does("brighten", "filter", "remove_bad")],
   [/手震|防抖|[太很好]晃|穩/, does("steady", "remove_bad")],
   [/直式|橫式|[直橫]的|比例|正方形/, does("format")],
@@ -35,14 +36,15 @@ const MENTIONS: ReadonlyArray<readonly [RegExp, (order: Order) => boolean]> = [
 export function missedIn(text: string, found: readonly Found[], seconds: number): number {
   const orders = found.flatMap(ordersOf);
   if (found.some((item) => typeof item === "string")) {
-    if (orders.length) return 0;
+    // 「最後十秒音樂拿掉」：已經說了音樂不分段。
+    if (orders.length || found.includes(MUSIC_SPAN)) return 0;
     // 「整體亮一點，暖一點，音樂輕快一點」整句只回了一句音樂的說明：別的事也要說沒做到。
     if (MENTIONS.filter(([mention]) => mention.test(text)).length > 2) return 1;
     return !/段/.test(text) && spansIn(timed(text, seconds), seconds).length > 0 && /[剪刪拿去丟砍切]掉/.test(text) ? 1 : 0;
   }
   if (!orders.length) return 0;
-  // 標題、片尾的字裡面什麼都可能有。
-  const said = orders.reduce((left, order) => ("text" in order ? left.replace(order.text.replace(/\s/g, ""), "") : left), text);
+  // 標題、片尾的字裡面什麼都可能有；「換成溫柔的鋼琴聲」「背景聲不搭，換一首」說的是音樂，不是影片原本的聲音。
+  const said = orders.reduce((left, order) => ("text" in order ? left.replace(order.text.replace(/\s/g, ""), "") : order.do === "song" ? left.replace(/(?:琴|笛|鼓|吉他|歌|背景)聲/g, "") : left), text);
   const timing = secondsIn(timed(said, seconds)).length > 0 && !orders.some(does("shorten", "cut"));
   return MENTIONS.filter(([mention, covers]) => mention.test(said) && !orders.some(covers)).length + (timing ? 1 : 0);
 }

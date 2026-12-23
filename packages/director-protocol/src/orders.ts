@@ -28,6 +28,10 @@ export const ZOOM_MOVES = { in: "慢慢推近", out: "慢慢拉遠", none: "不�
 export const CAPTION_SIZES = { bigger: "放大", smaller: "縮小" } as const;
 export const CAPTION_PLACES = { top: "放上面", middle: "放中間", bottom: "放下面", higher: "往上一點", lower: "往下一點" } as const;
 export const MUSIC_CHANGES = { louder: "大聲一點", softer: "小聲一點", remove: "拿掉" } as const;
+/** 內建的配樂是哪種感覺（歌在 apps/web 的 songs.ts，每一種至少一首）。 */
+export const ORDER_MOODS = {
+  happy: "輕快", relaxed: "悠閒", warm: "溫馨", tender: "抒情", energetic: "動感", epic: "有氣勢", dreamy: "夢幻", tense: "懸疑", japanese: "日式",
+} as const;
 export const SOUND_CHANGES = { louder: "大聲一點", softer: "小聲一點", mute: "關掉" } as const;
 
 export const ORDER_SECONDS = { min: 5, max: 600 } as const;
@@ -62,6 +66,8 @@ export type Order =
   | { do: "caption_color"; color: keyof typeof ORDER_COLORS }
   | { do: "word_by_word"; on: boolean }
   | { do: "music"; change: keyof typeof MUSIC_CHANGES }
+  /** 放一首內建的配樂，原本的換掉。沒寫 mood 是哪一首都可以。 */
+  | { do: "song"; mood?: keyof typeof ORDER_MOODS }
   | { do: "sound"; change: keyof typeof SOUND_CHANGES; clip?: number };
 
 /** 這支影片現在的樣子：AI 才知道「最後一段」是第幾段、有沒有音樂可以調。不含檔名、字幕內容。 */
@@ -130,6 +136,7 @@ const KINDS: Record<Order["do"], Kind> = {
   word_by_word: { fields: { on: flag }, example: '{"do":"word_by_word","on":true}', means: "字幕講到哪個字就變色（false 是關掉）" },
   remove_captions: { fields: {}, example: '{"do":"remove_captions"}', means: "刪掉全部字幕" },
   music: { fields: { change: oneOf(MUSIC_CHANGES) }, example: '{"do":"music","change":"softer"}', means: `背景音樂：${choices(MUSIC_CHANGES)}` },
+  song: { fields: { "mood?": oneOf(ORDER_MOODS) }, example: '{"do":"song","mood":"happy"}', means: `加背景音樂，或換一首；沒說哪種感覺就不要寫 "mood"。只有這幾種內建的，指定歌名、歌手的做不到。${choices(ORDER_MOODS)}` },
   sound: { fields: { change: oneOf(SOUND_CHANGES), "clip?": clipNumber }, example: '{"do":"sound","change":"louder"}', means: `影片原本的聲音（人講話、現場聲），只改某一段時加上 "clip":第幾段。${choices(SOUND_CHANGES)}` },
 };
 

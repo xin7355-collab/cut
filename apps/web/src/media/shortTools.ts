@@ -5,6 +5,7 @@ import type { ShortTools } from "./autoShort";
 import { watchForBadTakes } from "./badTakesScan";
 import { usedRange } from "./beatCuts";
 import { measureBeats } from "./beatMeter";
+import { bundledSound } from "./bundledSounds";
 import { planParts, type Line } from "./director";
 import { askDirector } from "./directorService";
 import { scanPeople } from "./followScan";
@@ -74,6 +75,13 @@ export function shortTools({ media, signal, settings, onStage }: ShortToolOption
     return answered.answer;
   };
 
+  /** 內建的配樂。按了取消就不等了：下載停不下來，讓它在背景自己收完，下次要用就有。 */
+  const download = (id: string) => new Promise<LinkedMedia>((resolve, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    bundledSound(id).then(resolve, reject);
+  });
+
   return {
     media,
     measure: measureText,
@@ -81,8 +89,12 @@ export function shortTools({ media, signal, settings, onStage }: ShortToolOption
     signal,
     watch: (clips, skim) => watchForBadTakes(clips, media, { signal, onProgress: progress("一格一格看畫面", listened, WATCHED) }, skim),
     listen,
+    song: (id) => {
+      progress("下載配樂", 0, 0);
+      return download(id);
+    },
     beats: async (song) => {
-      const linked = media.get(song.assetId);
+      const linked = media.get(song.assetId) ?? (song.bundled ? await download(song.bundled) : undefined);
       if (!linked) throw new Error("音樂檔還沒連結，到「專案」選擇它");
       return measureBeats(linked, usedRange(song), { signal, onProgress: progress("找音樂的拍子", WATCHED, BEATS_FOUND) });
     },

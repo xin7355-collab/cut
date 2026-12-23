@@ -217,7 +217,7 @@ export function EditOrders({ controller, view, prefs, onPrefs, onReview, onDone 
       ) : null}
       {(unknown.length && notReady) || asking.kind === "error" ? <AiServiceSettings settings={settings} onSaved={setSettings} /> : null}
       <Help summary="它聽得懂哪些？">
-        <p>聽得懂剪多長、刪哪一段、拍壞的、空白、比例、風格、濾鏡、轉場、速度、標題、字幕、音樂大小聲這類說法，在手機上就能判斷，不用上網。它會先列出要做什麼，按了才做。</p>
+        <p>聽得懂剪多長、刪哪一段、拍壞的、空白、比例、風格、濾鏡、轉場、速度、標題、字幕、換哪種音樂、大小聲這類說法，在手機上就能判斷，不用上網（換成還沒用過的內建配樂才要下載）。它會先列出要做什麼，按了才做。</p>
         <p>用講的沒有標點也可以；聽錯的話，在兩件事中間加個逗號就好。沒聽懂的會寫「沒照做」，聽起來只是在說明的也會列出來，不會偷偷跳過。</p>
         <p>「第 3 段」是時間軸上從左邊數的第 3 段，「整支 › 順序」也看得到。只改一段時，直接點那一段改最快。</p>
         <p>它看不懂畫面在演什麼、是誰，所以「留下有小孩笑的地方」做不到。</p>

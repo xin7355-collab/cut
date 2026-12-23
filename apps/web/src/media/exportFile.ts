@@ -10,6 +10,7 @@ import { ImageError } from "./image";
 import type { LinkedMedia } from "./library";
 import type { Size } from "./placement";
 import { AUDIO_BITRATE, type AudioSegment, type RenderPlan } from "./plan";
+import { UnreadableError } from "./unreadable";
 import { VisionError } from "./vision";
 
 /** 輸出影片（render.ts）和只輸出聲音（renderAudio.ts）共用的部分：寫檔、挑得出聲的片段、錯誤說明。 */
@@ -207,5 +208,10 @@ export function toUserError(error: unknown, interrupted: boolean, signal: AbortS
   if (name === "QuotaExceededError") return new RenderError("手機空間不夠放輸出的檔案：清出一些空間（或改用 720p）後再試一次。");
   if (interrupted) return new RenderError("輸出被中斷了：iPhone 切到別的 App 或鎖定螢幕時會停掉網頁的影片編碼。請留在這個畫面、不要鎖定螢幕，再輸出一次。");
   if (name === "NotReadableError" || name === "NotFoundError") return new RenderError("讀不到影片檔（手機可能清掉了暫存）：請到「專案」重新選擇影片後再輸出。");
+  if (error instanceof UnreadableError) {
+    return new RenderError(error.sound
+      ? `${message}。把那一段剪掉，或把它的聲音關掉，再輸出一次。`
+      : `${message}。到時間軸播到那裡看看：會停住，就是那一段壞了，剪掉再輸出；播得過去，就改用 720p 再試一次。`);
+  }
   return new RenderError(`輸出失敗：${message}。可以先改用 720p 再試一次；還是不行，請把這段訊息回報給開發者。`);
 }

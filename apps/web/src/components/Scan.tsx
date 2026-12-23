@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { useMedia, type LinkedMedia } from "../media/library";
+import { brokenPartHelp } from "../media/unreadable";
 import { VisionError } from "../media/vision";
 import { formatLeft, secondsLeft } from "../lib/format";
 import { startStep, type StepKind } from "../lib/stepGuard";
@@ -67,7 +68,7 @@ export function useScan(controller: SessionController, view: ProjectView) {
       if (!task.signal.aborted) await use(result);
     } catch (error) {
       if (!task.signal.aborted) {
-        toast(explain?.(error) ?? (error instanceof VisionError ? error.message : null) ?? `${what}時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`, "error");
+        toast(explain?.(error) ?? (error instanceof VisionError ? error.message : brokenPartHelp(error)) ?? `${what}時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`, "error");
       }
     } finally {
       doing = null;

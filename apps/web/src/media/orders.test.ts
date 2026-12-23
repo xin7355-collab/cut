@@ -47,7 +47,7 @@ describe("附件裡的例句", () => {
   });
 
   it("少東西或這裡做不了的，說要怎麼辦", () => {
-    expect(heard("音樂換成輕快的")).toEqual({ orders: [], hints: [expect.stringContaining("背景音樂") as string], unknown: [] });
+    expect(heard("音樂換成周杰倫的歌")).toEqual({ orders: [], hints: [expect.stringContaining("背景音樂") as string], unknown: [] });
     expect(heard("前面加上標題")).toEqual({ orders: [], hints: [expect.stringContaining("標題要寫什麼") as string], unknown: [] });
   });
 });
@@ -316,9 +316,9 @@ describe("容易聽錯的", () => {
 
   it("別的地方才有的功能說在哪裡；同一句裡做得到的照做", () => {
     for (const [text, place] of [
-      ["換背景音樂", "背景音樂"], ["把背景換成海邊", "去背"], ["英文字幕", "翻譯"], ["復原", "復原"], ["存起來", "匯出"], ["旁白大聲一點", "旁白"], ["剪成五段", "分割"], ["幫我想一個標題", "發文的標題"],
+      ["換成我自己的音樂", "背景音樂"], ["把背景換成海邊", "去背"], ["英文字幕", "翻譯"], ["復原", "復原"], ["存起來", "匯出"], ["旁白大聲一點", "旁白"], ["剪成五段", "分割"], ["幫我想一個標題", "發文的標題"],
       ["節奏跟著音樂", "卡點"], ["留下有小孩的畫面", "看不懂畫面"], ["去掉雜音", "人聲降噪"], ["最後定格", "速度"],
-      ["幫我配音樂", "背景音樂"], ["畫面填滿", "點那一段"], ["拉近一點", "慢慢推近"], ["片頭放店名", "標題要寫什麼"], ["只要小孩笑的地方", "看不懂畫面"], ["留下有笑的鏡頭", "看不懂畫面"], ["切蛋糕那幕放最前面", "看不懂畫面"], ["車牌碼一下", "打馬賽克"],
+      ["畫面填滿", "點那一段"], ["拉近一點", "慢慢推近"], ["片頭放店名", "標題要寫什麼"], ["只要小孩笑的地方", "看不懂畫面"], ["留下有笑的鏡頭", "看不懂畫面"], ["切蛋糕那幕放最前面", "看不懂畫面"], ["車牌碼一下", "打馬賽克"],
     ] as const) expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining(place) as string], unknown: [] });
     expect(heard("字幕換成白色字黑色底")).toEqual({ orders: [{ do: "caption_color", color: "white" }], hints: [expect.stringContaining("底色") as string], unknown: [] });
     expect(heard("找玩水的精彩畫面")).toEqual({ orders: [{ do: "shorten", seconds: 90 }], hints: [expect.stringContaining("看不懂畫面") as string], unknown: [] });
@@ -337,7 +337,7 @@ describe("容易聽錯的", () => {
     expect(heard("音樂小聲一點，跳舞給我看")).toEqual({ orders: [{ do: "music", change: "softer" }], hints: [], unknown: ["跳舞給我看"] });
     // 真的在講同一件事的還是接得起來。
     expect(heard("字幕放大、加粗")).toEqual({ orders: [{ do: "caption_size", change: "bigger" }], hints: [expect.stringContaining("粗體") as string], unknown: [] });
-    expect(heard("音樂小聲一點，換一首")).toEqual({ orders: [{ do: "music", change: "softer" }], hints: [expect.stringContaining("背景音樂") as string], unknown: [] });
+    expectOrders("音樂小聲一點，換一首", [{ do: "music", change: "softer" }, { do: "song" }]);
     // 只提到、沒說要怎樣：說可以怎麼說。
     for (const text of ["字幕怪怪的", "音樂怪怪的"]) expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining("要怎麼改") as string], unknown: [] });
   });
@@ -568,6 +568,92 @@ describe("改口、反悔", () => {
   });
 });
 
+describe("背景音樂", () => {
+  const song = (mood?: Extract<Order, { do: "song" }>["mood"]): Order => ({ do: "song", ...(mood ? { mood } : {}) });
+  const music = (change: Extract<Order, { do: "music" }>["change"]): Order => ({ do: "music", change });
+  const mute: Order = { do: "sound", change: "mute" };
+  const NONE = { music: false };
+  /** 只給說明，沒有要動專案。 */
+  const expectHint = (sentence: string, hint: string, film: Partial<FilmFacts> = {}) => expect(heard(sentence, film), sentence).toEqual({ orders: [], hints: [expect.stringContaining(hint) as string], unknown: [] });
+
+  it("要哪種感覺：換成那一種；沒說就換一首", () => {
+    for (const [text, mood] of [
+      ["音樂換成輕快的", "happy"], ["換成日本風的音樂", "japanese"], ["音樂嗨一點", "energetic"], ["背景音樂換成有氣勢的", "epic"], ["配樂改成鋼琴的", "tender"], ["音樂要緊張一點的", "tense"], ["我想要夢幻一點的音樂", "dreamy"], ["放溫馨的音樂", "warm"],
+      ["來點輕鬆的音樂", "relaxed"], ["幫我換成輕音樂就好", "relaxed"], ["換一首比較慢的", "relaxed"], ["幫我換成比較有節奏感的音樂", "energetic"], ["換一首歌", undefined], ["不要這首，換別的", undefined], ["換背景音樂", undefined], ["這歌好老喔感覺在逛市場換一首好聽的", undefined],
+    ] as const) expectOrders(text, [song(mood)]);
+    for (const [text, mood] of [["幫我配音樂", undefined], ["看起來很單調，幫我加點音樂吧", undefined], ["加一首輕快的背景音樂", "happy"], ["想要浪漫的鋼琴曲", "tender"], ["讀書vlog要配lofi那種chill的bgm", "relaxed"]] as const) expectOrders(text, [song(mood)], NONE);
+  });
+
+  it("嫌現在的音樂：換成相反的感覺；說了要換成怎樣就照說的", () => {
+    for (const [text, mood] of [
+      ["音樂好無聊", undefined], ["音樂跟畫面不搭", undefined], ["音樂不要這麼悲傷", "happy"], ["音樂太沉重了", "happy"], ["這音樂太嗨了", "relaxed"], ["聽起來好像在辦喪事 換一首", "happy"], ["這首歌太悲傷了，換開心一點的", "happy"], ["音樂太吵了，換一首安靜一點的", "relaxed"],
+      ["這首太慢了聽了都快睡著了我這個是賣衣服的要動感一點的", "energetic"], ["這條歌不好聽啦聽起來怪怪的，幫我換一條", undefined],
+    ] as const) expectOrders(text, [song(mood)]);
+    expectOrders("音樂不要太吵", [music("softer")]);
+    expectOrders("幫我換成溫柔一點的鋼琴聲然後小聲一點不要蓋過我唸信的聲音", [song("tender"), music("softer")]);
+  });
+
+  it("這首很好、我自己會配、現場就有音樂：不用做什麼", () => {
+    for (const text of ["這首很好聽 不要換", "這首很好啊 為什麼要換", "這首歌是我老公寫的，不要換掉", "這首是我阿公最愛的", "把音樂留著", "幫我換一首歌好了等一下不用換了我覺得這首其實還不錯"]) expectOrders(text, []);
+    for (const text of ["音樂我晚點再放", "配樂我會自己找", "不用配樂，現場有人唱歌", "現場就有音樂了，不要再放別的"]) expectOrders(text, [], NONE);
+    expectOrders("現場本來就有樂團演奏 不用再配樂 剪成兩分鐘就好", [{ do: "shorten", seconds: 120 }], NONE);
+  });
+
+  it("改口：說的還是音樂；「再」不會被當成下一件事", () => {
+    expectOrders("把音樂拿掉啊不對不要拿掉小聲一點就好", [music("softer")]);
+    expectOrders("音樂調大聲，不對，調小聲一點", [music("softer")]);
+    expectOrders("字幕刪掉，啊不對，不要刪，放大就好", [{ do: "caption_size", change: "bigger" }]);
+    expectOrders("轉場拿掉，等一下，不要拿掉，改成淡入淡出", [{ do: "transitions", transition: "luma_fade" }]);
+    // 拿掉又要換：後面說的才算。
+    expectOrders("原本的音樂拿掉，加一首輕快的", [song("happy")]);
+    expectOrders("換一首輕快的，算了音樂拿掉", [music("remove")]);
+    // 後面那句沒說感覺：要的還是歡樂的。
+    expectOrders("要歡樂的音樂，幫我換一首", [song("happy")]);
+  });
+
+  it("沒有標點也不會從不該切的地方切開", () => {
+    expectOrders("這個音樂太吵了啦我聽了頭很痛幫我換成輕音樂就好", [song("relaxed")]);
+    expectOrders("小聲一點不要蓋過我講話的聲音", [music("softer")]);
+    // 切成「從第 10 秒開始」「放音樂」的話，前面 10 秒會被剪掉。
+    expectHint("從第 10 秒開始放音樂", "整首一起");
+  });
+
+  it("只要音樂、只關音樂、兩個都不要", () => {
+    for (const text of ["聲音都關掉只留音樂", "原音拿掉，留下音樂", "現場太吵了 原音關掉 留音樂就好"]) expect(heard(text).orders, text).toEqual([mute]);
+    // 「其他聲音」說的可能是講話以外的：說清楚做不到只留一種，以及整個關掉要怎麼說。
+    expectHint("其他聲音不要，音樂留著就好", "影片的聲音關掉");
+    // 本來沒有音樂：只把聲音關掉，整支就沒有聲音了。
+    expect(heard("原本的聲音關掉，只要音樂", NONE).orders).toEqual(expect.arrayContaining([mute, song()]));
+    expect(heard("背景音樂拿掉影片原來的聲音也關掉我等一下要自己錄旁白")).toEqual({ orders: [music("remove"), mute], hints: [expect.stringContaining("錄旁白") as string], unknown: [] });
+    expect(heard("那個音樂不要了啦我只要留我自己講話的聲音就好").orders).toEqual([music("remove")]);
+  });
+
+  it("只講某一截的音樂：整首一起改會改到別的地方，說怎麼自己改", () => {
+    for (const text of ["第二段不要音樂", "最後十秒音樂拿掉", "開頭的音樂拿掉", "結尾音樂大聲一點", "前面十秒音樂小聲一點"]) expectHint(text, "整首一起");
+    // 「前面那首」說的是哪一首，不是哪一截。
+    expectHint("前面那首比較好", "復原");
+  });
+
+  it("做不了、問問題的：說在哪裡弄", () => {
+    for (const [text, hint] of [["加生日快樂歌", "選音樂檔"], ["可以放抖音最近很紅的那首嗎", "選音樂檔"], ["怎麼都沒有歌詞", "選音樂檔"], ["這個音樂會不會有版權問題", "CC0"], ["音樂怎麼一下就沒了", "從頭再放"], ["音樂淡出", "淡"], ["音樂的節奏跟畫面對不起來", "卡點"], ["音樂還原", "復原"], ["為什麼把字幕刪掉", "復原"]] as const) expectHint(text, hint);
+  });
+
+  it("提到音樂、唱歌、鋼琴，但不是在說配樂", () => {
+    expectOrders("標題寫「夏日音樂祭」", [{ do: "title", text: "夏日音樂祭" }], NONE);
+    expect(heard("我女兒鋼琴發表會的影片，剪成一分鐘", NONE).orders).toEqual([{ do: "shorten", seconds: 60 }]);
+    expectOrders("我唱歌的聲音大聲一點", [{ do: "sound", change: "louder" }], NONE);
+    expectOrders("人聲太小聲被音樂蓋掉了", [music("softer")]);
+  });
+
+  it("和別的事一起說：都要做", () => {
+    expectOrders("剪成一分鐘直式配輕快的音樂", [{ do: "shorten", seconds: 60 }, { do: "format", format: "9:16" }, song("happy")], NONE);
+    expectOrders("加音樂加轉場", [song(), { do: "transitions", transition: "cut.dissolve" }], NONE);
+    expectOrders("第二段刪掉，音樂換掉", [{ do: "delete_clip", clip: 2 }, song()]);
+    expectOrders("整體亮一點，暖一點，音樂輕快一點", [{ do: "brighten" }, { do: "filter", filter: "warm" }, song("happy")]);
+    expectOrders("幫我把這支影片剪成一分鐘然後配那種咖啡廳會放的慵懶一點的音樂", [{ do: "shorten", seconds: 60 }, song("relaxed")], NONE);
+  });
+});
+
 describe("沒照做的都要說", () => {
   it("一句裡只聽懂一件，另一件也要說出來", () => {
     expect(heard("音樂小聲一點然後把畫面弄成像水彩畫那樣")).toEqual({ orders: [{ do: "music", change: "softer" }], hints: [], unknown: ["把畫面弄成像水彩畫那樣"] });
@@ -587,7 +673,7 @@ describe("orderText", () => {
     const sentences = [
       "剪成 60 秒，換一版，前面 3 秒剪掉，刪掉第 2 段，第三段移到最前面，照時間排，拍壞的刪掉，空白剪掉，電影感，改直式，跟著人，黑白濾鏡",
       "加上轉場，第二段 2 倍速，防手震，調亮一點，照片慢慢拉近，標題「夏天」，結尾「再見」，字幕大一點，字幕放上面，字幕黃色，字幕逐字變色，字幕刪掉",
-      "音樂小聲一點，聲音關掉",
+      "音樂小聲一點，聲音關掉，音樂換成輕快的",
     ];
     const orders = sentences.flatMap((sentence) => {
       const { orders: found, hints, unknown } = heard(sentence);
@@ -598,7 +684,7 @@ describe("orderText", () => {
       "挑精彩的，剪成 1 分鐘", "重新挑畫面，換一版短影音", "剪掉 0:00 到 0:03", "刪掉第 2 段", "第 3 段移到第 1 個", "照拍攝時間排順序",
       "剪掉拍壞的畫面（太暗、晃得厲害、模糊）", "剪掉沒講話的空白", "套用「電影感」風格", "畫面改成 9:16 直式（TikTok、Reels、Shorts、限時動態）", "畫面對著人", "整支用「黑白」濾鏡",
       "每個換畫面的地方放「交叉溶解」轉場", "第 2 段改成 2 倍", "防手震", "自動調亮度、顏色", "每張照片慢慢推近", "開頭加標題「夏天」", "最後加上「再見」", "字幕放大", "字幕放上面", "字幕改成黃色", "字幕講到哪個字就變色", "刪掉全部字幕",
-      "背景音樂小聲一點", "影片原本的聲音關掉",
+      "背景音樂小聲一點", "影片原本的聲音關掉", "背景音樂：放一首內建的（輕快）",
     ]);
   });
 });

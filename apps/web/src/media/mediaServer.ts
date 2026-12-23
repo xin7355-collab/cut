@@ -24,7 +24,7 @@ import {
  * 頁面這一端：iPhone 上的大影片改用背景程式（src/sw.ts）的網址播放，並回應背景程式轉交來的「讀哪一段」。
  * 規則與理由在 mediaRange.ts。檔案一直留在頁面：背景程式隨時會被 iPhone 關掉，重開後轉交照樣有人回。
  *
- * 新路走不通時（背景程式是舊版、播放器出錯、等不到任何讀取）就換回 blob: 網址，而且那個檔案之後都用 blob:：
+ * 新路走不通時（背景程式是舊版、讀不到檔頭、等不到任何讀取）就換回 blob: 網址，而且那個檔案之後都用 blob:：
  * 至少和修好前一樣能播，不會一直重試。只有 iPhone 上的超大檔不退（BLOB_FALLBACK_MAX_BYTES）：那支先不預覽，
  * 畫面上說清楚，剪輯和輸出照常——比整個 App 被系統關掉好。
  *
@@ -65,6 +65,10 @@ declare global {
 const HELLO_TIMEOUT_MS = 3_000;
 /** 換了新網址後，多久沒有任何讀取轉交過來，就當成這條路不通。 */
 const FIRST_READ_TIMEOUT_MS = 15_000;
+/** 出錯時馬上重讀之後，多久之內又在同一個地方壞掉，就不再馬上重讀。 */
+const RETRY_AGAIN_MS = 10_000;
+/** 馬上重讀也沒用的，隔多久再試一次（音樂、旁白、子母畫面）。 */
+export const REREAD_MS = 2_000;
 /** 同時最多讀幾段：播放器有時一次要好幾段，每段最多 8 MiB，限制同時讀的數量，記憶體才有上限。 */
 const MAX_PARALLEL_READS = 2;
 
@@ -259,12 +263,36 @@ function giveUp(served: Served, reason: string): void {
   changed();
 }
 
+const lastRead = new WeakMap<HTMLMediaElement, number>();
+
 /**
- * 看著一個 <video>／<audio>：用影片網址播放出錯，或換了網址 15 秒都沒有任何讀取轉交過來，就改用 blob: 網址重新載入
- * （原本在播就接著播、已經讀到檔頭就回到原本的時間）。也記下「正在預覽大檔」（見檔頭）。回傳解除的函式。
+ * 播放器換成這個網址，已經是就不動；要用它的時候一直呼叫。回傳有沒有重新讀檔。
+ * 出過錯的播放器不會自己好，換到別的地方也一樣，所以隔一下再讀：不然好好的檔案連兩次讀不起來（WebKitGTK 實測 60 次有 1 次），
+ * 或音樂中間壞了一小段，後面就一直沒有聲音。
+ */
+export function setSource(element: HTMLMediaElement, url: string): boolean {
+  const now = performance.now();
+  const stuck = element.error !== null && now - (lastRead.get(element) ?? 0) > REREAD_MS;
+  if (element.getAttribute("src") === url && !stuck) return false;
+  lastRead.set(element, now);
+  element.setAttribute("src", url);
+  element.load();
+  return true;
+}
+
+/**
+ * 看著一個 <video>／<audio>：新網址讀不到檔頭，或換了網址 15 秒都沒有任何讀取轉交過來，就改用 blob: 網址重新載入。
+ * 其他時候出錯（blob: 網址、播到一半）就重讀；同一個地方還是不行就留著 element.error，讓畫面說明。
+ * 重新載入都會回到原本的時間，原本在播就接著播。也記下「正在預覽大檔」（見檔頭）。回傳解除的函式。
  */
 export function guardPlayback(element: HTMLMediaElement): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** 剛重讀過的：哪個網址、讀到第幾秒壞掉（null：一開始就讀不起來）、什麼時候重讀的。 */
+  let retried: { src: string; at: number | null; when: number } | null = null;
+  /** 讀到檔頭之後，要回到哪個網址的第幾秒。 */
+  let back: { src: string; at: number } | null = null;
+  /** 正在播：出錯時 Chrome 會先自己暫停，那時候 paused 已經是 true 了，看不出本來在播。 */
+  let playing = !element.paused;
   const what = element.tagName === "AUDIO" ? "聲音" : "影片";
   const endStep = () => {
     previewSteps.get(element)?.step.end();
@@ -282,10 +310,19 @@ export function guardPlayback(element: HTMLMediaElement): () => void {
   // 這些事件代表播放器正在讀資料、解碼（吃記憶體的時候）；停著不動時一個都不會來。
   const touch = () => previewSteps.get(element)?.step.touch();
   const busyEvents = ["progress", "seeking", "waiting", "playing", "timeupdate", "loadedmetadata"] as const;
+  /** 讀到第幾秒了；檔頭還沒讀到是 null。 */
+  const position = () => (element.readyState >= HTMLMediaElement.HAVE_METADATA ? element.currentTime : null);
+  /** 重新讀檔，從剛才那一秒接著放。重讀又失敗的，還是回到最早那一秒。 */
+  const reload = (url: string) => {
+    const src = element.getAttribute("src");
+    const at = position() ?? (back?.src === src ? back.at : null), resume = playing;
+    back = at === null ? null : { src: url, at };
+    if (src !== url) element.setAttribute("src", url);
+    element.load();
+    if (resume) element.play().catch(() => undefined);
+  };
   const fallBack = (served: Served, reason: string) => {
     clearTimeout(timer);
-    const resumeAt = element.readyState >= HTMLMediaElement.HAVE_METADATA ? element.currentTime : null;
-    const wasPlaying = !element.paused;
     giveUp(served, reason);
     const url = playbackUrl(served.file, served.kind);
     if (!url) {
@@ -294,14 +331,7 @@ export function guardPlayback(element: HTMLMediaElement): () => void {
       element.load();
       return;
     }
-    element.setAttribute("src", url);
-    element.load();
-    if (resumeAt !== null) {
-      element.addEventListener("loadedmetadata", () => {
-        element.currentTime = resumeAt;
-      }, { once: true });
-    }
-    if (wasPlaying) element.play().catch(() => undefined);
+    reload(url);
   };
   const check = (served: Served) => {
     if (servedByUrl(element.getAttribute("src")) !== served || served.reads > 0 || element.readyState >= HTMLMediaElement.HAVE_METADATA) return;
@@ -319,15 +349,44 @@ export function guardPlayback(element: HTMLMediaElement): () => void {
     if (served) timer = setTimeout(() => check(served), FIRST_READ_TIMEOUT_MS);
   };
   const onError = () => {
-    // 出錯後播放器不會再讀；退回 blob: 時重新載入會再記一次。
+    // 出錯後播放器不會再讀；退回 blob:、重讀時會再記一次。
     endStep();
-    const served = servedByUrl(element.getAttribute("src"));
-    if (served) fallBack(served, `播放器出錯（代碼 ${element.error?.code ?? "?"}）`);
+    const src = element.getAttribute("src");
+    if (!src) return;
+    const served = servedByUrl(src), at = position(), when = performance.now();
+    // 連檔頭都讀不到：新網址這條路不通。讀到檔頭、播過一段才出錯的不是：退回 blob: 會整支讀進記憶體，超大檔更是之後都不能預覽。
+    if (served && at === null) {
+      fallBack(served, `播放器出錯（代碼 ${element.error?.code ?? "?"}）`);
+      return;
+    }
+    // 好好的檔案偶爾也會讀不起來（WebKitGTK 實測：音樂檔一開始十次約一次，影片播到一半四十次有一次）：重讀就好。
+    // 剛重讀過、同一個地方又壞掉，就是檔案那裡真的壞了：留著錯誤，讓畫面說明。
+    if (retried?.src === src && when - retried.when < RETRY_AGAIN_MS && (at ?? 0) < (retried.at ?? 0) + 1) return;
+    retried = { src, at, when };
+    reload(src);
+  };
+  const onHeader = () => {
+    if (back?.src === element.getAttribute("src")) element.currentTime = back!.at;
+    back = null;
+    if (retried?.at === null) retried = null;
+  };
+  const onPlay = () => {
+    playing = true;
+  };
+  const onPause = () => {
+    playing = false;
+  };
+  const onEmptied = () => {
+    endStep();
+    playing = false;
   };
   element.addEventListener("loadstart", onLoadStart);
+  element.addEventListener("loadedmetadata", onHeader);
   element.addEventListener("error", onError);
+  element.addEventListener("play", onPlay);
+  element.addEventListener("pause", onPause);
   // 換網址、拿掉網址時會先送 emptied：舊的那支不算在預覽了。
-  element.addEventListener("emptied", endStep);
+  element.addEventListener("emptied", onEmptied);
   for (const type of busyEvents) element.addEventListener(type, touch);
   // 已經在讀了（先設好網址才開始看著）：一樣要計時。
   if (element.getAttribute("src")) onLoadStart();
@@ -335,8 +394,11 @@ export function guardPlayback(element: HTMLMediaElement): () => void {
     clearTimeout(timer);
     endStep();
     element.removeEventListener("loadstart", onLoadStart);
+    element.removeEventListener("loadedmetadata", onHeader);
     element.removeEventListener("error", onError);
-    element.removeEventListener("emptied", endStep);
+    element.removeEventListener("play", onPlay);
+    element.removeEventListener("pause", onPause);
+    element.removeEventListener("emptied", onEmptied);
     for (const type of busyEvents) element.removeEventListener(type, touch);
   };
 }

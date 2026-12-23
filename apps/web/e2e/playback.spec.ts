@@ -162,6 +162,29 @@ test("背景程式的網址讀不到時，自動改用 blob: 網址接著預覽"
   dropExpected(errors, 404);
 });
 
+test("大影片播到一半出錯：用同一個網址重讀、從同一個地方接著播，不退回 blob:（會整支讀進記憶體；再大一點的，之後都不能預覽）", async ({ page }) => {
+  await openControlled(page);
+  await pickBig(page);
+  await expect(previewVideo(page)).toHaveAttribute("src", MEDIA_URL);
+  const src = (await previewVideo(page).getAttribute("src"))!;
+  await page.getByRole("button", { name: "播放預覽" }).click();
+  await expect.poll(async () => (await videoState(page)).currentTime, { message: "播得動" }).toBeGreaterThan(0.4);
+  // 記下重讀了幾次、重讀之後從第幾秒開始播。
+  await previewVideo(page).evaluate((video: HTMLVideoElement) => {
+    video.addEventListener("loadstart", () => {
+      video.dataset.reads = String(Number(video.dataset.reads ?? 0) + 1);
+      video.addEventListener("playing", () => (video.dataset.resumed = String(video.currentTime)), { once: true });
+    });
+    video.dataset.broke = String(video.currentTime);
+    video.dispatchEvent(new Event("error"));
+  });
+  await expect(previewVideo(page), "接著播").toHaveAttribute("data-resumed", /./);
+  const { reads, broke, resumed } = await previewVideo(page).evaluate((video: HTMLVideoElement) => ({ ...video.dataset }));
+  expect(reads).toBe("1");
+  expect(Math.abs(Number(resumed) - Number(broke)), "從同一個地方").toBeLessThan(0.3);
+  await expect(previewVideo(page)).toHaveAttribute("src", src);
+});
+
 test("預覽大影片時網頁被關掉：再打開時說清楚、差不多大的先不預覽（按「再試一次預覽」才載入），診斷資訊不含檔名", async ({ page, context, browser }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openControlled(page);
