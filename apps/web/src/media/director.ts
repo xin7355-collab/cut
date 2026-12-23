@@ -4,6 +4,7 @@ import {
   MAX_LINE_CHARS, MAX_LINES, MAX_PART_CHARS, PROTOCOL_VERSION, TARGET_SECONDS, charCount, truncateChars,
   type DirectorStyle, type PlanReply, type PlanRequest,
 } from "@cut/director-protocol";
+import { groupLines } from "./aiService";
 import { graphicShiftCommands } from "./cutShift";
 import { SKIP_TEXT, cutCommands, cutsOf, silenceTargets, type SilenceTarget, type TimeRange } from "./silence";
 
@@ -163,20 +164,7 @@ function roundTenth(value: number): number {
  * 有目標長度時，按每段講話的長度分配，例如 60 秒的目標、兩段各講 3 分鐘與 1 分鐘 → 45 秒與 15 秒。
  */
 export function planParts(lines: readonly Line[], style: DirectorStyle, targetSeconds: number | null): PlanPart[] {
-  const groups: Line[][] = [];
-  let current: Line[] = [];
-  let chars = 0;
-  for (const line of lines) {
-    const length = charCount(truncateChars(line.text, MAX_LINE_CHARS));
-    if (current.length && (current.length >= MAX_LINES || chars + length > MAX_PART_CHARS)) {
-      groups.push(current);
-      current = [];
-      chars = 0;
-    }
-    current.push(line);
-    chars += length;
-  }
-  if (current.length) groups.push(current);
+  const groups = groupLines(lines, MAX_LINES, MAX_PART_CHARS, (line) => truncateChars(line.text, MAX_LINE_CHARS));
   const spoken = (group: readonly Line[]) => group.reduce((sum, line) => sum + (line.end - line.start), 0);
   const total = spoken(lines);
   return groups.map((group, index) => {

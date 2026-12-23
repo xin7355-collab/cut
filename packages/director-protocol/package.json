@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "AI 剪輯導演：手機和 AI 服務之間的格式約定（兩邊共用的檢查與提示詞）",
+  "description": "AI 功能（剪輯導演、字幕翻譯）：手機和 AI 服務之間的格式約定（兩邊共用的檢查與提示詞）",
   "exports": {
     ".": "./src/index.ts"
   },

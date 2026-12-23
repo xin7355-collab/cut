@@ -2,7 +2,7 @@ import { isFiniteNumber, isObject, type JsonObject, type JsonValue } from "./jso
 import { OWN_KEY } from "./timing";
 
 /**
- * 掌鏡自己的畫面設定（變速在 timing.ts）：放在片段、字卡、專案最上層的 `cut` 欄位，Editkin 打得開但不認得。
+ * 掌鏡自己的畫面設定（變速在 timing.ts、單句字幕樣式在 captionLook.ts）：放在片段、字卡、專案最上層的 `cut` 欄位，Editkin 打得開但不認得。
  *
  * 格式說明：docs/editkin-compatibility/SCHEMA.md §8。壞掉的值一律當作沒有設定（照原樣播），不讓整份專案打不開。
  */
@@ -23,6 +23,17 @@ const SHAPES: ReadonlySet<unknown> = new Set<ClipShape>(["rounded", "circle"]);
 
 /** 畫面蓋不滿時後面放什麼：模糊放大的同一個畫面，或一個顏色；沒設定是黑色（Editkin 只有黑色）。 */
 export type Backdrop = "blur" | `#${string}`;
+
+/** 講到哪個字，哪個字變樣子：變色、唸過的都變色、加底色、唸到才出現。 */
+export type KaraokeMode = "word" | "fill" | "box" | "reveal";
+
+/** 字幕跟著聲音走的設定，整部片一組；color 是變成什麼顏色（底色）。 */
+export interface Karaoke {
+  readonly mode: KaraokeMode;
+  readonly color: `#${string}`;
+}
+
+const KARAOKE_MODES: ReadonlySet<unknown> = new Set<KaraokeMode>(["word", "fill", "box", "reveal"]);
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -62,13 +73,23 @@ export function isWhole(target: JsonObject): boolean {
 
 /** 專案的背景設定哪裡不合法。 */
 export function projectOwnProblem(doc: JsonObject): string | null {
-  const { backdrop } = ownOf(doc);
-  return backdrop === undefined || backdrop === "blur" || (typeof backdrop === "string" && HEX.test(backdrop)) ? null : "背景的設定不對";
+  const { backdrop, karaoke } = ownOf(doc);
+  if (backdrop !== undefined && backdrop !== "blur" && !(typeof backdrop === "string" && HEX.test(backdrop))) return "背景的設定不對";
+  return karaoke === undefined || isKaraoke(karaoke) ? null : "字幕跟著聲音變色的設定不對";
+}
+
+function isKaraoke(value: unknown): value is JsonObject {
+  return isObject(value) && KARAOKE_MODES.has(value.mode) && typeof value.color === "string" && HEX.test(value.color);
+}
+
+export function karaokeOf(doc: JsonObject): Karaoke | null {
+  const { karaoke } = ownOf(doc);
+  return isKaraoke(karaoke) ? { mode: karaoke.mode as KaraokeMode, color: karaoke.color as Karaoke["color"] } : null;
 }
 
 export function backdropOf(doc: JsonObject): Backdrop | null {
   const { backdrop } = ownOf(doc);
-  return backdrop !== undefined && !projectOwnProblem(doc) ? (backdrop as Backdrop) : null;
+  return backdrop === "blur" || (typeof backdrop === "string" && HEX.test(backdrop)) ? (backdrop as Backdrop) : null;
 }
 
 /** 片段播到比例 u（0～1）時的倍數。用等比變化：放大一倍後再放大，看起來的速度才一樣，不會越後面越慢。 */

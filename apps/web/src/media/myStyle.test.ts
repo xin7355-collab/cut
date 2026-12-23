@@ -53,6 +53,18 @@ describe("我的風格", () => {
     expect(clips.map((clip) => [clip.transitionIn?.presetId ?? null, clip.transitionOut?.presetId ?? null])).toEqual([[null, "cut.dissolve"], ["cut.dissolve", "cut.dissolve"], ["cut.dissolve", null]]);
     expect(next.captionStyle?.fontSize).toBe(72);
 
+    // 翻譯那一行的大小也一起帶；逐字變色照存的時候：有開就開、沒開就關。
+    expect(next.captionStyle).toEqual(buildView(styled()).captionStyle);
+    const karaoke = { mode: "box", color: "#7C3AED" } as const;
+    const lively = styleOf(buildView(applyEdit(styled(), { type: "set_project_own", patch: { karaoke } }).doc));
+    expect(describeStyle(lively)).toContain("字幕 72 級（逐字變色）");
+    const coloured = applyEdit(target, styleCommands(buildView(target), "旅遊", lively, ALL).command!).doc;
+    expect(buildView(coloured).karaoke).toEqual(karaoke);
+    expect(buildView(applyEdit(coloured, all.command!).doc).karaoke).toBeNull();
+    // 0.15.0 以前存的風格沒有這一項：不動現在的設定。
+    const { karaoke: _none, ...old } = parts;
+    expect(buildView(applyEdit(coloured, styleCommands(buildView(coloured), "舊的", old, ALL).command!).doc).karaoke).toEqual(karaoke);
+
     const onlyColor = styleCommands(buildView(target), "旅遊", parts, new Set<StylePart>(["color"]));
     const colored = buildView(applyEdit(target, onlyColor.command!).doc);
     expect(colored.captionStyle?.fontSize).toBe(buildView(target).captionStyle?.fontSize);

@@ -12,7 +12,7 @@
 - 原檔永遠不覆蓋。每次交回電腦都是新檔，或雲端的新版本。
 - 看不懂就不改。不認得的欄位原封保留；會被它影響的動作直接擋下。
 - AI 只給建議、不直接改：AI 剪輯導演只回「剪掉第幾句」，手機換算成剪輯指令，使用者逐句確認才套用，可以復原。
-  影片不離開手機，AI 只拿到字幕文字。
+  字幕翻譯只回每一句的文字，時間和位置都不動，整批一筆復原。影片不離開手機，AI 只拿到字幕文字。
 
 ## 2. 資料怎麼流動
 
@@ -104,6 +104,13 @@
    - 黑邊換成模糊的同一個畫面或一個顏色（`cut.backdrop`）；片段慢慢推近、拉遠（`cut.motion`）；
    - 自動亮度與色彩（`autoColor.ts`）：平均挑幾格算出三個白平衡數值，和濾鏡分開存；
    - 自動剪（剪空白、AI 剪輯導演）之後，字卡跟著內容往前移（`cutShift.ts`；Editkin 的 `smart_cut_clip` 不會移動它）。
+19. 「字幕」分頁（0.15.0 改成四組：逐句／自動字幕／翻譯／樣式，上面直接看得到影片）：
+   - 逐字變色：把一句拆成一個一個字（`captionWords.ts`），照長短分配時間，再用素材的大小聲找出停頓（`voiceMeter.ts`，一次解 10 秒聲音）；
+     只存「哪一種做法、什麼顏色」（`cut.karaoke`），時間每次現算，所以剪接、搬動、變速、改字之後都不用重新對；
+   - 單句樣式：只存和整部片不一樣的地方（`cut.style`），4 種現成的或自己調；
+   - AI 翻譯：一段最多 40 句、900 字，一段一段送到使用者自己的 AI 服務，每一句都要有翻譯，少一句整段不收；
+     某一段失敗時其他段照樣加上、說是哪一段，再按一次只翻剩下的；
+   - 預覽、封面、輸出用同一支 `captionPainter.ts` 畫。
 
 ### 畫面怎麼畫（0.12.0 起預覽與輸出共用）
 
@@ -143,11 +150,11 @@
 | 路徑 | 負責什麼 |
 |---|---|
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
-| `packages/editor-core` | 31 種剪輯動作（23 種名稱對齊 Editkin，另外 8 種是掌鏡自己的：變速、定格、停留時間、換順序、空出位置、複製、片段的畫面效果、背景；含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`、字卡的 `add_motion_graphic` 等）、復原／重做、準備存出 |
+| `packages/editor-core` | 32 種剪輯動作（23 種名稱對齊 Editkin，另外 9 種是掌鏡自己的：變速、定格、停留時間、換順序、空出位置、複製、片段的畫面效果、背景與逐字變色、單句字幕樣式；含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`、字卡的 `add_motion_graphic` 等）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `packages/director-protocol` | AI 剪輯導演手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
+| `packages/director-protocol` | AI 功能（剪輯導演 `plan.ts`、字幕翻譯 `translate.ts`）手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
 | `services/ai-proxy` | AI 服務（Cloudflare Worker）：金鑰只在這裡；Origin 與通關密語檢查、每天／每月次數（Durable Object）、用 ai-model-router 選模型（[README](../services/ai-proxy/README.md)） |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、AI 剪輯導演（director：本機規則、切段、換算剪輯指令；directorService：一段一段呼叫 AI 服務、重試、部分失敗） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，兩個 AI 功能共用）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
@@ -341,7 +348,7 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 - 實驗版一次最多 10 分鐘；更長的片要等正式版改成分段辨識。
 - 辨識中網頁被系統重新載入（多半是記憶體不夠），下次打開會說明並建議改小模型。
 
-### D11：AI 剪輯導演：AI 只挑編號，金鑰放在使用者自己的 Cloudflare Worker（0.11.0）
+### D11：AI 剪輯導演、翻譯：AI 只回編號和文字，金鑰放在使用者自己的 Cloudflare Worker（0.11.0、0.15.0）
 
 - 評估與理由見 [DECISIONS.md](DECISIONS.md)「AI 剪輯導演最小可用版」；設定步驟見 [AI_SETUP.md](AI_SETUP.md)。
 - 規格書 V2.0 讓 AI 產生剪輯計畫（EditGraph）；這裡更保守：AI 只回句子編號，時間由手機用字幕算，剪的動作仍是 Editkin 指令。
@@ -362,8 +369,9 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
   - 函式只開放給已登入的使用者，`anon` 和 `public` 都收回了執行權限。
 - 網頁：
   - 加 `noindex, nofollow`；
-  - 本機模式不連任何外部伺服器。例外只有兩個，畫面上都有寫：
-    自動字幕下載模型（Hugging Face，只下載、不上傳）；AI 剪輯導演選了 AI 時，把字幕文字（編號、秒數、文字）送到使用者自己的 AI 服務；
+  - 本機模式不連任何外部伺服器。例外只有兩種，畫面上都有寫：
+    自動字幕下載模型（Hugging Face，只下載、不上傳）；用 AI 時（剪輯導演選了 AI、按了翻譯）把字幕文字送到使用者自己的 AI 服務
+    （剪輯導演是編號、秒數、文字；翻譯只有編號和文字）；
   - 手機剪輯的影片只在手機上處理，不上傳。輸出暫存檔在取消、失敗、重新輸出時刪除。
 - AI 服務（`services/ai-proxy`）：
   - 只回應允許的網址（Origin）；通關密語至少 12 個字，先算 SHA-256 再逐位元比對（比對時間不洩漏）；
@@ -387,7 +395,7 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 | 影片（手機剪輯） | 影片只讀需要的片段，不整支載入；存影片副本一次讀 8 MB、寫完才讀下一塊（不用 `Blob.stream()`：WebKit 沒有背壓）；iPhone 預覽 16 MiB 以上的影音走背景程式的網址，一次最多 8 MiB、同時最多讀 2 段（`blob:` 會整段進記憶體）；影像和聲音每 1 秒交錯處理；能寫檔就邊做邊寫（每塊 4 MiB），不能才放記憶體並限 200 MB；取消、失敗都刪暫存檔 |
 | 自動字幕 | 聲音 1 秒一段混音、降頻成 16 kHz 單聲道（10 分鐘約 38 MB），不整段解碼；辨識在背景執行緒，做完或取消就整個關掉；模型下載用瀏覽器快取，下載中斷可重試 |
 | 資料庫併發 | PostgreSQL 交易內 `for update`；斷線重送冪等（同一版內容、同作者不會存兩次）；衝突回明確代碼 |
-| API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試；AI 剪輯導演一段一段送（不同時送），斷線或 5xx 等 2／4 秒重試，服務端有每天／每月次數上限，ai-model-router 遇到限流會冷卻、換模型 |
+| API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試；AI 剪輯導演、翻譯一段一段送（不同時送），斷線或 5xx 等 2／4 秒重試，服務端有每天／每月次數上限，ai-model-router 遇到限流會冷卻、換模型 |
 | 金鑰 | 不進前端、不進 repo；放 Supabase／GitHub Secrets；AI 金鑰只在 Cloudflare Worker 的 Secret |
 | iPhone 儲存 | 7 天未使用會被清：提醒加到主畫面，並申請 `persist()`；以存出的檔或雲端版本為準 |
 | 螢幕與中斷 | 選檔等手機準備、讀檔、存影片副本、輸出、自動字幕時螢幕保持亮著（`lib/wakeLock.ts`：計數、點擊裡先要、回到前景再要）；存副本每 32 MB flush 一次，中斷後重選同一支從最後一次確定寫好的地方接著存（`mediaStore.ts`） |

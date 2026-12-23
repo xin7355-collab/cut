@@ -1,11 +1,11 @@
 import {
-  alignTime, asObjects, editabilityOf, EDITKIN_DEFAULT_LAYER, externalReferences, isFiniteNumber, isObject, isWhole, newErrors, validateEditable,
-  type Issue, type JsonObject, type JsonValue,
+  alignTime, asObjects, captionOwnProblem, CAPTION_STYLE_RULES, editabilityOf, EDITKIN_DEFAULT_LAYER, externalReferences, isFiniteNumber, isObject, isWhole,
+  newErrors, validateEditable, withOwn, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import { duplicateClip, insertGap, renameProject, reorderClips } from "./arrange";
 import {
-  COLOR_KEYS, EditError, TRANSFORM_KEYS, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type ColorKey,
-  type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
+  COLOR_KEYS, EditError, TRANSFORM_KEYS, type AssetInput, type CaptionInput, type CaptionOwnPatch, type CaptionPatch, type CaptionStylePatch, type ClipInput,
+  type ColorKey, type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
 } from "./commands";
 import { addMotionGraphic, addTrack, deleteMotionGraphic, releaseWhole, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
 import { freezeFrame, setClipSpeed, setStillDuration, sliceFields } from "./retime";
@@ -115,6 +115,7 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   duplicate_clip: "full",
   set_clip_own: "none",
   set_project_own: "none",
+  set_caption_own: "none",
   rename_project: "none",
   add_caption: "none",
   update_caption: "none",
@@ -197,6 +198,8 @@ function applyRaw(before: JsonObject, command: Exclude<EditCommand, { type: "bat
       return { doc: setClipOwn(doc, command.clipId, command.patch), command };
     case "set_project_own":
       return { doc: setProjectOwn(doc, command.patch), command };
+    case "set_caption_own":
+      return { doc: setCaptionOwn(doc, command.captionId, command.patch), command };
     case "rename_project":
       return { doc: renameProject(doc, command.name), command };
     case "add_caption": {
@@ -880,21 +883,19 @@ function deleteCaption(doc: JsonObject, captionId: string): JsonObject {
   return { ...doc, captions: captions.filter((item) => item.id !== captionId) };
 }
 
-const STYLE_RULES: Record<keyof CaptionStylePatch, (value: unknown) => boolean> = {
-  fontFamily: (value) => typeof value === "string" && value.trim().length > 0,
-  fontSize: (value) => isFiniteNumber(value) && value > 0 && value <= 400,
-  color: isHexColor,
-  outlineColor: isHexColor,
-  outlineWidth: (value) => isFiniteNumber(value) && value >= 0 && value <= 40,
-  alignment: (value) => isFiniteNumber(value) && Number.isInteger(value) && value >= 1 && value <= 9,
-  marginV: (value) => isFiniteNumber(value) && value >= 0,
-  bold: (value) => typeof value === "boolean",
-  italic: (value) => typeof value === "boolean",
-  backgroundColor: isHexColor,
-};
-
-function isHexColor(value: unknown): boolean {
-  return typeof value === "string" && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(value);
+/** 這一句自己的樣式：只記和整部片不一樣的欄位；整組換掉，空的就拿掉。 */
+function setCaptionOwn(doc: JsonObject, captionId: string, patch: CaptionOwnPatch): JsonObject {
+  const captions = editableCaptions(doc);
+  const caption = captions.find((item) => item.id === captionId);
+  if (!caption) throw new EditError(`找不到字幕：${captionId}`, "NOT_FOUND");
+  const unknown = Object.keys(patch).find((key) => key !== "style");
+  if (unknown) throw new EditError(`不認識的字幕設定：${unknown}`, "BAD_DATA");
+  const { style } = patch;
+  if (style === undefined) return doc;
+  const next = withOwn(caption, { style: style && Object.keys(style).length ? { ...style } : null });
+  const problem = captionOwnProblem(next);
+  if (problem) throw new EditError(problem, "OUT_OF_RANGE");
+  return { ...doc, captions: captions.map((item) => (item === caption ? next : item)) };
 }
 
 function setCaptionStyle(doc: JsonObject, patch: CaptionStylePatch): JsonObject {
@@ -903,7 +904,7 @@ function setCaptionStyle(doc: JsonObject, patch: CaptionStylePatch): JsonObject 
   const entries = Object.entries(patch).filter(([, value]) => value !== undefined) as Array<[keyof CaptionStylePatch, JsonValue]>;
   if (!entries.length) throw new EditError("沒有要修改的樣式");
   for (const [key, value] of entries) {
-    const rule = STYLE_RULES[key];
+    const rule = CAPTION_STYLE_RULES[key];
     if (!rule) throw new EditError(`不支援的字幕樣式欄位：${String(key)}`);
     if (!rule(value)) throw new EditError(`字幕樣式「${String(key)}」的值不合法`, "OUT_OF_RANGE");
   }

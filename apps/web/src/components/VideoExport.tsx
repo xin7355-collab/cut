@@ -4,7 +4,7 @@ import { useMedia } from "../media/library";
 import { blockedNote, guardPlayback, playbackUrl, releasePlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
 import { AUDIO_BITRATE, buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
 import type { SoundMode } from "../media/exportAudio";
-import type { ExportOptions, RenderResult } from "../media/exportFile";
+import type { ExportOptions, RenderProgress, RenderResult } from "../media/exportFile";
 import { shareFile } from "../lib/share";
 import { startStep } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
@@ -14,13 +14,19 @@ import { Button, panelSelectClass } from "./ui";
 
 type Status =
   | { kind: "idle" }
-  | { kind: "rendering"; done: number; total: number; elapsedMs: number; stage?: "fonts" | "loudness"; fraction?: number }
+  | { kind: "rendering"; done: number; total: number; elapsedMs: number; stage?: RenderProgress["stage"]; fraction?: number }
   | { kind: "done"; result: RenderResult }
   | { kind: "error"; message: string };
 
 function formatBytes(bytes: number): string {
   return bytes >= 1024 * 1024 * 1024 ? `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** 開始寫檔之前要先把聲音聽過一遍的工作：進度條和「輸出進度」分開，那條代表真的開始編碼了。 */
+const LISTENING = {
+  captions: { title: "對每個字的時間中", bar: "對字幕時間的進度", note: "逐字變色要先聽過字幕那幾段" },
+  loudness: { title: "分析音量中", bar: "分析音量進度", note: "拉平音量要先聽過整支" },
+} as const;
 
 const FADE_CHOICES = [0, 0.5, 1, 2] as const;
 
@@ -29,7 +35,7 @@ type OutputKind = "video" | "audio";
 
 function remaining(status: Extract<Status, { kind: "rendering" }>): string {
   if (status.stage === "fonts") return "下載字型中…";
-  if (status.stage === "loudness") return "拉平音量要先聽過整支";
+  if (status.stage) return LISTENING[status.stage].note;
   if (status.done < 1 || status.elapsedMs < 2000) return "估算剩餘時間中…";
   const seconds = Math.ceil(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
   return seconds >= 60 ? `約剩 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `約剩 ${seconds} 秒`;
@@ -107,8 +113,8 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
         onProgress: (progress) => {
           reached = progress.stage === "fonts"
             ? "載入字型"
-            : progress.stage === "loudness"
-              ? `量音量 ${Math.round((progress.fraction ?? 0) * 100)}%`
+            : progress.stage
+              ? `${LISTENING[progress.stage].title} ${Math.round((progress.fraction ?? 0) * 100)}%`
               : `第 ${progress.frame}／${progress.frameCount} 格`;
           setStatus({
             kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs, stage: progress.stage, fraction: progress.fraction,
@@ -167,14 +173,13 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
 
       {status.kind === "rendering" ? (
         <div className="space-y-2 rounded-xl bg-slate-800/60 p-3" data-testid="render-progress">
-          {status.stage === "loudness" ? (
+          {status.stage === "captions" || status.stage === "loudness" ? (
             <>
               <div className="flex justify-between text-sm">
-                <p ref={announce} tabIndex={-1}>分析音量中 {Math.floor((status.fraction ?? 0) * 100)}%</p>
+                <p ref={announce} tabIndex={-1}>{LISTENING[status.stage].title} {Math.floor((status.fraction ?? 0) * 100)}%</p>
                 <span className="text-slate-400">{remaining(status)}</span>
               </div>
-              {/* 和「輸出進度」分開：那條代表真的開始編碼、寫檔了。 */}
-              <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="分析音量進度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((status.fraction ?? 0) * 100)}>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={LISTENING[status.stage].bar} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((status.fraction ?? 0) * 100)}>
                 <div className="h-full bg-sky-400 transition-[width]" style={{ width: `${(status.fraction ?? 0) * 100}%` }} />
               </div>
             </>

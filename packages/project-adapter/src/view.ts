@@ -1,8 +1,9 @@
 import { asObjects, isFiniteNumber, isObject, num, str, type JsonObject } from "./json";
 import { analyzeClip, externalReferences, type ClipAnalysis } from "./analysis";
+import { captionLookOf, type CaptionLook, type CaptionStyleView } from "./captionLook";
 import { schemaStatusOf, type SchemaStatus } from "./format";
 import { graphicsOf, type GraphicView } from "./graphics";
-import { backdropOf, isWhole, motionOf, shapeOf, type Backdrop, type ClipShape, type SlowZoom } from "./own";
+import { backdropOf, isWhole, karaokeOf, motionOf, shapeOf, type Backdrop, type ClipShape, type Karaoke, type SlowZoom } from "./own";
 import { timingOf, type ClipTiming } from "./timing";
 
 export type AssetKind = "video" | "audio" | "image" | "other";
@@ -88,21 +89,10 @@ export interface CaptionView {
   duration: number;
   end: number;
   translation: { text: string; language: string } | null;
+  /** 這一句自己的樣式；和整部片一樣是 null。 */
+  look: CaptionLook | null;
   templateOwned: boolean;
   deletable: boolean;
-}
-
-export interface CaptionStyleView {
-  fontFamily: string;
-  fontSize: number;
-  color: string;
-  outlineColor: string;
-  outlineWidth: number;
-  alignment: number;
-  marginV: number;
-  bold: boolean;
-  italic: boolean;
-  backgroundColor: string;
 }
 
 export interface Editability {
@@ -127,6 +117,8 @@ export interface ProjectView {
   tracks: TrackView[];
   captions: CaptionView[];
   captionStyle: CaptionStyleView | null;
+  /** 講到哪個字，哪個字變色；沒開是 null。 */
+  karaoke: Karaoke | null;
   /** 標題字卡、貼圖（Editkin 的 motionGraphics），照存檔的順序：後面的畫在上面。 */
   graphics: GraphicView[];
   /** 畫面蓋不滿時後面放什麼；null 是黑色。 */
@@ -274,6 +266,7 @@ export function buildView(doc: JsonObject): ProjectView {
       duration,
       end: start + duration,
       translation,
+      look: captionLookOf(caption),
       templateOwned: isObject(caption.templateOwner),
       deletable: editable.captions && externalReferences(doc, id).length === 0,
     };
@@ -293,6 +286,8 @@ export function buildView(doc: JsonObject): ProjectView {
       bold: style.bold === true,
       italic: style.italic === true,
       backgroundColor: str(style.backgroundColor) ?? "#00000000",
+      translationFontSize: num(style.translationFontSize) ?? 36,
+      translationColor: str(style.translationColor) ?? "#DCE8FF",
     };
   }
 
@@ -318,6 +313,7 @@ export function buildView(doc: JsonObject): ProjectView {
     tracks,
     captions,
     captionStyle,
+    karaoke: karaokeOf(doc),
     graphics,
     backdrop: backdropOf(doc),
     editable,

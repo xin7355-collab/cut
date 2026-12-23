@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { clipButtons, expect, nav } from "./helpers";
+import { clipButtons, expect, openCaptionTool } from "./helpers";
 import { test } from "./media";
 
 /** 自動字幕 E2E 的共同步驟（一般測試與「顯示晶片」測試兩個檔共用）。 */
@@ -12,9 +12,8 @@ export async function openAutoCaptions(page: Page, video: string) {
   await page.getByTestId("video-input").setInputFiles([video]);
   // 影片讀完才會建好專案、跳到時間軸：太早切分頁會被跳回去。
   await expect(clipButtons(page)).toHaveCount(1);
-  await nav(page, "字幕").click();
+  await openCaptionTool(page, "自動字幕");
   const panel = page.getByTestId("auto-captions");
-  await panel.getByText("自動字幕（實驗）").click();
   await expect(panel.getByRole("button", { name: "開始辨識" })).toBeEnabled();
   return panel;
 }

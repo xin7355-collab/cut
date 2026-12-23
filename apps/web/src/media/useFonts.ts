@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { CaptionView, GraphicView } from "@cut/project-adapter";
-import type { TextStyle } from "./captions";
+import type { GraphicView } from "@cut/project-adapter";
+import type { CaptionItem, TextStyle } from "./captions";
 
 /** 預覽不急：字型到了就重畫，等久一點也沒關係（輸出另外有自己的時間上限與說明）。 */
 const PREVIEW_TIMEOUT_MS = 60_000;
@@ -13,7 +13,7 @@ const NO_TITLES: readonly GraphicView[] = [];
  * 回傳的數字在字型下載完成時會變：畫布要把它放進重畫的條件，否則會一直停在「字型還沒到」時畫的備援字型。
  * 網頁文字（CSS）不用這個數字，瀏覽器會自己換上下載好的字型。
  */
-export function useFonts(style: FontStyle | null | undefined, captions: ReadonlyArray<Pick<CaptionView, "text" | "translation">>, titles: readonly GraphicView[] = NO_TITLES): number {
+export function useFonts(style: FontStyle | null | undefined, captions: readonly CaptionItem[], titles: readonly GraphicView[] = NO_TITLES): number {
   const [epoch, setEpoch] = useState(0);
 
   // 別處觸發的下載（例如字幕分頁的文字、或逾時後才完成的下載）完成時也要重畫。

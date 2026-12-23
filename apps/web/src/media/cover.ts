@@ -1,4 +1,4 @@
-import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
+import { CaptionPainter } from "./captionPainter";
 import { GraderPool, type GradeUse } from "./colorGl";
 import { fontNotes, fontRequests, loadFonts, withoutFamilies } from "./fonts";
 import { rasterSource } from "./frames";
@@ -8,8 +8,9 @@ import { outputSize, segmentIndexAt, type RenderPlan, type VisualSegment } from 
 import type { Size } from "./placement";
 import { grabStill } from "./previewStage";
 import { Stage } from "./stage";
-import { measureText, TitlePainter } from "./titles";
+import { TitlePainter } from "./titles";
 import { heldTransitionAt } from "./transitions";
+import { voiceOf } from "./voiceMeter";
 
 /** 字型最多等多久：等不到就用手機內建的字型。 */
 const FONT_TIMEOUT_MS = 15_000;
@@ -70,11 +71,7 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
     const report = await loadFonts(fonts, { timeoutMs: FONT_TIMEOUT_MS, retryFailed: true });
     notes.push(...fontNotes(report));
     const drawn = withoutFamilies(now, report.failed);
-    const active = activeCaptions(drawn.captions, time);
-    if (active.length && drawn.captionStyle) {
-      const layout = layoutCaptions(active, drawn.captionStyle, size, plan.height, measureText);
-      if (layout) drawCaptionLayout(ctx, layout);
-    }
+    new CaptionPainter(size, plan, { style: drawn.captionStyle, karaoke: plan.karaoke, voice: voiceOf(plan.audio, media) }).draw(ctx, drawn.captions, time, true);
     titles.draw(ctx, drawn.graphics, time);
     return { canvas, notes };
   } catch (error) {

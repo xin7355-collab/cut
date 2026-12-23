@@ -1,4 +1,5 @@
-import type { Page, Route } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { connect, fakeService, installTranscript, PASSCODE, SERVICE } from "./ai-service";
 import { openAutoCaptions } from "./autocaptions-steps";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav, openProjectTool } from "./helpers";
 import { makeTalkVideo, test } from "./media";
@@ -15,27 +16,9 @@ const TRANSCRIPT = [
   { text: "今天要介紹澎湖的海", timestamp: [3.7, 5.8] },
 ];
 
-const SERVICE = "https://ai.e2e.test";
-const PASSCODE = "e2e-passcode-1234";
-// 服務是別的網域：瀏覽器要看到這些標頭才肯把回應交給網頁（Authorization 不能用 * 帶過）。
-const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
-
-/** 假的辨識器：直接回上面的逐字稿（E2E 不下載真的模型）。 */
-async function installTranscript(page: Page) {
-  await page.addInitScript((chunks) => {
-    (window as unknown as Record<string, unknown>).__CUT_E2E_FAKE_SPEECH__ = async () => ({
-      chunks,
-      info: {
-        device: "wasm", dtypes: { encoder_model: "q8", decoder_model_merged: "q8" }, cached: true,
-        downloadedBytes: 0, downloadMs: 0, loadMs: 10, warmupMs: 0, recognizeMs: 10, windows: 1,
-      },
-    });
-  }, TRANSCRIPT);
-}
-
 /** 選一支 6 秒的影片、自動字幕加進 4 句，回到時間軸打開「AI 剪輯導演」。 */
 async function openDirector(page: Page, dir: string) {
-  await installTranscript(page);
+  await installTranscript(page, TRANSCRIPT);
   const captions = await openAutoCaptions(page, makeTalkVideo(dir, "talk.mp4", 6, "'0.1*sin(2*PI*440*t)'"));
   await captions.getByRole("button", { name: "開始辨識" }).click();
   const done = page.getByTestId("auto-captions-done");
@@ -46,40 +29,6 @@ async function openDirector(page: Page, dir: string) {
   const panel = page.getByTestId("ai-director");
   await panel.getByText("AI 剪輯導演").click();
   return panel;
-}
-
-interface PlanCall {
-  body: Record<string, unknown>;
-  authorization: string | undefined;
-  url: string;
-}
-
-/** 假的 AI 服務：/check 回狀態、/plan 回 reply()；收到的請求記在 calls。 */
-async function fakeService(page: Page, reply: () => { status: number; body: unknown }) {
-  const calls: PlanCall[] = [];
-  await page.route(`${SERVICE}/**`, async (route: Route) => {
-    const request = route.request();
-    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
-    const path = new URL(request.url()).pathname;
-    if (path === "/check") {
-      return route.fulfill({ status: 200, headers: CORS, json: { ok: true, v: 1, provider: "groq", models: 3, used: { day: 0, month: 2 }, limits: { day: 40, month: 400 } } });
-    }
-    calls.push({ body: request.postDataJSON() as Record<string, unknown>, authorization: request.headers().authorization, url: request.url() });
-    const { status, body } = reply();
-    // 真的服務等 AI 時會先送空白保持連線：網頁要能處理 JSON 前面的空白。
-    return route.fulfill({ status, headers: { ...CORS, "Content-Type": "application/json" }, body: `   ${JSON.stringify(body)}` });
-  });
-  return calls;
-}
-
-async function connect(page: Page, panel: ReturnType<Page["getByTestId"]>, passcode = PASSCODE) {
-  const settings = panel.getByTestId("ai-service-settings");
-  // 已經展開時再點標題會收起來。
-  if ((await settings.getAttribute("open")) === null) await settings.locator("summary").click();
-  await settings.getByLabel("通關密語").fill(passcode);
-  await settings.getByLabel("服務網址").fill(SERVICE);
-  await settings.getByRole("button", { name: "儲存並測試連線" }).click();
-  return settings;
 }
 
 test("AI 剪輯導演：本機整理挑出語助詞和重講的句子，可以逐句取消，剪完字幕跟著移、一次復原", async ({ page, media }) => {
@@ -183,7 +132,7 @@ test("AI 剪輯導演：還沒設定、通關密語不對、次數用完、AI �
   const panel = await openDirector(page, media.dir);
   await panel.getByLabel("誰來挑").selectOption("ai");
   // 部署的網頁可能已經帶著服務網址：那就是缺通關密語。兩種都要擋住按鈕、說明怎麼辦。
-  await expect(panel).toContainText(/還沒(設定 AI 服務|輸入通關密語)：到下面的「AI 服務設定」設定好，或先改用「本機整理」。/);
+  await expect(panel).toContainText(/還沒(設定 AI 服務|輸入通關密語)：到下面的「AI 服務設定」(設定好|輸入)，或先改用「本機整理」。/);
   await expect(panel.getByRole("button", { name: "產生剪輯建議" })).toBeDisabled();
 
   // iPhone 鍵盤的智慧型標點會把 ' 換成 ’：瀏覽器送不出這種標頭，丟的錯和斷線一樣。要說清楚原因、不送出，不能說成「連不到」。

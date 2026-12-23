@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { MAX_BODY_BYTES, MAX_REPLY_TOKENS, planMessages, type PlanRequest } from "@cut/director-protocol";
+import { MAX_BODY_BYTES, MAX_REPLY_TOKENS, MAX_TRANSLATE_TOKENS, planMessages, translateMessages, type PlanRequest, type TranslateRequest } from "@cut/director-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handle, type Deps, type Env } from "./app";
 import { consume, peek, type CounterStore } from "./quota";
@@ -101,7 +101,9 @@ describe("/health 與 CORS", () => {
     expect((await handle(request("/check", { method: "POST", body: "{}" }), env(), deps)).status).toBe(405);
     const missing = await read(await handle(request("/nope"), env(), deps));
     expect(missing.status).toBe(404);
-    expect(missing.body.message).toContain("/plan");
+    expect(missing.body.message).toContain("/plan、/translate");
+    // 物件內建的屬性名稱不是路徑。
+    expect((await handle(request("/constructor", { method: "POST", body: "{}" }), env(), deps)).status).toBe(404);
   });
 });
 
@@ -241,6 +243,41 @@ describe("/plan", () => {
     const { text, body } = await read(await handle(plan(), env(), deps));
     expect(text.startsWith(" ")).toBe(true);
     expect(body.ok).toBe(true);
+  });
+});
+
+describe("/translate", () => {
+  const body: TranslateRequest = { v: 1, to: "en", part: { index: 1, count: 1 }, lines: [{ n: 1, t: "大家好" }, { n: 2, t: "今天去澎湖" }] };
+  const translate = () => request("/translate", { method: "POST", body: JSON.stringify(body) });
+  const REPLY = '{"lines":[{"n":2,"t":"Off to Penghu"},{"n":1,"t":"Hi everyone"}]}';
+
+  it("送出翻譯的提示詞、每一句都有才收，回傳照編號排好的翻譯與次數", async () => {
+    const { deps, chat } = makeDeps();
+    chat.mockResolvedValueOnce(REPLY);
+    expect((await read(await handle(translate(), env(), deps))).body).toEqual({
+      ok: true,
+      reply: { lines: [{ n: 1, t: "Hi everyone" }, { n: 2, t: "Off to Penghu" }] },
+      used: { day: 1, month: 1 },
+      limits: { day: 3, month: 10 },
+    });
+    const [, , messages, options] = chat.mock.calls[0]!;
+    expect(messages).toEqual(translateMessages(body));
+    expect(options.maxTokens).toBe(MAX_TRANSLATE_TOKENS);
+    expect([REPLY, '{"lines":[{"n":1,"t":"Hi"}]}', '{"lines":[{"n":1,"t":"大家好"},{"n":2,"t":"今天去澎湖"}]}'].map(options.validate)).toEqual([true, false, false]);
+  });
+
+  it("通關密語、請求格式、次數和剪輯導演同一套；說明裡不提沒有的替代方法", async () => {
+    const { deps, chat, counts } = makeDeps();
+    expect((await handle(request("/translate", { method: "POST", body: JSON.stringify(body), passcode: "wrong-passcode-123" }), env(), deps)).status).toBe(401);
+    const planBody = await read(await handle(request("/translate", { method: "POST", body: JSON.stringify(planRequest()) }), env(), deps));
+    expect([planBody.status, planBody.body.message]).toEqual([400, "不認識的語言"]);
+    expect(counts.size).toBe(0);
+
+    chat.mockResolvedValue("I can't help with that");
+    const failed = await read(await handle(translate(), env({ DAILY_LIMIT: "1" }), deps));
+    expect(failed.body).toMatchObject({ ok: false, code: "ai_failed", message: "AI 的回覆格式不對，這次沒有翻譯。可以再按一次。" });
+    const blocked = await read(await handle(translate(), env({ DAILY_LIMIT: "1" }), deps));
+    expect(blocked.body).toMatchObject({ code: "quota_day", message: "今天的 AI 次數（1 次）用完了，明天（台灣時間 0 點）恢復。要提高上限就改 GitHub 的 Actions 變數 CUT_AI_DAILY_LIMIT。" });
   });
 });
 

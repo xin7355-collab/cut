@@ -1,7 +1,7 @@
 import type { ColorValues } from "@cut/editor-core";
 import {
   asObjects, BACKGROUND_MUSIC_ROLE, formatClock, isFrozen, isObject, sourceOffsetAt, type AssetView, type Backdrop, type CaptionView, type ClipShape, type ClipTiming,
-  type GraphicView, type JsonObject, type ProjectView, type SlowZoom, type TrackView, type TransformView,
+  type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SlowZoom, type TrackView, type TransformView,
 } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
@@ -58,6 +58,8 @@ export interface RenderPlan {
   audio: AudioSegment[];
   captions: CaptionView[];
   captionStyle: CaptionDrawStyle | null;
+  /** 講到哪個字，哪個字變色；沒開是 null。 */
+  karaoke: Karaoke | null;
   /** 輸出需要、但還沒連結手機檔案的影片與照片：缺一個就不能輸出（畫面會黑掉一段）。 */
   missingVideo: AssetView[];
   /** 沒連結的疊加畫面（子母畫面、浮水印）：照樣能輸出，只是不會出現，所以只提醒。 */
@@ -150,6 +152,13 @@ function audibleSegments(view: ProjectView, track: TrackView): AudioSegment[] {
 /** 聲音軌（背景音樂、旁白）上要出聲的片段，依時間排序。預覽另外用一個播放器播它們，輸出時和主畫面的聲音混在一起。 */
 export function musicSegments(view: ProjectView): AudioSegment[] {
   return view.tracks.filter((track) => track.kind === "audio").flatMap((track) => audibleSegments(view, track)).sort((a, b) => a.start - b.start);
+}
+
+/** 整支會出聲的片段（主畫面、疊加的畫面、聲音軌），依時間排序。 */
+export function soundSegments(view: ProjectView): AudioSegment[] {
+  const main = mainVideoTrack(view);
+  return [...(main ? audibleSegments(view, main) : []), ...overlayTracks(view).flatMap((track) => audibleSegments(view, track)), ...musicSegments(view)]
+    .sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -257,8 +266,7 @@ export function buildRenderPlan(doc: JsonObject, view: ProjectView, linked: Read
   // 沒連結的疊加畫面在輸出時跳過（missingOverlays 會提醒），主畫面沒連結才擋下來。
   const allOverlays = overlaySegments(view);
   const overlays = allOverlays.map((segments) => segments.filter((segment) => linked.has(segment.assetId))).filter((segments) => segments.length > 0);
-  const audio = [...(main ? audibleSegments(view, main) : []), ...overlayTracks(view).flatMap((track) => audibleSegments(view, track)), ...musicSegments(view)]
-    .sort((a, b) => a.start - b.start);
+  const audio = soundSegments(view);
 
   const unlinked = (ids: string[], except: ReadonlySet<string> = new Set()) => [...new Set(ids)]
     .filter((id) => !linked.has(id) && !except.has(id))
@@ -284,6 +292,7 @@ export function buildRenderPlan(doc: JsonObject, view: ProjectView, linked: Read
     audio,
     captions: view.captions.filter((caption) => caption.text.trim() && caption.duration > EPSILON),
     captionStyle: captionDrawStyle(doc),
+    karaoke: view.karaoke,
     missingVideo,
     missingOverlays,
     missingAudio,

@@ -1,6 +1,6 @@
 name: Deploy AI service
 
-# 部署 AI 剪輯導演的代理服務（Cloudflare Worker，services/ai-proxy）。設定步驟見 docs/AI_SETUP.md。
+# 部署 AI 剪輯導演、字幕翻譯的代理服務（Cloudflare Worker，services/ai-proxy）。設定步驟見 docs/AI_SETUP.md。
 # 金鑰與通關密語只從 GitHub Secrets 帶進 Cloudflare，不進 repo、不印出來。
 'on':
   push:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: 部署 AI 服務並實際呼叫一次
+    name: 部署 AI 服務並實際呼叫
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -167,7 +167,7 @@ jobs:
           if [[ "$MONTHLY_LIMIT" =~ ^[0-9]+$ ]]; then args+=(--var "MONTHLY_LIMIT:$MONTHLY_LIMIT"); fi
           npx --yes "wrangler@${WRANGLER_VERSION}" "${args[@]}"
 
-      # 部署成功不代表能用：用通關密語問一次狀態，再用假的三句逐字稿實際請 AI 挑一次（用掉 1 次額度）。
+      # 部署成功不代表能用：用通關密語問一次狀態，再用假的三句逐字稿實際請 AI 挑一次、翻譯一次（用掉 2 次額度）。
       - name: Check the live service
         if: steps.config.outputs.ready == 'true'
         env:
@@ -199,21 +199,28 @@ jobs:
             echo "::error::服務取不到 ${PROVIDER} 的模型清單：多半是金鑰不對或被停用，請重新產生金鑰、更新 GitHub Secret 後重跑。"
             exit 1
           fi
-          printf '%s' '{"v":1,"style":"highlights","target":null,"part":{"index":1,"count":1},"lines":[{"n":1,"d":2.5,"t":"大家好，今天要介紹澎湖的海"},{"n":2,"d":1,"t":"嗯"},{"n":3,"d":3,"t":"這裡的海水非常清澈，適合浮潛"}]}' > "$out/plan.json"
-          curl -sS --max-time 240 -X POST -H @"$out/auth.txt" -H 'Content-Type: application/json' --data-binary @"$out/plan.json" "$URL/plan" -o "$out/reply.json" || true
-          result="$(node -e 'try { const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(j.ok ? "ok" : (j.code || "?") + "：" + j.message); } catch { process.stdout.write("看不懂的回應"); }' "$out/reply.json")"
           {
             echo "### AI 服務已部署"
             echo "- 網址：$URL（已寫進網頁，下次網頁部署後生效）"
             echo "- 供應商：$PROVIDER，可用模型 $models 個"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$result" = "ok" ]; then
-            echo "- 實際請 AI 挑一次：成功" >> "$GITHUB_STEP_SUMMARY"
-          else
-            # AI 暫時忙碌（限流、額度）不是部署壞掉：警告就好，手機上照樣可以用本機整理。
-            echo "- 實際請 AI 挑一次：沒成功（${result:0:300}）" >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning::部署成功，但這次實際請 AI 挑段落沒成功：${result:0:300}"
-          fi
+          # 實際請 AI 做一次：try_ai 路徑 說明 請求內容。
+          try_ai() {
+            local result
+            rm -f "$out/reply.json"
+            printf '%s' "$3" > "$out/request.json"
+            curl -sS --max-time 240 -X POST -H @"$out/auth.txt" -H 'Content-Type: application/json' --data-binary @"$out/request.json" "$URL/$1" -o "$out/reply.json" || true
+            result="$(node -e 'try { const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(j.ok ? "ok" : (j.code || "?") + "：" + j.message); } catch { process.stdout.write("看不懂的回應"); }' "$out/reply.json")"
+            if [ "$result" = "ok" ]; then
+              echo "- 實際請 AI $2一次：成功" >> "$GITHUB_STEP_SUMMARY"
+            else
+              # AI 暫時忙碌（限流、額度）不是部署壞掉：警告就好，手機上不用 AI 的功能都照常。
+              echo "- 實際請 AI $2一次：沒成功（${result:0:300}）" >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::部署成功，但這次實際請 AI $2沒成功：${result:0:300}"
+            fi
+          }
+          try_ai plan "挑段落" '{"v":1,"style":"highlights","target":null,"part":{"index":1,"count":1},"lines":[{"n":1,"d":2.5,"t":"大家好，今天要介紹澎湖的海"},{"n":2,"d":1,"t":"嗯"},{"n":3,"d":3,"t":"這裡的海水非常清澈，適合浮潛"}]}'
+          try_ai translate "翻譯" '{"v":1,"to":"en","part":{"index":1,"count":1},"lines":[{"n":1,"t":"大家好，今天要介紹澎湖的海"},{"n":2,"t":"這裡的海水非常清澈，適合浮潛"}]}'
 
       - name: Rebuild the web page with the service address
         if: steps.config.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'

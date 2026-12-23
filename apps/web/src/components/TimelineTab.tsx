@@ -7,6 +7,7 @@ import { mainVideoTrack, visualSegments } from "../media/plan";
 import type { TimeRange } from "../media/silence";
 import { moveTitlePatch, titleNoun } from "../media/titleStyles";
 import { measureText } from "../media/titles";
+import { revealBelow } from "../lib/scroll";
 import { playheadToShow, type Selection, type Span } from "../state/selection";
 import { CopyProgress, MediaNotice } from "./media";
 import { AIDirector } from "./AIDirector";
@@ -22,7 +23,7 @@ import { SilenceCut } from "./SilenceCut";
 import { SlowZoomAll } from "./SlowZoom";
 import { Timeline } from "./Timeline";
 import { TitlePanel } from "./TitlePanel";
-import { Button, Card, ToolTabs } from "./ui";
+import { Button, Card, STICKY_PREVIEW, ToolTabs } from "./ui";
 import { Versions } from "./Versions";
 
 const ZOOM_LEVELS = [2, 4, 8, 16, 32, 64, 128, 256, 512];
@@ -97,9 +98,7 @@ export function TimelineTab(props: TimelineProps) {
   useLayoutEffect(() => {
     if (!reveal.current || !panel.current) return;
     reveal.current = false;
-    const style = preview.current ? getComputedStyle(preview.current) : null;
-    const covered = preview.current && style?.position === "sticky" ? Number.parseFloat(style.top) + preview.current.offsetHeight : 72;
-    window.scrollBy({ top: panel.current.getBoundingClientRect().top - covered - 8 });
+    revealBelow(panel.current, preview.current);
   }, [selection]);
 
   /** 字卡、疊加的畫面：選起來，順便把播放頭移到看得到它的地方。 */
@@ -143,18 +142,11 @@ export function TimelineTab(props: TimelineProps) {
   const group = groups.some((item) => item.id === props.projectTool) ? props.projectTool : groups[0]!.id;
 
   return (
-    <Card className="group/timeline space-y-3 px-0 pb-3">
+    <Card className="group/tab space-y-3 px-0 pb-3">
       {/* 有連結影片才顯示預覽；電腦專案沒有影片時不佔版面。手機專案重新整理後提示重新選影片。 */}
       {linkedAny ? (
         <>
-          {/*
-            選了東西時預覽停在畫面上方：下面的面板很長，調大小、顏色時才看得到變化。
-            矮的螢幕（橫著拿）停著就沒有空間放面板了，不停；打字時也不停，鍵盤彈出來後會蓋住輸入框。
-          */}
-          <div
-            ref={preview}
-            className={selected ? "top-[calc(3.75rem+env(safe-area-inset-top))] z-10 bg-slate-900 pb-2 group-has-[textarea:focus]/timeline:static! [@media(min-height:600px)]:sticky" : ""}
-          >
+          <div ref={preview} className={selected ? STICKY_PREVIEW : ""}>
             <PreviewPlayer sessionKey={session.key} view={view} doc={session.history.present} playhead={playhead} setPlayhead={setPlayhead} selection={selection} onSelect={setSelection} onMove={move} />
           </div>
           <CopyProgress sessionKey={session.key} />

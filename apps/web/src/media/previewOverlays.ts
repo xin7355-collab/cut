@@ -1,4 +1,6 @@
-import type { GraphicView } from "@cut/project-adapter";
+import type { CaptionView, GraphicView } from "@cut/project-adapter";
+import { CaptionPainter, type CaptionLooks } from "./captionPainter";
+import { activeCaptions } from "./captions";
 import { gradeKey } from "./color";
 import type { GraderPool } from "./colorGl";
 import { rasterSource } from "./frames";
@@ -214,6 +216,60 @@ function release({ element, unguard }: OverlayVideo): void {
   element.remove();
 }
 
+/** 文字用的畫布照螢幕的密度開，字才不會糊。 */
+function sharpSize(box: Size): Size {
+  const ratio = Math.min(3, window.devicePixelRatio || 1);
+  return { width: Math.round(box.width * ratio), height: Math.round(box.height * ratio) };
+}
+
+/** 預覽上的字幕：和輸出同一套排版（captionPainter.ts），這裡看到的位置、大小、換行就是輸出的樣子。 */
+export class PreviewCaptions {
+  private painter: CaptionPainter | null = null;
+  private looks: CaptionLooks | null = null;
+  private key = "";
+  /** 畫布上現在是哪幾句；null 是要重畫。 */
+  private shown: readonly CaptionView[] | null = null;
+
+  constructor(private readonly canvas: HTMLCanvasElement) {}
+
+  /** looks 換了一個新的物件就全部重排，所以沒變的時候要傳同一個。 */
+  paint(captions: readonly CaptionView[], looks: CaptionLooks, time: number, box: Size, project: Size, playing: boolean): void {
+    if (!box.width || !box.height) return;
+    const size = sharpSize(box);
+    const key = [size.width, size.height, project.width, project.height].join("x");
+    if (key !== this.key) {
+      this.key = key;
+      this.canvas.width = size.width;
+      this.canvas.height = size.height;
+      this.painter = null;
+    }
+    if (!this.painter || looks !== this.looks) {
+      this.painter = new CaptionPainter(size, project, looks);
+      this.looks = looks;
+      this.shown = null;
+    }
+    const visible = activeCaptions(captions, time);
+    const same = this.shown?.length === visible.length && visible.every((caption, index) => caption === this.shown![index]);
+    // 逐字變色每一格都不一樣；其他時候同一句只畫一次，播放時省電。
+    if (same && (!looks.karaoke || !visible.length)) return;
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, size.width, size.height);
+    this.painter.draw(ctx, visible, time, !playing);
+    this.shown = visible;
+  }
+
+  /** 字型剛下載好：字寬變了，重新排版。 */
+  refresh(): void {
+    this.painter = null;
+  }
+
+  dispose(): void {
+    this.painter = null;
+    releaseCanvas(this.canvas);
+  }
+}
+
 /** 預覽上的字卡、貼圖：另一張透明的畫布（在字幕上面，和輸出的順序一樣）。 */
 export class PreviewTitles {
   private painter: TitlePainter | null = null;
@@ -224,8 +280,7 @@ export class PreviewTitles {
 
   paint(titles: readonly GraphicView[], time: number, box: Size, project: Size, playing: boolean): void {
     if (!box.width || !box.height) return;
-    const ratio = Math.min(3, window.devicePixelRatio || 1);
-    const size = { width: Math.round(box.width * ratio), height: Math.round(box.height * ratio) };
+    const size = sharpSize(box);
     const key = [size.width, size.height, project.width, project.height].join("x");
     if (!this.painter || key !== this.key) {
       this.painter?.clear();

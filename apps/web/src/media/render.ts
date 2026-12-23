@@ -1,6 +1,6 @@
 import { AudioSampleSource, CanvasSource, Mp4OutputFormat, Quality, canEncodeVideo, type AudioCodec } from "mediabunny";
 import { OUTPUT_SAMPLE_RATE } from "./audio";
-import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
+import { CaptionPainter } from "./captionPainter";
 import { GraderPool } from "./colorGl";
 import type { OpenedAsset } from "./decode";
 import { prepareExportAudio, type ExportAudio } from "./exportAudio";
@@ -12,9 +12,10 @@ import { fontNotes, fontRequests, loadFonts, withoutFamilies } from "./fonts";
 import { edgeFade, programFade } from "./mastering";
 import { AUDIO_BITRATE, estimateBytes, outputSize, videoBitrate, type QualityId } from "./plan";
 import { Stage } from "./stage";
-import { measureText, TitlePainter } from "./titles";
+import { TitlePainter } from "./titles";
 import { TrackFrames } from "./trackFrames";
 import { needsPrevious } from "./transitions";
+import { measureVoice, voiceOf } from "./voiceMeter";
 import { holdReload } from "../lib/updateGate";
 
 export interface RenderOptions extends ExportOptions {
@@ -80,6 +81,12 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
     }
 
+    if (plan.karaoke && plan.captionStyle && plan.captions.length) {
+      const report = (fraction: number) => options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0, stage: "captions", fraction });
+      await measureVoice(plan.audio, plan.captions, media, { signal, opened, onProgress: report });
+      options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
+    }
+
     if (audioCodec) {
       // 拉平要先把整支的聲音量一遍：在開始寫檔之前做，中途取消不會留下半個檔案。
       audio = await prepareExportAudio({
@@ -122,6 +129,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     const started = performance.now();
     stage = new Stage(size, plan, graders);
     titles = new TitlePainter(size, plan);
+    const captions = new CaptionPainter(size, plan, { style: plan.captionStyle, karaoke: plan.karaoke, voice: voiceOf(plan.audio, media) });
     const context = { media, opened, graders, size, fps: plan.fps, frameCount: plan.frameCount };
     const main = new TrackFrames(plan.video, context, "main");
     const overlays = plan.overlays.map((segments, level) => new TrackFrames(segments, context, `overlay-${level}`));
@@ -141,11 +149,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
           const layer = await track.at(frame);
           if (layer?.source) stage.overlay(ctx, layer.segment, layer.source, time, level);
         }
-        const captions = activeCaptions(plan.captions, time);
-        if (captions.length && plan.captionStyle) {
-          const layout = layoutCaptions(captions, plan.captionStyle, size, plan.height, measureText);
-          if (layout) drawCaptionLayout(ctx, layout);
-        }
+        captions.draw(ctx, plan.captions, time);
         titles.draw(ctx, plan.graphics, time);
         // 開頭從黑畫面淡入、結尾淡出到黑（字幕、字卡一起）：蓋一層半透明的黑。
         const visible = fadeIn > 0 || fadeOut > 0 ? edgeFade(time, plan.duration, fadeIn, fadeOut) : 1;

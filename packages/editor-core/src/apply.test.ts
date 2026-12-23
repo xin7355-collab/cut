@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   alignTime, asObjects, BACKGROUND_MUSIC_ROLE, createPhoneProject, isObject, newMediaAsset, newTimelineClip, parseEditkinText, serializeEditkin, toFrame, validateEditable,
-  type JsonObject,
+  type CaptionLook, type JsonObject,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import { applyEdit, EditError, type AssetInput, type ClipInput, type CreativePatch, type EditCommand } from "./index";
@@ -761,9 +761,54 @@ describe("字幕", () => {
     const next = edit(doc, { type: "set_caption_style", patch: { fontSize: 60, color: "#FFEE00", bold: false } });
     expect(Object.keys(next.captionStyle as JsonObject)).toEqual(Object.keys(doc.captionStyle as JsonObject));
     expect(next.captionStyle).toMatchObject({ fontSize: 60, color: "#FFEE00", bold: false, outlineWidth: 4 });
+    // 第二行翻譯的大小、顏色也是同一個指令。
+    expect(edit(doc, { type: "set_caption_style", patch: { translationFontSize: 48, translationColor: "#00FF00" } }).captionStyle)
+      .toEqual({ ...(doc.captionStyle as JsonObject), translationFontSize: 48, translationColor: "#00FF00" });
+    expect(errorCode(() => edit(doc, { type: "set_caption_style", patch: { translationFontSize: 0 } }))).toBe("OUT_OF_RANGE");
     expect(errorCode(() => edit(doc, { type: "set_caption_style", patch: { color: "red" } }))).toBe("OUT_OF_RANGE");
     expect(errorCode(() => edit(doc, { type: "set_caption_style", patch: { alignment: 10 } }))).toBe("OUT_OF_RANGE");
     expect(() => edit(doc, { type: "set_caption_style", patch: {} })).toThrow(EditError);
+  });
+
+  it("單句樣式：整組換掉，拿掉後和原本一模一樣；不合法的、不認得的拒絕", () => {
+    const doc = load("penghu-trip");
+    const own = (style: CaptionLook | null, captionId = "caption-2"): EditCommand => ({ type: "set_caption_own", captionId, patch: { style } });
+    const looks = (value: JsonObject) => asObjects(value.captions).map((item) => item.cut);
+    const red = edit(doc, own({ color: "#FF0000", scale: 1.5 }));
+    expect(looks(red)).toEqual([undefined, { style: { color: "#FF0000", scale: 1.5 } }, undefined, undefined]);
+    // 換一組：上一組的大小不會留著。
+    expect(looks(edit(red, own({ bold: false })))[1]).toEqual({ style: { bold: false } });
+    expect(edit(red, own(null))).toEqual(doc);
+    expect(edit(red, own({}))).toEqual(doc);
+    expect(errorCode(() => edit(doc, own({ scale: 50 })))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, own({ sparkle: 1 } as never)))).toBe("OUT_OF_RANGE");
+    expect(errorCode(() => edit(doc, own({ bold: true }, "nope")))).toBe("NOT_FOUND");
+    expect(errorCode(() => edit(doc, { type: "set_caption_own", captionId: "caption-2", patch: { color: "#FF0000" } as never }))).toBe("BAD_DATA");
+  });
+
+  it("單句樣式跟著那一句走：改字、剪空白、變速、插入空位、複製片段都留著", () => {
+    const phone = createPhoneProject([{ name: "a.MOV", duration: 8, width: 1080, height: 1920 }], { name: "測試", newId: () => "a" }).doc;
+    const doc: JsonObject = { ...phone, captions: [{ id: "c1", text: "重點", start: 5, duration: 1, cut: { style: { alignment: 5 } } }] };
+    const commands: EditCommand[] = [
+      { type: "update_caption", captionId: "c1", patch: { text: "改過", start: 1 } },
+      { type: "smart_cut_clip", clipId: "clip-a", keepRanges: [{ start: 2, end: 8 }], segmentIds: ["clip-a"] },
+      { type: "set_clip_speed", clipId: "clip-a", speed: { rate: 2 } },
+      { type: "insert_gap", at: 0, seconds: 2 },
+      { type: "duplicate_clip", clipId: "clip-a", newClipId: "clip-b" },
+    ];
+    for (const command of commands) {
+      const captions = asObjects(edit(doc, command).captions);
+      expect(captions.length, command.type).toBeGreaterThan(0);
+      for (const caption of captions) expect(caption.cut, command.type).toEqual({ style: { alignment: 5 } });
+    }
+  });
+
+  it("逐字變色存在專案上，和背景互不影響；拿掉就乾淨", () => {
+    const doc = load("penghu-trip");
+    const both = edit(edit(doc, { type: "set_project_own", patch: { backdrop: "blur" } }), { type: "set_project_own", patch: { karaoke: { mode: "word", color: "#FFE14D" } } });
+    expect(both.cut).toEqual({ backdrop: "blur", karaoke: { mode: "word", color: "#FFE14D" } });
+    expect(edit(both, { type: "set_project_own", patch: { karaoke: null } }).cut).toEqual({ backdrop: "blur" });
+    expect(errorCode(() => edit(doc, { type: "set_project_own", patch: { karaoke: { mode: "word", color: "yellow" } as never } }))).toBe("OUT_OF_RANGE");
   });
 });
 

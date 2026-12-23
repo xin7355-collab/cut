@@ -109,7 +109,13 @@ function deviceLabel(device: AsrDevice): string {
   return device === "webgpu" ? "WebGPU（顯示晶片）" : "CPU";
 }
 
-export function AutoCaptions({ controller, view }: { controller: SessionController; view: ProjectView }) {
+export function AutoCaptions({ controller, view, onBusy, onShowLines }: {
+  controller: SessionController;
+  view: ProjectView;
+  /** 開始、結束辨識：辨識時要把記憶體讓出來。 */
+  onBusy: (busy: boolean) => void;
+  onShowLines: () => void;
+}) {
   const session = controller.session!;
   const media = useMedia(session.key);
   const doc = session.history.present;
@@ -124,7 +130,6 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
   const [language, setLanguage] = useState<SpeechLanguage>(initial.settings.language);
   const [device, setDevice] = useState<AsrDeviceChoice>(initial.settings.device);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
-  const [open, setOpen] = useState(initial.interrupted !== null);
   const [interrupted, setInterrupted] = useState<Interrupted | null>(initial.interrupted);
   const [, setTick] = useState(0);
   const abort = useRef<AbortController | null>(null);
@@ -133,6 +138,8 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
 
   // 離開字幕分頁（或關掉專案）就取消，不在背景偷偷跑、佔著幾百 MB 記憶體。
   useEffect(() => () => abort.current?.abort(), []);
+  const running = status.kind === "running";
+  useEffect(() => onBusy(running), [onBusy, running]);
   useEffect(() => {
     if (status.kind !== "running") return;
     // 辨識到一半換新版會整段白做（模型也要重載）：做完才換（見 updateGate）。
@@ -270,128 +277,125 @@ export function AutoCaptions({ controller, view }: { controller: SessionControll
     void copyText(text).then((ok) => toast(ok ? "已複製：可以貼到訊息裡給開發者。" : "這個瀏覽器不允許複製，請改用 Safari。", ok ? "success" : "error"));
   };
 
-  const running = status.kind === "running";
   const editable = view.editable.captions;
   const replaceable = view.captions.filter((caption) => caption.deletable).length;
 
   return (
-    <details className="group rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open || running} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="auto-captions">
-      <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
-        自動字幕（實驗）
-      </summary>
-      <div className="space-y-3 pb-3 leading-relaxed">
-        <p>用手機把影片裡的對白轉成字幕。聲音只在這支手機上處理、不會上傳；第一次要下載辨識模型，建議用 Wi-Fi。</p>
-        <Help summary="這是什麼、要注意什麼">
-          <p>這是給你在 iPhone 上試「速度和準確度」的實驗版。試完請按「複製測試結果」貼給開發者，決定要不要正式做、用哪個模型。</p>
-          <p>辨識用開源的 Whisper 模型，從 Hugging Face 下載（{ASR_MODELS.map((item) => `${item.id} 約 ${item.approxMB.wasm}～${item.approxMB.webgpu} MB`).join("、")}，用顯示晶片時比較大），下載過就存在手機裡，下次不用再下載；下載到一半斷掉的，下次只補沒下載完的檔案。只有下載模型會連網路，影片和聲音都不會離開手機。</p>
-          <p>需要 iOS 26 以上的 Safari（網頁要能處理聲音）。有顯示晶片（WebGPU）會快很多；不行時自動改用 CPU，比較慢。</p>
-          <p>最吃記憶體的是「載入模型到記憶體」和「辨識」兩段。iPhone 記憶體不夠時，系統會直接把網頁關掉（畫面重新載入）；下次打開這裡會說明停在哪裡，並自動改用比較省記憶體的設定。tiny 最省記憶體。</p>
-          <p>辨識時請留在這個畫面、不要鎖定螢幕；切到別的分頁會取消。一次最多 {MAX_SPEECH_SECONDS / 60} 分鐘。</p>
-        </Help>
-        {interrupted ? <InterruptedNote value={interrupted} onCopy={() => copyReport(interruptedReport(interrupted.run))} onDismiss={dismissInterrupted} /> : null}
+    <div className="space-y-3 rounded-xl bg-slate-800/50 p-3 text-sm leading-relaxed text-slate-300" data-testid="auto-captions">
+      <h2 className="font-medium text-slate-200">自動字幕（實驗）</h2>
+      <p>用手機把影片裡的對白轉成字幕。聲音只在這支手機上處理、不會上傳；第一次要下載辨識模型，建議用 Wi-Fi。</p>
+      <Help summary="這是什麼、要注意什麼">
+        <p>這是給你在 iPhone 上試「速度和準確度」的實驗版。試完請按「複製測試結果」貼給開發者，決定要不要正式做、用哪個模型。</p>
+        <p>辨識用開源的 Whisper 模型，從 Hugging Face 下載（{ASR_MODELS.map((item) => `${item.id} 約 ${item.approxMB.wasm}～${item.approxMB.webgpu} MB`).join("、")}，用顯示晶片時比較大），下載過就存在手機裡，下次不用再下載；下載到一半斷掉的，下次只補沒下載完的檔案。只有下載模型會連網路，影片和聲音都不會離開手機。</p>
+        <p>需要 iOS 26 以上的 Safari（網頁要能處理聲音）。有顯示晶片（WebGPU）會快很多；不行時自動改用 CPU，比較慢。</p>
+        <p>最吃記憶體的是「載入模型到記憶體」和「辨識」兩段。iPhone 記憶體不夠時，系統會直接把網頁關掉（畫面重新載入）；下次打開這裡會說明停在哪裡，並自動改用比較省記憶體的設定。tiny 最省記憶體。</p>
+        <p>辨識時請留在這個畫面、不要鎖定螢幕；切到別的分頁會取消。一次最多 {MAX_SPEECH_SECONDS / 60} 分鐘。</p>
+      </Help>
+      {interrupted ? <InterruptedNote value={interrupted} onCopy={() => copyReport(interruptedReport(interrupted.run))} onDismiss={dismissInterrupted} /> : null}
 
+      <div className="grid gap-2">
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-400">模型</span>
+          <select value={model} disabled={running} onChange={(event) => choose({ model: event.target.value as AsrModelId })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="辨識模型">
+            {ASR_MODELS.map((item) => <option key={item.id} value={item.id}>{item.label}（{approxDownload(item, device)}）</option>)}
+          </select>
+        </label>
+        {/* 一行一個：iPhone 寬度放兩個會把「中文（轉成台灣繁體）」「自動（先用顯示晶片）」切掉一半。 */}
         <div className="grid gap-2">
           <label className="block">
-            <span className="mb-1 block text-xs text-slate-400">模型</span>
-            <select value={model} disabled={running} onChange={(event) => choose({ model: event.target.value as AsrModelId })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="辨識模型">
-              {ASR_MODELS.map((item) => <option key={item.id} value={item.id}>{item.label}（{approxDownload(item, device)}）</option>)}
+            <span className="mb-1 block text-xs text-slate-400">語言</span>
+            <select value={language} disabled={running} onChange={(event) => choose({ language: event.target.value as SpeechLanguage })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="辨識語言">
+              {SPEECH_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
             </select>
           </label>
-          {/* 一行一個：iPhone 寬度放兩個會把「中文（轉成台灣繁體）」「自動（先用顯示晶片）」切掉一半。 */}
-          <div className="grid gap-2">
-            <label className="block">
-              <span className="mb-1 block text-xs text-slate-400">語言</span>
-              <select value={language} disabled={running} onChange={(event) => choose({ language: event.target.value as SpeechLanguage })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="辨識語言">
-                {SPEECH_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs text-slate-400">運算方式</span>
-              <select value={device} disabled={running} onChange={(event) => choose({ device: event.target.value as AsrDeviceChoice })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="運算方式">
-                <option value="auto">自動（先用顯示晶片）</option>
-                <option value="wasm">只用 CPU（比較用）</option>
-              </select>
-            </label>
+          <label className="block">
+            <span className="mb-1 block text-xs text-slate-400">運算方式</span>
+            <select value={device} disabled={running} onChange={(event) => choose({ device: event.target.value as AsrDeviceChoice })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="運算方式">
+              <option value="auto">自動（先用顯示晶片）</option>
+              <option value="wasm">只用 CPU（比較用）</option>
+            </select>
+          </label>
+        </div>
+        {audioTrackSegments ? (
+          <label className="flex min-h-11 items-start gap-3 py-1">
+            <input type="checkbox" checked={withAudioTracks} disabled={running} onChange={(event) => setWithAudioTracks(event.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400" />
+            <span>
+              也辨識聲音軌（{audioTrackSegments} 段）
+              <span className="block text-xs text-slate-400">聲音軌放的是旁白才勾。背景音樂會讓字幕亂掉，預設只聽影片本身的聲音。</span>
+            </span>
+          </label>
+        ) : null}
+      </div>
+
+      {status.kind === "running" ? (
+        <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="auto-captions-progress">
+          <div className="flex justify-between gap-2">
+            <p>{stageLabel(status.progress)}</p>
+            <span className="sr-only" aria-live="polite">{stageName(status.progress)}</span>
+            <span className="shrink-0 text-slate-400 tabular-nums">{Math.floor((Date.now() - status.startedAt) / 1000)} 秒</span>
           </div>
-          {audioTrackSegments ? (
-            <label className="flex min-h-11 items-start gap-3 py-1">
-              <input type="checkbox" checked={withAudioTracks} disabled={running} onChange={(event) => setWithAudioTracks(event.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400" />
-              <span>
-                也辨識聲音軌（{audioTrackSegments} 段）
-                <span className="block text-xs text-slate-400">聲音軌放的是旁白才勾。背景音樂會讓字幕亂掉，預設只聽影片本身的聲音。</span>
-              </span>
-            </label>
+          <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="自動字幕進度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(overall(status.progress) * 100)}>
+            <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${overall(status.progress) * 100}%` }} />
+          </div>
+          <p className="text-xs text-amber-200">
+            {status.progress.stage === "load" ? "這一步最吃記憶體，可能要等一下。" : ""}請留在這個畫面、不要鎖定螢幕；切到別的分頁或 App 會中斷。
+          </p>
+          <Button tone="ghost" className="w-full" onClick={() => abort.current?.abort()}>取消</Button>
+        </div>
+      ) : status.kind === "done" ? (
+        <div className="space-y-2 rounded-xl bg-emerald-950/40 p-3" data-testid="auto-captions-done">
+          <p className="text-emerald-100">
+            ✅ 辨識出 {status.captions.length} 句・花了 {(status.metrics.recognizeMs / 1000).toFixed(1)} 秒（聲音 {formatClock(status.metrics.audioSeconds)}，
+            {realTimeFactor(status.metrics.recognizeMs, status.metrics.audioSeconds).toFixed(2)} 倍時間）・{deviceLabel(status.metrics.device)}
+          </p>
+          {status.metrics.fallbackReason && status.metrics.device === "wasm" && status.choice.device === "auto" ? <p className="text-amber-200">⚠️ 沒用上顯示晶片：{status.metrics.fallbackReason}</p> : null}
+          {status.metrics.skipped ? <p className="text-slate-300">略過 {status.metrics.skipped} 句 Whisper 常見的幻聽句子（沒人講卻冒出來的字幕署名等）。</p> : null}
+          {status.notes.map((note) => <p key={note} className="text-amber-200">⚠️ {note}</p>)}
+          {status.captions.length ? (
+            <ol className="max-h-60 space-y-1 overflow-y-auto rounded-lg bg-slate-950/60 p-2" data-testid="auto-captions-preview">
+              {status.captions.map((caption, index) => (
+                <li key={`${caption.start}-${index}`} className="flex gap-2">
+                  <span className="shrink-0 font-mono text-xs leading-5 text-slate-400 tabular-nums">{formatClock(caption.start)}</span>
+                  <span className="min-w-0 break-words text-slate-100">{caption.text}</span>
+                </li>
+              ))}
+            </ol>
+          ) : <p className="text-amber-200">沒有辨識出任何對白（可能都是音樂或環境音）。</p>}
+          {status.applied !== null ? (
+            <>
+              <p className="text-emerald-200">已加入 {status.applied} 句字幕：按上方的「復原」可以整批拿掉。</p>
+              <Button tone="primary" className="w-full" onClick={onShowLines}>看每一句、改錯字</Button>
+            </>
+          ) : status.captions.length ? (
+            <>
+              {!editable ? <p className="text-amber-200">⛔ 這個專案的字幕只能檢視，不能加入。</p> : null}
+              <Button tone="primary" className="w-full" disabled={!editable} onClick={() => apply(false)}>加到字幕（可復原）</Button>
+              {replaceable ? (
+                <Button className="w-full" disabled={!editable} onClick={() => apply(true)}>
+                  取代現有的 {replaceable} 句字幕（可復原）
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+          <Button className="w-full" onClick={() => copyReport(speechReport(status.metrics, status.captions))}>複製測試結果</Button>
+          <Button tone="ghost" className="w-full" onClick={() => setStatus({ kind: "idle" })}>重新辨識</Button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <Button tone="primary" className="w-full" disabled={blocker !== null} onClick={() => void start()}>開始辨識</Button>
+          {blocker ? <p className="text-slate-400">{blocker}</p> : null}
+          {status.kind === "error" ? (
+            <div className="space-y-2 rounded-xl bg-rose-950/60 p-3 text-rose-100" role="alert" data-testid="auto-captions-error">
+              <p>{status.message}</p>
+              <Button className="w-full" onClick={() => copyReport([
+                `掌鏡 自動字幕測試（${__APP_VERSION__}）`, `瀏覽器：${navigator.userAgent}`,
+                `模型：whisper-${status.choice.model}；運算：${status.choice.device === "auto" ? "自動" : "只用 CPU"}；語言：${status.choice.language}`, `錯誤：${status.message}`,
+              ].join("\n"))}>複製錯誤資訊</Button>
+            </div>
           ) : null}
         </div>
-
-        {status.kind === "running" ? (
-          <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="auto-captions-progress">
-            <div className="flex justify-between gap-2">
-              <p>{stageLabel(status.progress)}</p>
-              <span className="sr-only" aria-live="polite">{stageName(status.progress)}</span>
-              <span className="shrink-0 text-slate-400 tabular-nums">{Math.floor((Date.now() - status.startedAt) / 1000)} 秒</span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="自動字幕進度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(overall(status.progress) * 100)}>
-              <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${overall(status.progress) * 100}%` }} />
-            </div>
-            <p className="text-xs text-amber-200">
-              {status.progress.stage === "load" ? "這一步最吃記憶體，可能要等一下。" : ""}請留在這個畫面、不要鎖定螢幕；切到別的分頁或 App 會中斷。
-            </p>
-            <Button tone="ghost" className="w-full" onClick={() => abort.current?.abort()}>取消</Button>
-          </div>
-        ) : status.kind === "done" ? (
-          <div className="space-y-2 rounded-xl bg-emerald-950/40 p-3" data-testid="auto-captions-done">
-            <p className="text-emerald-100">
-              ✅ 辨識出 {status.captions.length} 句・花了 {(status.metrics.recognizeMs / 1000).toFixed(1)} 秒（聲音 {formatClock(status.metrics.audioSeconds)}，
-              {realTimeFactor(status.metrics.recognizeMs, status.metrics.audioSeconds).toFixed(2)} 倍時間）・{deviceLabel(status.metrics.device)}
-            </p>
-            {status.metrics.fallbackReason && status.metrics.device === "wasm" && status.choice.device === "auto" ? <p className="text-amber-200">⚠️ 沒用上顯示晶片：{status.metrics.fallbackReason}</p> : null}
-            {status.metrics.skipped ? <p className="text-slate-300">略過 {status.metrics.skipped} 句 Whisper 常見的幻聽句子（沒人講卻冒出來的字幕署名等）。</p> : null}
-            {status.notes.map((note) => <p key={note} className="text-amber-200">⚠️ {note}</p>)}
-            {status.captions.length ? (
-              <ol className="max-h-60 space-y-1 overflow-y-auto rounded-lg bg-slate-950/60 p-2" data-testid="auto-captions-preview">
-                {status.captions.map((caption, index) => (
-                  <li key={`${caption.start}-${index}`} className="flex gap-2">
-                    <span className="shrink-0 font-mono text-xs leading-5 text-slate-400 tabular-nums">{formatClock(caption.start)}</span>
-                    <span className="min-w-0 break-words text-slate-100">{caption.text}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : <p className="text-amber-200">沒有辨識出任何對白（可能都是音樂或環境音）。</p>}
-            {status.applied !== null ? (
-              <p className="text-emerald-200">已加入 {status.applied} 句字幕：按上方的「復原」可以整批拿掉。</p>
-            ) : status.captions.length ? (
-              <>
-                {!editable ? <p className="text-amber-200">⛔ 這個專案的字幕只能檢視，不能加入。</p> : null}
-                <Button tone="primary" className="w-full" disabled={!editable} onClick={() => apply(false)}>加到字幕（可復原）</Button>
-                {replaceable ? (
-                  <Button className="w-full" disabled={!editable} onClick={() => apply(true)}>
-                    取代現有的 {replaceable} 句字幕（可復原）
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
-            <Button className="w-full" onClick={() => copyReport(speechReport(status.metrics, status.captions))}>複製測試結果</Button>
-            <Button tone="ghost" className="w-full" onClick={() => setStatus({ kind: "idle" })}>重新辨識</Button>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <Button tone="primary" className="w-full" disabled={blocker !== null} onClick={() => void start()}>開始辨識</Button>
-            {blocker ? <p className="text-slate-400">{blocker}</p> : null}
-            {status.kind === "error" ? (
-              <div className="space-y-2 rounded-xl bg-rose-950/60 p-3 text-rose-100" role="alert" data-testid="auto-captions-error">
-                <p>{status.message}</p>
-                <Button className="w-full" onClick={() => copyReport([
-                  `掌鏡 自動字幕測試（${__APP_VERSION__}）`, `瀏覽器：${navigator.userAgent}`,
-                  `模型：whisper-${status.choice.model}；運算：${status.choice.device === "auto" ? "自動" : "只用 CPU"}；語言：${status.choice.language}`, `錯誤：${status.message}`,
-                ].join("\n"))}>複製錯誤資訊</Button>
-              </div>
-            ) : null}
-          </div>
-        )}
-      </div>
-    </details>
+      )}
+    </div>
   );
 }
 

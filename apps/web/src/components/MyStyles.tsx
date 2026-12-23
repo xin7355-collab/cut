@@ -73,7 +73,7 @@ export function MyStyles({ controller, view }: { controller: SessionController; 
             ))}
           </ul>
         </>
-      ) : <p>把這支影片的字幕樣式、濾鏡、轉場記下來，下一支影片一次套用。</p>}
+      ) : <p>把這支影片的字幕樣式（含逐字變色）、濾鏡、轉場記下來，下一支影片一次套用。</p>}
       <div className="space-y-2 border-t border-slate-700/60 pt-3">
         <p>這支影片現在：{describeStyle(current)}。</p>
         <input value={name} onChange={(event) => setName(event.target.value)} placeholder={`我的風格 ${styles.length + 1}`} maxLength={30} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-base text-slate-100" aria-label="風格名稱" />

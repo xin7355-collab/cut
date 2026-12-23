@@ -131,6 +131,22 @@ function phoneMade(): JsonObject {
   ], { name: "手機剪輯 12/5 14:30", now: new Date("2026-12-05T06:30:00.000Z"), newId: () => `p${++next}` }).doc;
 }
 
+/** 手機專案加上掌鏡自己的字幕設定（單句樣式、逐字變色）：Editkin 開檔會略過，剪輯的結果要和沒有這些設定時一樣。 */
+function phoneCaptions(): JsonObject {
+  const doc = phoneMade();
+  const caption = (id: string, text: string, start: number, duration: number, own: JsonObject = {}) => ({ id, text, start, duration, ...own });
+  return {
+    ...doc,
+    [OWN_KEY]: { karaoke: { mode: "word", color: "#FFE14D" } },
+    captions: [
+      caption("caption-1", "第一句", 0.5, 2),
+      caption("caption-2", "重點", 3, 2.5, { [OWN_KEY]: { style: { color: "#FFE14D", scale: 1.6, alignment: 5 } } }),
+      caption("caption-3", "第三句", 6, 3, { translation: { text: "Third", language: "en" }, [OWN_KEY]: { style: { bold: false } } }),
+      caption("caption-4", "最後一句", 12, 1.5),
+    ],
+  };
+}
+
 /**
  * 比 0.15 新的檔：Editkin 存的澎湖樣本升成 schemaVersion 10，帶 10 版才有的欄位（空清單是合法值）和素材的新欄位。
  * 測手機進入「比 0.15 新」的保守模式時，改完的檔新版還收、看不懂的欄位原封保留。只有認得 10 版的快照（--snapshot=dev）才加進來。
@@ -149,6 +165,7 @@ const BASES: Record<string, () => JsonObject> = {
   "vertical-23976": () => fixture("vertical-23976"),
   advanced: () => fixture("advanced"),
   "phone-made": phoneMade,
+  "phone-captions": phoneCaptions,
 };
 try {
   parseProject(JSON.parse(serializeEditkin(newerFormat())));
@@ -362,6 +379,16 @@ const SCENARIOS: Scenario[] = [
       { type: "update_caption", captionId: "caption-4", patch: { start: 0.1 } },
     ],
   },
+  { name: "單句樣式的字幕：改字、改時間、刪除", base: "phone-captions", expect: "same", commands: [
+    { type: "update_caption", captionId: "caption-2", patch: { text: "真的是重點", start: 3.5 } },
+    { type: "update_caption", captionId: "caption-3", patch: { translation: null } },
+    { type: "delete_caption", captionId: "caption-1" },
+    { type: "set_caption_style", patch: { fontSize: 72 } },
+  ] },
+  { name: "單句樣式的字幕：剪掉中間、刪掉前面的片段，字幕一起往前移", base: "phone-captions", expect: "same", commands: [
+    { type: "smart_cut_clip", clipId: "clip-p4", keepRanges: [{ start: 0, end: 2 }, { start: 4, end: 7.5 }], segmentIds: ["clip-p4", "clip-p4b"] },
+    { type: "ripple_delete_clip", clipId: "clip-p2" },
+  ] },
   { name: "刪除字幕", base: "penghu-trip", commands: [{ type: "delete_caption", captionId: "caption-3" }], expect: "same" },
   { name: "字幕樣式", base: "penghu-trip", commands: [{ type: "set_caption_style", patch: { fontSize: 60, color: "#FFEE00", bold: false } }], expect: "same" },
   { name: "改專案名稱（去掉頭尾空白）", base: "penghu-trip", commands: [{ type: "rename_project", name: "  澎湖 v2 " }], expect: "same" },
@@ -803,6 +830,8 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
   if (random() < 0.3) patch.italic = random() < 0.5;
   if (random() < 0.2) patch.backgroundColor = pick(["#00000000", "#00000080"]);
   if (random() < 0.2) patch.fontFamily = pick(["Noto Sans TC", "Noto Serif TC"]);
+  if (random() < 0.2) patch.translationFontSize = pick([20, 36, 60, 0]);
+  if (random() < 0.2) patch.translationColor = pick(["#DCE8FF", "#00FF00"]);
   if (!Object.keys(patch).length) patch.fontSize = 48;
   return { type: "set_caption_style", patch };
 }

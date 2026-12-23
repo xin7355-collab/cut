@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { timelineOffsetAt, type JsonObject, type ProjectView } from "@cut/project-adapter";
-import { activeCaptions, captionDrawStyle, drawCaptionLayout, layoutCaptions } from "../media/captions";
+import { captionDrawStyle } from "../media/captions";
 import { gradeKey } from "../media/color";
 import { GraderPool } from "../media/colorGl";
 import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
@@ -8,15 +8,17 @@ import { blockedNote, guardPlayback, retryPreview, useMediaServerVersion } from 
 import { clipBox, hits, placeOf, titleBox, type PlacedBox } from "../media/overlayPlace";
 import { isAnimated, isStepped, musicSegments, overlaySegments, segmentIndexAt, sourceTimeAt, titlesOf, visualSegments, type Segment, type VisualSegment } from "../media/plan";
 import { PreviewMusic, setPlaybackSpeed } from "../media/previewMusic";
-import { PreviewOverlays, PreviewTitles } from "../media/previewOverlays";
+import { PreviewCaptions, PreviewOverlays, PreviewTitles } from "../media/previewOverlays";
 import { CPU_PREVIEW_INTERVAL_MS, CPU_PREVIEW_PIXELS, PREVIEW_PIXELS, PreviewStage, previewPixels } from "../media/previewStage";
 import { cssPlacementOf } from "../media/placement";
 import { needsStage, segmentEffectAt } from "../media/stage";
 import { measureText } from "../media/titles";
 import { containRect, NO_EFFECT } from "../media/transitions";
 import { useFonts } from "../media/useFonts";
+import { useVoice } from "../media/useVoice";
 import { isSelected, type Selection } from "../state/selection";
 import { toast } from "../lib/toast";
+import { useFrameBox } from "../lib/useFrameBox";
 import { PreviewHandle } from "./PreviewHandle";
 import { Button } from "./ui";
 
@@ -27,9 +29,10 @@ interface PreviewProps {
   playhead: number;
   setPlayhead: (seconds: number) => void;
   selection: Selection | null;
-  onSelect: (selection: Selection | null) => void;
-  /** 在畫面上把選到的字卡、圖片、子母畫面拖到別的位置（專案像素）。 */
-  onMove: (selection: Selection, dx: number, dy: number) => void;
+  /** 在畫面上點選字卡、圖片、子母畫面。沒有給就只能看（字幕分頁）。 */
+  onSelect?: (selection: Selection | null) => void;
+  /** 把選到的拖到別的位置（專案像素）。 */
+  onMove?: (selection: Selection, dx: number, dy: number) => void;
 }
 
 /** 疊在主畫面上、可以在預覽上點選、拖動的東西。 */
@@ -69,11 +72,15 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const staged = useMemo(() => needsStage(segments, view.backdrop), [segments, view.backdrop]);
   const style = useMemo(() => captionDrawStyle(doc), [doc]);
   const fontEpoch = useFonts(style, view.captions, titles);
-  const wrapper = useRef<HTMLDivElement>(null);
+  const { captions, karaoke } = view;
+  const voice = useVoice(view, media, karaoke !== null && captions.length > 0);
+  const looks = useMemo(() => ({ style, karaoke, voice }), [style, karaoke, voice]);
+  const { wrapper, box } = useFrameBox(view);
   const video = useRef<HTMLVideoElement>(null);
   const musicElement = useRef<HTMLAudioElement>(null);
   const musicPlayer = useRef<PreviewMusic | null>(null);
   const captionCanvas = useRef<HTMLCanvasElement>(null);
+  const captionPlayer = useRef<PreviewCaptions | null>(null);
   /** 子母畫面、圖片、浮水印：畫布，和放看不見的 <video> 的地方。 */
   const overlayCanvas = useRef<HTMLCanvasElement>(null);
   const overlayHost = useRef<HTMLDivElement>(null);
@@ -94,14 +101,13 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const stage = useRef<PreviewStage | null>(null);
   /** 最後畫的是哪個來源、哪個時間點、哪組濾鏡：沒變就不重畫。 */
   const gradeState = useRef({ stamp: "", source: "", lastCpu: 0 });
-  const [box, setBox] = useState({ width: 0, height: 0 });
   const [playing, setPlaying] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
   /** 正在顯示的照片網址（不是照片時是 null）。 */
   const [still, setStill] = useState<string | null>(null);
   const state = useRef({ mode: null as Mode | null, frame: 0, lastReport: 0, reported: playhead, pendingSeek: null as number | null });
-  const latest = useRef({ segments, overlays, titles, music, media, view, setPlayhead, box, playhead });
-  latest.current = { segments, overlays, titles, music, media, view, setPlayhead, box, playhead };
+  const latest = useRef({ segments, overlays, titles, looks, music, media, view, setPlayhead, box, playhead });
+  latest.current = { segments, overlays, titles, looks, music, media, view, setPlayhead, box, playhead };
 
   const anyLinked = segments.some((segment) => media.has(segment.assetId));
   const current = segmentIndexAt(segments, playhead);
@@ -110,24 +116,6 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const currentLinked = currentSegment ? media.get(currentSegment.assetId) : undefined;
   // 每次畫面更新都重算（serverVersion 變了也會重畫）：太大先不預覽時，說明原因和還能做什麼。
   const currentBlocked = currentLinked ? blockedNote(currentLinked.file, currentLinked.info.kind) : null;
-
-  // 畫面大小照專案比例，最高佔螢幕 38%，直式影片也不會把時間軸擠到看不見。
-  useLayoutEffect(() => {
-    const element = wrapper.current;
-    if (!element) return;
-    const update = () => {
-      const scale = Math.min(element.clientWidth / view.width, (window.innerHeight * 0.38) / view.height);
-      setBox({ width: Math.floor(view.width * scale), height: Math.floor(view.height * scale) });
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    window.addEventListener("resize", update);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, [view.width, view.height]);
 
   const seek = useCallback((element: HTMLVideoElement, target: number) => {
     // 還在讀檔或上一次跳轉還沒完成時先記著：連續拖動時只跳到最後的位置，不排一長串跳轉。
@@ -202,7 +190,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     if (engine.cpu) memo.lastCpu = performance.now();
   }, []);
 
-  /** 疊在主畫面上的東西：子母畫面、圖片，再上面是字卡。正在拖的那一個照手指的位置畫。 */
+  /** 疊在主畫面上的東西：子母畫面、圖片，再上面是字幕、字卡。正在拖的那一個照手指的位置畫。 */
   const paintOver = useCallback((time: number) => {
     const { overlays: tracks, titles: cards, media: library, view: project, box: size } = latest.current;
     const move = drag.current;
@@ -219,6 +207,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       project,
       playing: state.current.mode !== null,
     });
+    captionPlayer.current?.paint(project.captions, latest.current.looks, time, size, project, state.current.mode !== null);
     titlePlayer.current?.paint(
       move ? cards.map((card) => (isSelected(move.selection, "graphic", card.id) ? { ...card, x: card.x + move.dx / project.width, y: card.y + move.dy / project.height } : card)) : cards,
       time, size, project, state.current.mode !== null,
@@ -293,7 +282,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     };
   }, [staged, paint]);
 
-  // 有疊加的畫面、字卡才建立那兩張畫布的畫法：沒用到的人不多吃記憶體。
+  // 有疊加的畫面、字幕、字卡才建立那幾張畫布的畫法：沒用到的人不多吃記憶體。
   const hasOverlays = overlays.length > 0;
   useEffect(() => {
     if (!hasOverlays || !overlayCanvas.current || !overlayHost.current) return;
@@ -307,6 +296,17 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       player.dispose();
     };
   }, [hasOverlays, paintOver]);
+  const hasCaptions = captions.length > 0;
+  useEffect(() => {
+    if (!hasCaptions || !captionCanvas.current) return;
+    const player = new PreviewCaptions(captionCanvas.current);
+    captionPlayer.current = player;
+    paintOver(latest.current.playhead);
+    return () => {
+      captionPlayer.current = null;
+      player.dispose();
+    };
+  }, [hasCaptions, paintOver]);
   const hasTitles = titles.length > 0;
   useEffect(() => {
     if (!hasTitles || !titleCanvas.current) return;
@@ -481,13 +481,16 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     setShowVideo(segment !== null && load(segment, playhead) !== null);
   }, [playing, playhead, segments, media, load, photoUrl, serverVersion]);
 
-  // 字型剛下載好：字卡是先畫好再貼的圖，要整張重畫才會換掉備援字型。
-  useEffect(() => titlePlayer.current?.refresh(), [fontEpoch]);
+  // 字型剛下載好：字幕要重新排版；字卡是先畫好再貼的圖，要整張重畫才會換掉備援字型。
+  useEffect(() => {
+    captionPlayer.current?.refresh();
+    titlePlayer.current?.refresh();
+  }, [fontEpoch]);
 
   // 停住時、片段或畫面大小改了：照播放頭那一格重新畫。
   useEffect(() => {
     if (!playing) paint(playhead);
-  }, [playing, playhead, segments, overlays, titles, media, box, still, showVideo, fontEpoch, serverVersion, paint]);
+  }, [playing, playhead, segments, overlays, captions, looks, titles, media, box, still, showVideo, fontEpoch, serverVersion, paint]);
 
   // 播放中使用者自己拖了時間軸、按了 ±1 格：停下來。
   useEffect(() => {
@@ -539,23 +542,6 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     };
   }, [seek, paint]);
 
-  // 字幕畫在影片上面的畫布：和輸出用同一套排版，所以這裡看到的位置、大小、換行就是輸出的樣子。
-  // fontEpoch 在字型下載完成時改變：畫布不會自己換字型，要重畫一次才會從備援字型換成選的字型。
-  useEffect(() => {
-    const canvas = captionCanvas.current;
-    if (!canvas || !box.width) return;
-    const ratio = Math.min(3, window.devicePixelRatio || 1);
-    canvas.width = Math.round(box.width * ratio);
-    canvas.height = Math.round(box.height * ratio);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const items = activeCaptions(view.captions, playhead);
-    if (!items.length || !style) return;
-    const layout = layoutCaptions(items, style, { width: canvas.width, height: canvas.height }, view.height, measureText);
-    if (layout) drawCaptionLayout(ctx, layout);
-  }, [box, playhead, view.captions, view.height, style, fontEpoch]);
-
   /** 播放頭這一刻看得到的疊加畫面、字卡，後面的在上面。 */
   const placedAt = (time: number): Placed[] => [
     ...overlays.flatMap((list): Placed[] => {
@@ -582,7 +568,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
 
   /** 點畫面上的字卡、圖片就選它；點空白的地方取消。主畫面的片段在時間軸上選。 */
   const pick = (event: MouseEvent<HTMLDivElement>) => {
-    if (playing || !box.width) return;
+    if (playing || !box.width || !onSelect) return;
     const frame = event.currentTarget.getBoundingClientRect();
     const x = (event.clientX - frame.left) / scale;
     const y = (event.clientY - frame.top) / scale;
@@ -594,7 +580,6 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   if (!segments.length) return null;
   return (
     <div className="px-4" data-testid="preview">
-      {/* 量寬度的元素不能有內距：clientWidth 會把內距算進去，畫面就會超出卡片。 */}
       <div ref={wrapper}>
       <div className="relative mx-auto overflow-hidden rounded-xl bg-black" onClick={pick} data-testid="preview-box" style={{ width: box.width || "100%", height: box.height || undefined, aspectRatio: box.width ? undefined : `${view.width} / ${view.height}` }}>
         {/* isolation：閃白的「加亮」只和這一層的畫面混合，不會加到外面的黑底或字幕上。片段的位置與轉場效果套在這一層（paint）。 */}
@@ -632,7 +617,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
             <canvas ref={overlayCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-overlays" />
           </>
         ) : null}
-        <canvas ref={captionCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-captions" />
+        {hasCaptions ? <canvas ref={captionCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-captions" /> : null}
         {hasTitles ? <canvas ref={titleCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-titles" /> : null}
         {!anyLinked ? (
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
@@ -656,7 +641,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
               drag.current = move && { selection: chosen.selection, ...move };
               paintOver(playhead);
             }}
-            onDrop={(dx, dy) => onMove(chosen.selection, dx, dy)}
+            onDrop={(dx, dy) => onMove?.(chosen.selection, dx, dy)}
           />
         ) : null}
       </div>

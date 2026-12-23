@@ -103,9 +103,9 @@ export function setClipOwn(doc: JsonObject, clipId: string, patch: ClipOwnPatch)
 
 export function setProjectOwn(doc: JsonObject, patch: ProjectOwnPatch): JsonObject {
   requireTimeline(doc);
-  const unknown = Object.keys(patch).find((key) => key !== "backdrop");
+  const unknown = Object.keys(patch).find((key) => key !== "backdrop" && key !== "karaoke");
   if (unknown) throw new EditError(`不認識的專案設定：${unknown}`, "BAD_DATA");
-  const next = withOwn(doc, { ...patch });
+  const next = withOwn(doc, patch as Record<string, JsonValue | undefined>);
   const problem = projectOwnProblem(next);
   if (problem) throw new EditError(problem, "OUT_OF_RANGE");
   return next;

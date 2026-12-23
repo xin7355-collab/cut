@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 export { expect };
 
@@ -53,6 +53,37 @@ export async function openProjectTool(page: Page, name: "加入" | "疊加" | "�
   const tab = page.getByRole("tablist", { name: "整支影片的工具" }).getByRole("tab", { name, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
+/** 到「字幕」分頁、切到某個工具。 */
+export async function openCaptionTool(page: Page, name: "逐句" | "自動字幕" | "翻譯" | "樣式") {
+  await nav(page, "字幕").click();
+  const tab = page.getByRole("tablist", { name: "字幕的工具" }).getByRole("tab", { name, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
+/**
+ * 預覽畫布的像素指紋：有字的像素數＋整張圖的雜湊。同一句字幕換了字型，筆畫不同，指紋就會不同。
+ * 在頁面裡算好才傳回來，失敗訊息不會印出一大串圖片資料。
+ */
+export async function canvasPrint(canvas: Locator): Promise<{ ink: number; hash: string }> {
+  return canvas.evaluate((element: HTMLCanvasElement) => {
+    const data = element.getContext("2d")!.getImageData(0, 0, element.width, element.height).data;
+    let hash = 2166136261;
+    let ink = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      if (data[index + 3]! > 0) ink += 1;
+      hash = Math.imul(hash ^ data[index]! ^ (data[index + 1]! << 8) ^ (data[index + 2]! << 16) ^ (data[index + 3]! << 24), 16777619);
+    }
+    return { ink, hash: (hash >>> 0).toString(16) };
+  });
+}
+
+/** 手機選色器：關掉時才送出一次 change（瀏覽器的選色器測試點不到，直接填值再觸發）。 */
+export async function pickColor(field: Locator, color: string) {
+  await field.fill(color);
+  await field.dispatchEvent("change");
 }
 
 export async function expectNoHorizontalOverflow(page: Page) {

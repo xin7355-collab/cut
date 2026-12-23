@@ -3,6 +3,7 @@ import type { GraphicPatch } from "@cut/editor-core";
 import { formatTimecode, type GraphicView, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import type { Selection, Span } from "../state/selection";
+import { fontChoices } from "../media/captions";
 import { ANCHORS, anchorOf, titleBox, titleSpot } from "../media/overlayPlace";
 import { mainEnd } from "../media/plan";
 import {
@@ -20,11 +21,6 @@ const TOOLS = [
   { id: "time", label: "時間" },
 ] as const;
 type Tool = (typeof TOOLS)[number]["id"];
-
-const FONTS = [
-  { value: "Noto Sans TC", label: "黑體" },
-  { value: "Noto Serif TC", label: "明體" },
-];
 
 /** 選到字卡、貼圖之後的編輯面板。每改一個設定就是一筆可以復原的修改。 */
 export function TitlePanel({ controller, view, title, playhead, onAdded, onClose }: {
@@ -112,7 +108,6 @@ function TextTools({ title, view, disabled, text, setText, commitText, change }:
   const short = Math.min(view.width, view.height);
   const look = lookOf(title);
   const sticker = title.kind === "tag";
-  const fonts = FONTS.some((font) => font.value === title.fontFamily) ? FONTS : [{ value: title.fontFamily, label: `電腦版的字型：${title.fontFamily}` }, ...FONTS];
   return (
     <div className="space-y-3">
       <textarea
@@ -152,7 +147,7 @@ function TextTools({ title, view, disabled, text, setText, commitText, change }:
                 if (next) change(`樣式：${next.label}`, { look: next });
               }}
             />
-            <Choice panel label="字型" value={title.fontFamily} disabled={disabled} options={fonts} onChange={(fontFamily) => change("字型", { fontFamily })} />
+            <Choice panel label="字型" value={title.fontFamily} disabled={disabled} options={fontChoices(title.fontFamily)} onChange={(fontFamily) => change("字型", { fontFamily })} />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <ColorField label="文字顏色" value={title.textColor} disabled={disabled} onCommit={(textColor) => change("文字顏色", { textColor })} />

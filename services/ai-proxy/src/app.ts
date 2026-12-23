@@ -1,14 +1,14 @@
 import {
-  MAX_BODY_BYTES, MAX_REPLY_TOKENS, PROTOCOL_VERSION, checkPlanRequest, parsePlanReply, passcodeCharsOk, planMessages,
-  type ChatMessage, type CheckResponse, type ErrorResponse, type PlanResponse,
+  checkPlanRequest, checkTranslateRequest, MAX_BODY_BYTES, MAX_REPLY_TOKENS, MAX_TRANSLATE_TOKENS, parsePlanReply, parseTranslateReply, passcodeCharsOk,
+  planMessages, PROTOCOL_VERSION, translateMessages, type ChatMessage, type Checked, type CheckResponse, type ErrorResponse, type JobResponse,
 } from "@cut/director-protocol";
 import { DEFAULT_LIMITS, parseLimit, periodKeys, type ConsumeResult, type Limits, type PeriodKeys, type Usage } from "./quota";
 
 /**
- * AI 剪輯導演的代理服務（Cloudflare Worker 的主體，純函式，測試直接呼叫）。
+ * AI 剪輯導演、字幕翻譯的代理服務（Cloudflare Worker 的主體，純函式，測試直接呼叫）。
  * 為什麼要有這一層：AI 金鑰不能放在網頁（GitHub Pages 是公開的），手機只拿得到「通關密語」，
  * 金鑰只在這裡；也在這裡擋次數上限、檢查格式，AI 回覆不合格就換模型（ai-model-router）。
- * 隱私：只收逐字稿的編號、秒數、文字（沒有影片、聲音、檔名），不寫 log、不存內容。
+ * 隱私：只收字幕的編號、秒數、文字（沒有影片、聲音、檔名），不寫 log、不存內容。
  */
 
 /** 供應商 → 金鑰的 Secret 名稱。供應商用 AI_PROVIDER 選；預設 Groq（免費層、不拿資料訓練）。 */
@@ -183,10 +183,24 @@ function streamJson(work: Promise<unknown>, origin: string | null, env: Env, kee
   return new Response(readable, { status: 200, headers: baseHeaders(origin, env) });
 }
 
-function quotaMessage(result: Extract<ConsumeResult, { ok: false }>, limits: Limits): string {
-  return result.exceeded === "month"
-    ? `這個月的 AI 次數（${limits.month} 次）用完了，下個月 1 號（台灣時間）恢復。不用 AI 的「本機整理」仍可使用；要提高上限就改 GitHub 的 Actions 變數 CUT_AI_MONTHLY_LIMIT。`
-    : `今天的 AI 次數（${limits.day} 次）用完了，明天（台灣時間 0 點）恢復。不用 AI 的「本機整理」仍可使用；要提高上限就改 GitHub 的 Actions 變數 CUT_AI_DAILY_LIMIT。`;
+/** 一種要 AI 做的事：請求怎麼檢查、怎麼問、回覆怎麼檢查。通關密語、次數、保持連線都一樣（見 aiJob）。 */
+interface Job<Request, Reply> {
+  check(body: unknown): Checked<Request>;
+  messages(request: Request): ChatMessage[];
+  /** 不合格回 null，會換更強的模型再試。 */
+  parse(text: string, request: Request): Reply | null;
+  maxTokens: number;
+  /** AI 給的是什麼（放進「這次沒有○○」）。 */
+  result: string;
+  /** 沒有 AI 也能做的替代方法；沒有就是空的。 */
+  withoutAi?: string;
+}
+
+function quotaMessage(result: Extract<ConsumeResult, { ok: false }>, limits: Limits, withoutAi: string): string {
+  const [used, back, variable] = result.exceeded === "month"
+    ? [`這個月的 AI 次數（${limits.month} 次）`, "下個月 1 號（台灣時間）", "CUT_AI_MONTHLY_LIMIT"]
+    : [`今天的 AI 次數（${limits.day} 次）`, "明天（台灣時間 0 點）", "CUT_AI_DAILY_LIMIT"];
+  return `${used}用完了，${back}恢復。${withoutAi ? `${withoutAi}仍可使用；` : ""}要提高上限就改 GitHub 的 Actions 變數 ${variable}。`;
 }
 
 function errorText(error: unknown): string {
@@ -217,10 +231,12 @@ async function guard(request: Request, env: Env, origin: string | null): Promise
   return { provider, key };
 }
 
-async function plan(request: Request, env: Env, deps: Deps, origin: string | null, provider: Provider, key: string): Promise<Response> {
+type JobHandler = (request: Request, env: Env, deps: Deps, origin: string | null, provider: Provider, key: string) => Promise<Response>;
+
+const aiJob = <Req, Reply>(job: Job<Req, Reply>): JobHandler => async (request, env, deps, origin, provider, key) => {
   const text = await readLimited(request, MAX_BODY_BYTES);
   if (text === null) {
-    return fail(413, "too_large", `送來的逐字稿太大（上限 ${MAX_BODY_BYTES / 1024} KB）：請重新整理網頁更新到最新版再試。`, origin, env);
+    return fail(413, "too_large", `送來的字幕太大（上限 ${MAX_BODY_BYTES / 1024} KB）：請重新整理網頁更新到最新版再試。`, origin, env);
   }
   let body: unknown;
   try {
@@ -228,35 +244,49 @@ async function plan(request: Request, env: Env, deps: Deps, origin: string | nul
   } catch {
     return fail(400, "bad_request", "請求不是 JSON：請重新整理網頁更新到最新版再試。", origin, env);
   }
-  const checked = checkPlanRequest(body);
+  const checked = job.check(body);
   if (!checked.ok) return fail(400, "bad_request", checked.message, origin, env);
-  const planRequest = checked.value;
 
   const limits = limitsOf(env);
+  const withoutAi = job.withoutAi ?? "";
   const usage = await deps.usage().consume(periodKeys(deps.now()), limits);
-  if (!usage.ok) return fail(429, usage.exceeded === "month" ? "quota_month" : "quota_day", quotaMessage(usage, limits), origin, env);
+  if (!usage.ok) return fail(429, usage.exceeded === "month" ? "quota_month" : "quota_day", quotaMessage(usage, limits, withoutAi), origin, env);
 
-  const lineCount = planRequest.lines.length;
-  // 影片切成好幾段送時，某一段整段離題是可能的；整支影片只有一段時不准全部剪光（多半是 AI 誤解了）。
-  const allowRemoveAll = planRequest.part.count > 1;
+  const instead = withoutAi ? `，或先用${withoutAi}` : "";
   const work = deps
-    .chat(provider, key, planMessages(planRequest), {
-      maxTokens: MAX_REPLY_TOKENS,
-      validate: (reply) => parsePlanReply(reply, lineCount, allowRemoveAll) !== null,
-    })
-    .then((reply): PlanResponse | Failure => {
-      const parsed = parsePlanReply(reply, lineCount, allowRemoveAll);
+    .chat(provider, key, job.messages(checked.value), { maxTokens: job.maxTokens, validate: (reply) => job.parse(reply, checked.value) !== null })
+    .then((reply): JobResponse<Reply> | Failure => {
+      const parsed = job.parse(reply, checked.value);
       return parsed
         ? { ok: true, reply: parsed, used: usage.used, limits }
-        : { ok: false, code: "ai_failed", message: "AI 的回覆格式不對，這次沒有建議。可以再按一次，或先用「本機整理」。" };
+        : { ok: false, code: "ai_failed", message: `AI 的回覆格式不對，這次沒有${job.result}。可以再按一次${instead}。` };
     })
     .catch((error: unknown): Failure => ({
       ok: false,
       code: "ai_failed",
-      message: `AI 這次沒有回覆可用的結果，可以稍後再按一次，或先用「本機整理」。詳細：${errorText(error)}`,
+      message: `AI 這次沒有回覆可用的結果，可以稍後再按一次${instead}。詳細：${errorText(error)}`,
     }));
   return streamJson(work, origin, env, deps.keepAliveMs ?? KEEP_ALIVE_MS);
-}
+};
+
+const JOBS: Readonly<Record<string, JobHandler>> = {
+  "/plan": aiJob({
+    check: checkPlanRequest,
+    messages: planMessages,
+    // 影片切成好幾段送時，某一段整段離題是可能的；整支影片只有一段時不准全部剪光（多半是 AI 誤解了）。
+    parse: (text, { lines, part }) => parsePlanReply(text, lines.length, part.count > 1),
+    maxTokens: MAX_REPLY_TOKENS,
+    result: "建議",
+    withoutAi: "「本機整理」（不用 AI）",
+  }),
+  "/translate": aiJob({
+    check: checkTranslateRequest,
+    messages: translateMessages,
+    parse: (text, { lines, to }) => parseTranslateReply(text, to, lines.length),
+    maxTokens: MAX_TRANSLATE_TOKENS,
+    result: "翻譯",
+  }),
+};
 
 async function check(env: Env, deps: Deps, origin: string | null, provider: Provider, key: string): Promise<Response> {
   const limits = limitsOf(env);
@@ -291,15 +321,16 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
     return json(200, { ok: true, v: PROTOCOL_VERSION, ready }, origin, env);
   }
 
-  if (url.pathname === "/check" || url.pathname === "/plan") {
-    const expected = url.pathname === "/check" ? "GET" : "POST";
+  const job = Object.hasOwn(JOBS, url.pathname) ? JOBS[url.pathname] : undefined;
+  if (job || url.pathname === "/check") {
+    const expected = job ? "POST" : "GET";
     if (request.method !== expected) return fail(405, "method_not_allowed", `這個路徑只接受 ${expected}。`, origin, env);
     const guarded = await guard(request, env, origin);
     if (guarded instanceof Response) return guarded;
-    return url.pathname === "/check"
-      ? check(env, deps, origin, guarded.provider, guarded.key)
-      : plan(request, env, deps, origin, guarded.provider, guarded.key);
+    return job
+      ? job(request, env, deps, origin, guarded.provider, guarded.key)
+      : check(env, deps, origin, guarded.provider, guarded.key);
   }
 
-  return fail(404, "not_found", "沒有這個路徑（可用：/health、/check、/plan）。", origin, env);
+  return fail(404, "not_found", `沒有這個路徑（可用：/health、/check、${Object.keys(JOBS).join("、")}）。`, origin, env);
 }

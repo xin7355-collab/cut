@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openProjectTool, openSample, seekSeconds, test } from "./helpers";
+import { canvasPrint, clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openProjectTool, openSample, seekSeconds, test } from "./helpers";
 import { makeVideo } from "./media";
 
 test("首頁：不被搜尋引擎收錄、有 PWA 設定、手機畫面不溢出", async ({ page }) => {
@@ -54,7 +54,10 @@ test("範例專案：分割、復原重做、改字幕、匯出的檔案只動�
   await page.getByRole("textbox", { name: "字幕文字" }).fill("坐船出海");
   await page.getByRole("button", { name: "完成" }).click();
   await expect(page.getByTestId("caption-list")).toContainText("坐船出海");
-  await expect(page.getByTestId("caption-preview")).toContainText("坐船出海");
+  // 影片沒連結：預覽只畫字幕。文字給螢幕閱讀器念，畫布上也真的要有字。
+  const preview = page.getByTestId("caption-preview");
+  await expect(preview).toHaveAttribute("aria-label", "字幕預覽：坐船出海");
+  await expect.poll(async () => (await canvasPrint(preview.locator("canvas"))).ink).toBeGreaterThan(50);
 
   await nav(page, "匯出（有修改還沒存出）").click();
   await expectNoHorizontalOverflow(page);

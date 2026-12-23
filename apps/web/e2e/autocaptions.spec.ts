@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { REAL_MODEL_HINT, openAutoCaptions, realModelAvailable, recognizeRealSpeech } from "./autocaptions-steps";
-import { clipButtons, expect, expectNoHorizontalOverflow, nav } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, nav, openCaptionTool } from "./helpers";
 import { makeMusic, test } from "./media";
 
 const PENDING_KEY = "cut.autoCaptions.pending";
@@ -72,6 +72,7 @@ test("自動字幕：時間軸的聲音送去辨識，結果轉台灣繁體、�
 
   await done.getByRole("button", { name: "加到字幕（可復原）" }).click();
   await expect(done).toContainText("已加入 3 句字幕");
+  await done.getByRole("button", { name: "看每一句、改錯字" }).click();
   const list = page.getByTestId("caption-list");
   await expect(list.getByRole("listitem")).toHaveCount(3);
   await expect(list).toContainText("我們用軟體剪影片");
@@ -96,9 +97,8 @@ test("自動字幕：加了背景音樂時預設只聽影片本身的聲音，�
   await add.getByTestId("add-music-input").setInputFiles([music]);
   await expect(clipButtons(page)).toHaveCount(2);
 
-  await nav(page, "字幕").click();
+  await openCaptionTool(page, "自動字幕");
   const panel = page.getByTestId("auto-captions");
-  await panel.getByText("自動字幕（實驗）").click();
   const withMusic = panel.getByLabel(/也辨識聲音軌（1 段）/);
   await expect(withMusic).not.toBeChecked();
   const done = page.getByTestId("auto-captions-done");
@@ -118,11 +118,14 @@ test("自動字幕：加了背景音樂時預設只聽影片本身的聲音，�
 test("自動字幕：可以取代原有的字幕（可復原）", async ({ page, media }) => {
   await installFakeSpeech(page, "ok");
   const panel = await openAutoCaptions(page, media.red);
+  await openCaptionTool(page, "逐句");
   await page.getByRole("button", { name: "＋ 在播放頭新增字幕" }).click();
   await expect(page.getByTestId("caption-list")).toContainText("新字幕");
+  await openCaptionTool(page, "自動字幕");
   await panel.getByRole("button", { name: "開始辨識" }).click();
   const done = page.getByTestId("auto-captions-done");
   await done.getByRole("button", { name: "取代現有的 1 句字幕（可復原）" }).click();
+  await openCaptionTool(page, "逐句");
   const list = page.getByTestId("caption-list");
   await expect(list.getByRole("listitem")).toHaveCount(3);
   await expect(list).not.toContainText("新字幕");
@@ -164,7 +167,7 @@ test("自動字幕：在畫面上被系統關掉，下次打開說明停在哪�
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   // 0.3.x 的舊紀錄格式（使用者手機上可能還留著）也要看得懂。
   const panel = await reopenAfterCrash(page, media.red, { model: "base", device: "auto", stage: "下載模型（WebGPU（顯示晶片））", at: Date.now() - 60_000 });
-  // 有中斷紀錄時面板自己打開，不用再點。
+  // 有中斷紀錄時自己切到「自動字幕」，不用再點。
   const note = panel.getByTestId("auto-captions-interrupted");
   await expect(note).toContainText("載入模型到記憶體（WebGPU（顯示晶片））");
   await expect(note).toContainText("whisper-base");
@@ -223,16 +226,14 @@ test("自動字幕：沒有影片或片太長時不能開始，並說明原因",
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([media.long]);
   await expect(clipButtons(page)).toHaveCount(1);
-  await nav(page, "字幕").click();
+  await openCaptionTool(page, "自動字幕");
   const panel = page.getByTestId("auto-captions");
-  await panel.getByText("自動字幕（實驗）").click();
   // 40 秒的片可以辨識（上限 10 分鐘）
   await expect(panel.getByRole("button", { name: "開始辨識" })).toBeEnabled();
   // 用範例專案（影片沒連結）：要先選影片
   await page.goto("./");
   await page.getByRole("button", { name: "用範例專案試試看" }).click();
-  await nav(page, "字幕").click();
-  await page.getByTestId("auto-captions").getByText("自動字幕（實驗）").click();
+  await openCaptionTool(page, "自動字幕");
   await expect(page.getByTestId("auto-captions").getByRole("button", { name: "開始辨識" })).toBeDisabled();
   await expect(page.getByTestId("auto-captions")).toContainText("請先到「專案」選擇手機裡的影片");
 });

@@ -1,4 +1,4 @@
-import type { Backdrop, ClipShape, JsonObject, SlowZoom, SpeedPoint, TimedSound } from "@cut/project-adapter";
+import type { Backdrop, CaptionLook, CaptionStyleView, ClipShape, JsonObject, Karaoke, SlowZoom, SpeedPoint, TimedSound } from "@cut/project-adapter";
 
 export interface CaptionInput {
   id?: string;
@@ -66,6 +66,14 @@ export interface ClipOwnPatch {
 export interface ProjectOwnPatch {
   /** 畫面蓋不滿時後面放什麼（null = 黑色）。 */
   backdrop?: Backdrop | null;
+  /** 講到哪個字，哪個字變色。 */
+  karaoke?: Karaoke | null;
+}
+
+/** 掌鏡自己的單句字幕設定（存在 caption.cut）；null = 拿掉，沒寫 = 不動。 */
+export interface CaptionOwnPatch {
+  /** 這一句和整部片不一樣的樣式，整組換掉（null = 和整部片一樣）。 */
+  style?: CaptionLook | null;
 }
 
 /** 轉場：Editkin 的 CreativeTransition。presetId 是 Editkin 的轉場樣式（例如 luma_fade），duration 是秒。 */
@@ -105,18 +113,8 @@ export type TransformValues = Record<TransformKey, number>;
 /** update_clip_transform 的修改：只寫要改的值，沒寫的不動（和 Editkin 一樣是合併）。 */
 export type TransformPatch = Partial<TransformValues>;
 
-export interface CaptionStylePatch {
-  fontFamily?: string;
-  fontSize?: number;
-  color?: string;
-  outlineColor?: string;
-  outlineWidth?: number;
-  alignment?: number;
-  marginV?: number;
-  bold?: boolean;
-  italic?: boolean;
-  backgroundColor?: string;
-}
+/** set_caption_style 的修改（整部片的字幕樣式）：只寫要改的欄位，沒寫的不動。 */
+export type CaptionStylePatch = Partial<CaptionStyleView>;
 
 /**
  * 變速的設定：固定倍數（rate）或曲線（curve，有給就不看 rate），可以倒著播。
@@ -169,6 +167,8 @@ export type EditCommand =
   /** 掌鏡自己的：片段、整個專案的畫面設定（慢慢推近、形狀、背景…）。 */
   | { type: "set_clip_own"; clipId: string; patch: ClipOwnPatch }
   | { type: "set_project_own"; patch: ProjectOwnPatch }
+  /** 掌鏡自己的：這一句字幕用不同的樣式。 */
+  | { type: "set_caption_own"; captionId: string; patch: CaptionOwnPatch }
   | { type: "rename_project"; name: string }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
@@ -203,6 +203,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   duplicate_clip: "複製片段",
   set_clip_own: "畫面效果",
   set_project_own: "背景",
+  set_caption_own: "這句的樣式",
   rename_project: "改名稱",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
@@ -213,7 +214,7 @@ const LABELS: Record<EditCommand["type"], string> = {
 
 /** Editkin 沒有的指令。 */
 export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set([
-  "set_clip_speed", "freeze_frame", "set_still_duration", "reorder_clips", "insert_gap", "duplicate_clip", "set_clip_own", "set_project_own",
+  "set_clip_speed", "freeze_frame", "set_still_duration", "reorder_clips", "insert_gap", "duplicate_clip", "set_clip_own", "set_project_own", "set_caption_own",
 ]);
 
 export function commandLabel(command: EditCommand): string {

@@ -37,7 +37,13 @@ export function Help({ summary, children }: { summary: string; children: ReactNo
   );
 }
 
-/** 時間軸下面可以展開的一列工具：收起來只佔一行，手機上才看得到全部有什麼。busy：正在忙的時候不讓它收起來。 */
+/**
+ * 停在畫面上方的預覽：下面的面板很長，調大小、顏色時才看得到變化。外面那層要有 group/tab。
+ * 矮的螢幕（橫著拿）停著就沒有空間放面板了，不停；打字時也不停，鍵盤彈出來後會蓋住輸入框。
+ */
+export const STICKY_PREVIEW = "top-[calc(3.75rem+env(safe-area-inset-top))] z-10 bg-slate-900 pb-2 group-has-[textarea:focus]/tab:static! [@media(min-height:600px)]:sticky";
+
+/** 可以展開的一列工具：收起來只佔一行，手機上才看得到全部有什麼。busy：正在忙的時候不讓它收起來。 */
 export function Section({ title, testId, busy = false, children }: { title: ReactNode; testId: string; busy?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
@@ -188,9 +194,9 @@ export function ColorField({ label, value, disabled = false, onCommit }: { label
   useLayoutEffect(() => setDraft(value.slice(0, 7)), [value]);
   const ref = useNativeChange<HTMLInputElement>((rgb) => onCommit(`${rgb.toUpperCase()}${value.length === 9 ? value.slice(7) : ""}`));
   return (
-    <label className="flex items-center justify-between gap-2 text-sm">
+    <label className="flex items-center justify-between gap-2 whitespace-nowrap text-sm">
       {label}
-      <input ref={ref} type="color" value={draft} disabled={disabled} onChange={(event) => setDraft(event.target.value)} className="h-11 w-14 rounded disabled:opacity-50" aria-label={label} />
+      <input ref={ref} type="color" value={draft} disabled={disabled} onChange={(event) => setDraft(event.target.value)} className="h-11 w-14 min-w-0 rounded disabled:opacity-50" aria-label={label} />
     </label>
   );
 }

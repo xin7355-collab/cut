@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  backdropOf, clipOwnProblem, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, maxZoom, motionOf, newGraphic, projectOwnProblem, shapeOf, sliceMotion, timingOf,
-  withOwn, zoomAt, type JsonObject, type NewGraphicFields,
+  backdropOf, buildView, captionLookOf, captionOwnProblem, clipOwnProblem, createPhoneProject, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, maxZoom, motionOf,
+  newGraphic, projectOwnProblem, shapeOf, sliceMotion, timingOf, validateEditable, withOwn, zoomAt, type JsonObject, type JsonValue, type NewGraphicFields,
 } from "./index";
 
 describe("慢慢推近、拉遠", () => {
@@ -48,6 +48,46 @@ describe("掌鏡自己的欄位（cut）", () => {
     expect(backdropOf({ cut: { backdrop: "red" } })).toBeNull();
     expect(projectOwnProblem({ cut: { backdrop: "red" } })).not.toBeNull();
     expect([backdropOf({}), projectOwnProblem({})]).toEqual([null, null]);
+  });
+
+  it("逐字變色：一種模式加一個顏色；缺一個、不認得的都當作沒開，不影響背景", () => {
+    const doc: JsonObject = { cut: { backdrop: "blur", karaoke: { mode: "fill", color: "#FFE14D" } } };
+    expect([karaokeOf(doc), projectOwnProblem(doc)]).toEqual([{ mode: "fill", color: "#FFE14D" }, null]);
+    const wrong: JsonValue[] = [{ mode: "sparkle", color: "#FFE14D" }, { mode: "word", color: "yellow" }, { mode: "word" }, "word", null];
+    for (const karaoke of wrong) {
+      const broken: JsonObject = { cut: { backdrop: "blur", karaoke } };
+      expect([karaokeOf(broken), backdropOf(broken)]).toEqual([null, "blur"]);
+      expect(projectOwnProblem(broken)).toMatch(/變色/);
+    }
+    expect(karaokeOf({})).toBeNull();
+  });
+
+  it("單句樣式：只存不一樣的欄位；有一個不合法就整組不用，檢查時說得出是哪一個", () => {
+    const caption: JsonObject = { cut: { style: { color: "#FF0000", scale: 1.5, alignment: 5 } } };
+    expect([captionLookOf(caption), captionOwnProblem(caption)]).toEqual([{ color: "#FF0000", scale: 1.5, alignment: 5 }, null]);
+    expect(captionLookOf({ cut: { style: { color: "#FF0000", scale: 0 } } })).toBeNull();
+    expect(captionOwnProblem({ cut: { style: { scale: 9 } } })).toMatch(/scale/);
+    // 字級只有整部片才有：單句存的是倍數。
+    expect(captionOwnProblem({ cut: { style: { fontSize: 90 } } })).toMatch(/fontSize/);
+    expect(captionOwnProblem({ cut: { style: { sparkle: true } } })).toMatch(/sparkle/);
+    // 物件本來就有的名字（例如 toString）不能當成認得的欄位。
+    expect(captionOwnProblem({ cut: { style: { toString: "x" } } })).toMatch(/toString/);
+    expect(captionOwnProblem({ cut: { style: "red" } })).toMatch(/格式/);
+    expect([captionLookOf({}), captionLookOf({ cut: { style: {} } }), captionOwnProblem({ cut: { style: {} } })]).toEqual([null, null, null]);
+  });
+
+  it("畫面資料讀得到，壞掉的值會列在檢查結果裡", () => {
+    const base = createPhoneProject([{ name: "a.MOV", duration: 5, width: 1080, height: 1920 }], { name: "測試", newId: () => "x" }).doc;
+    const doc: JsonObject = {
+      ...base, cut: { karaoke: { mode: "box", color: "#112233" } },
+      captions: [{ id: "c1", text: "一", start: 0, duration: 1, cut: { style: { bold: false } } }, { id: "c2", text: "二", start: 1, duration: 1 }],
+    };
+    const view = buildView(doc);
+    expect(view.karaoke).toEqual({ mode: "box", color: "#112233" });
+    expect(view.captions.map((caption) => caption.look)).toEqual([{ bold: false }, null]);
+    expect(validateEditable(doc).filter((issue) => issue.level === "error")).toEqual([]);
+    const broken = { ...doc, captions: [{ id: "c1", text: "一", start: 0, duration: 1, cut: { style: { bold: "yes" } } }] };
+    expect(validateEditable(broken).map((issue) => issue.key)).toContain("caption-own|c1");
   });
 
   it("改一個欄位不動到別的（變速和推近存在一起）；全部拿掉連 cut 都不留", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EDITKIN_DEFAULT_CAPTION_STYLE, type GraphicView } from "@cut/project-adapter";
+import { EDITKIN_DEFAULT_CAPTION_STYLE, type CaptionLook, type CaptionView, type GraphicView } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import {
   BUNDLED_FAMILIES, FONT_SLICES, WEIGHTS, bundledFamily, fontNotes, fontRequests, loadFonts, withoutFamilies,
@@ -45,7 +45,7 @@ function style(patch: Partial<CaptionDrawStyle> = {}): CaptionDrawStyle {
 
 const title = (text: string, fontFamily = "Noto Sans TC", fontWeight = 700) => ({ text, fontFamily, fontWeight }) as GraphicView;
 
-const caption = (text: string, translation?: string) => ({ text, translation: translation === undefined ? null : { text: translation } }) as never;
+const caption = (text: string, translation?: string, look: CaptionLook | null = null) => ({ text, translation: translation === undefined ? null : { text: translation }, look }) as CaptionView;
 
 describe("內建字型：打包的檔案", () => {
   it("黑體、明體各兩個字重都有完整 108 片，不含沒切片的整包繁中", () => {
@@ -89,6 +89,17 @@ describe("字幕、字卡會用到的字型與字", () => {
     expect(fontRequests(null, [caption("沒有字幕樣式的專案")])).toEqual([]);
     // 字幕分頁傳的是專案的樣式（沒有翻譯欄位）。
     expect(fontRequests({ fontFamily: "Noto Serif TC", bold: false, italic: true }, [caption("斜體")])).toEqual([{ family: "Noto Serif TC", weight: 400, italic: true, text: "斜體" }]);
+  });
+});
+
+describe("單句自己的字型", () => {
+  it("換了字型、粗細的那幾句分開下載；只換顏色的和其他句一起", () => {
+    const captions = [caption("平常"), caption("重點", undefined, { bold: true }), caption("明體", undefined, { fontFamily: "Noto Serif TC" }), caption("紅字", undefined, { color: "#FF0000" })];
+    expect(fontRequests(style({ bold: false }), captions)).toEqual([
+      { family: "Noto Sans TC", weight: 400, italic: false, text: "平常紅字" },
+      { family: "Noto Sans TC", weight: 700, italic: false, text: "重點" },
+      { family: "Noto Serif TC", weight: 400, italic: false, text: "明體" },
+    ]);
   });
 });
 
@@ -185,18 +196,25 @@ describe("字型的說明與備援", () => {
 
   it("下載失敗的字型整支片都改用系統字型（主字幕與翻譯分開判斷），其他設定不變", () => {
     const original = style({ fontFamily: "Noto Serif TC", translation: { ...style().translation, fontFamily: "Noto Sans TC" } });
-    const result = withoutFamilies({ captionStyle: original, graphics: [] }, ["Noto Serif TC"]).captionStyle!;
+    const result = withoutFamilies({ captionStyle: original, captions: [], graphics: [] }, ["Noto Serif TC"]).captionStyle!;
     expect(result.fontFamily).toBe("");
     expect(result.translation.fontFamily).toBe("Noto Sans TC");
     expect({ ...result, fontFamily: original.fontFamily }).toEqual(original);
-    expect(withoutFamilies({ captionStyle: style({ fontFamily: ' "noto serif tc"' }), graphics: [] }, ["Noto Serif TC"]).captionStyle!.fontFamily).toBe("");
+    expect(withoutFamilies({ captionStyle: style({ fontFamily: ' "noto serif tc"' }), captions: [], graphics: [] }, ["Noto Serif TC"]).captionStyle!.fontFamily).toBe("");
   });
 
   it("字卡也一樣：只有用到失敗字型的那幾張改用系統字型；沒有字幕樣式的專案不會壞掉；都成功時原封不動", () => {
-    const plan = { captionStyle: null, graphics: [title("標題", "Noto Serif TC"), title("價格", "Noto Sans TC")], other: 1 };
+    const plan = { captionStyle: null, captions: [], graphics: [title("標題", "Noto Serif TC"), title("價格", "Noto Sans TC")], other: 1 };
     const result = withoutFamilies(plan, ["Noto Serif TC"]);
     expect(result.graphics.map((graphic) => graphic.fontFamily)).toEqual(["", "Noto Sans TC"]);
     expect(result).toMatchObject({ captionStyle: null, other: 1 });
     expect(withoutFamilies(plan, [])).toBe(plan);
+  });
+
+  it("單句自己選的字型也一樣；沒選字型的那幾句原封不動", () => {
+    const captions = [caption("一", undefined, { fontFamily: "Noto Serif TC", bold: true }), caption("二", undefined, { color: "#FF0000" }), caption("三")];
+    const result = withoutFamilies({ captionStyle: style(), captions, graphics: [] }, ["Noto Serif TC"]);
+    expect(result.captions.map((item) => item.look)).toEqual([{ fontFamily: "", bold: true }, { color: "#FF0000" }, null]);
+    expect(result.captions[1]).toBe(captions[1]);
   });
 });

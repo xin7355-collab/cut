@@ -1,6 +1,6 @@
 import unicodeRanges from "@fontsource/noto-sans-tc/unicode.json";
 import type { CaptionView, GraphicView } from "@cut/project-adapter";
-import { normalizeFamily, type CaptionDrawStyle, type TextStyle } from "./captions";
+import { normalizeFamily, type CaptionDrawStyle, type CaptionItem, type TextStyle } from "./captions";
 
 /**
  * 字幕、字卡的內建字型：Google 的 Noto Sans TC（黑體）與 Noto Serif TC（明體），經 Fontsource 打包（OFL-1.1，授權全文附在
@@ -85,14 +85,14 @@ function uniqueChars(texts: Iterable<string>): string {
 
 type FontGroup = { style: FontSource; texts: string[] };
 type CaptionFonts = FontSource & { translation?: FontSource };
-type CaptionWords = Pick<CaptionView, "text" | "translation">;
 type TitleFonts = Pick<GraphicView, "text" | "fontFamily" | "fontWeight">;
 
-/** 字幕（主字幕一組、翻譯一組）與字卡會用到的字型與字；同字型同字重合併成一組。沒有字就不用下載。 */
-export function fontRequests(style: CaptionFonts | null, captions: readonly CaptionWords[], titles: readonly TitleFonts[] = []): FontRequest[] {
+/** 字幕（主字幕照每一句自己的樣式、翻譯一組）與字卡會用到的字型與字；同字型同字重合併成一組。沒有字就不用下載。 */
+export function fontRequests(style: CaptionFonts | null, captions: readonly CaptionItem[], titles: readonly TitleFonts[] = []): FontRequest[] {
   const groups: FontGroup[] = titles.map((title) => ({ style: { fontFamily: title.fontFamily, bold: title.fontWeight >= 600, italic: false }, texts: [title.text] }));
   if (style) {
-    groups.push({ style, texts: captions.map((caption) => caption.text) });
+    groups.push({ style, texts: captions.filter((caption) => !caption.look).map((caption) => caption.text) });
+    for (const { look, text } of captions) if (look) groups.push({ style: { ...style, ...look }, texts: [text] });
     const translations = captions.map((caption) => caption.translation?.text ?? "").filter((text) => text.trim());
     if (style.translation && translations.length) groups.push({ style: style.translation, texts: translations });
   }
@@ -282,7 +282,7 @@ export function fontNotes(report: FontReport): string[] {
 }
 
 /** 下載失敗的字型整支片都不用（改用系統字型）：要是輸出到一半才下載完成，後面的畫面會突然換字型。 */
-export function withoutFamilies<T extends { captionStyle: CaptionDrawStyle | null; graphics: readonly GraphicView[] }>(plan: T, families: readonly string[]): T {
+export function withoutFamilies<T extends { captionStyle: CaptionDrawStyle | null; captions: readonly CaptionView[]; graphics: readonly GraphicView[] }>(plan: T, families: readonly string[]): T {
   if (!families.length) return plan;
   const drop = new Set(families.map((family) => family.toLowerCase()));
   const keep = (family: string) => (drop.has((bundledFamily(family) ?? normalizeFamily(family)).toLowerCase()) ? "" : family);
@@ -290,6 +290,7 @@ export function withoutFamilies<T extends { captionStyle: CaptionDrawStyle | nul
   return {
     ...plan,
     captionStyle: style && { ...style, fontFamily: keep(style.fontFamily), translation: { ...style.translation, fontFamily: keep(style.translation.fontFamily) } },
+    captions: plan.captions.map((caption) => (caption.look?.fontFamily ? { ...caption, look: { ...caption.look, fontFamily: keep(caption.look.fontFamily) } } : caption)),
     graphics: plan.graphics.map((graphic) => ({ ...graphic, fontFamily: keep(graphic.fontFamily) })),
   };
 }

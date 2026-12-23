@@ -21,9 +21,9 @@ export interface RenderProgress {
   frame: number;
   frameCount: number;
   elapsedMs: number;
-  /** fonts：還在下載字幕字型；loudness：先把整支的聲音量一遍（拉平要先知道響度）。兩者都還沒開始寫檔。 */
-  stage?: "fonts" | "loudness";
-  /** loudness 階段的進度 0～1。 */
+  /** 還沒開始寫檔的準備工作。fonts：下載字幕字型；captions：對每個字的時間（逐字變色）；loudness：先把整支的聲音量一遍（拉平要先知道響度）。 */
+  stage?: "fonts" | "captions" | "loudness";
+  /** captions、loudness 階段的進度 0～1。 */
   fraction?: number;
 }
 

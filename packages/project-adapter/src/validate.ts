@@ -1,3 +1,4 @@
+import { captionOwnProblem } from "./captionLook";
 import { graphicProblem } from "./graphics";
 import { asObjects, isFiniteNumber, isObject, type JsonObject } from "./json";
 import { clipOwnProblem, projectOwnProblem } from "./own";
@@ -117,6 +118,8 @@ export function validateEditable(doc: JsonObject): Issue[] {
         error(`caption-translation|${id}`, "字幕的第二行翻譯不合法");
       }
       if (!isFiniteNumber(caption.start) || !isFiniteNumber(caption.duration) || caption.start < 0 || caption.duration <= 0) error(`caption-range|${id}`, "字幕的時間範圍不合法");
+      const badOwn = captionOwnProblem(caption);
+      if (badOwn) error(`caption-own|${id}`, badOwn);
     });
   }
 

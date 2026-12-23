@@ -1,26 +1,9 @@
-import type { Locator, Page } from "@playwright/test";
-import { clipButtons, expect, nav } from "./helpers";
+import type { Page } from "@playwright/test";
+import { canvasPrint, clipButtons, expect, nav, openCaptionTool } from "./helpers";
 import { CAPTION_AREA, RENDER_TIMEOUT, cropRgb, downloadVideo, exportVideo, maxGreen, strongDiff, test } from "./media";
 
 /** 字型檔（切片的 woff2）：用來模擬「字型還在路上」與「沒網路下載不到」。 */
 const FONT_FILES = /\.woff2(\?|$)/;
-
-/**
- * 預覽畫布的像素指紋：有字的像素數＋整張圖的雜湊。同一句字幕換了字型，筆畫不同，指紋就會不同。
- * 在頁面裡算好才傳回來，失敗訊息不會印出一大串圖片資料。
- */
-async function canvasPrint(canvas: Locator): Promise<{ ink: number; hash: string }> {
-  return canvas.evaluate((element: HTMLCanvasElement) => {
-    const data = element.getContext("2d")!.getImageData(0, 0, element.width, element.height).data;
-    let hash = 2166136261;
-    let ink = 0;
-    for (let index = 0; index < data.length; index += 4) {
-      if (data[index + 3]! > 0) ink += 1;
-      hash = Math.imul(hash ^ data[index]! ^ (data[index + 1]! << 8) ^ (data[index + 2]! << 16) ^ (data[index + 3]! << 24), 16777619);
-    }
-    return { ink, hash: (hash >>> 0).toString(16) };
-  });
-}
 
 async function addCaptionAtStart(page: Page) {
   await nav(page, "字幕").click();
@@ -29,10 +12,10 @@ async function addCaptionAtStart(page: Page) {
 }
 
 async function chooseFont(page: Page, font: "Noto Sans TC" | "Noto Serif TC") {
-  await nav(page, "字幕").click();
-  await page.getByText("字幕樣式（整部片共用）").click();
-  await page.getByLabel("字型").selectOption(font);
-  await expect(page.getByLabel("字型")).toHaveValue(font);
+  await openCaptionTool(page, "樣式");
+  const field = page.getByTestId("caption-style").getByLabel("字型");
+  await field.selectOption(font);
+  await expect(field).toHaveValue(font);
 }
 
 test("字幕字型：預覽真的用選的字型畫，字型晚到也會重畫", async ({ page, media }) => {
