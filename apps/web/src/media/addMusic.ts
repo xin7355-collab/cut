@@ -17,6 +17,8 @@ export interface MusicOptions {
   volume: number;
   /** 比影片短就從頭再放，一路接到片尾；影片之後改長改短也跟著（剪輯核心的 cut.loop）。 */
   loop: boolean;
+  /** 專案裡已經有這首歌的素材（從剪完的短影音拿回來用）：同一個代號，就不用再存一份檔案。 */
+  assetId?: string;
   newId?: () => string;
 }
 
@@ -101,7 +103,7 @@ export function planMusic(view: ProjectView, picked: PickedMedia, options: Music
   const pieces = loop ? loopPieces(span, available, fps) : [{ at: 0, frames: Math.min(available, span) }];
   const last = pieces.at(-1)!;
 
-  const assetId = `asset-${newId()}`;
+  const assetId = options.assetId ?? `asset-${newId()}`;
   const clipId = `clip-${newId()}`;
   const trackId = lane?.id ?? freeTrackId(view, "audio-music-a");
   const commands: EditCommand[] = replaced.map((song) => ({ type: "delete_clip", clipId: song.clip.id }));
@@ -109,7 +111,8 @@ export function planMusic(view: ProjectView, picked: PickedMedia, options: Music
   // 標成背景音樂：輸出時（手機與電腦版 Editkin 都一樣）頭尾淡入淡出、有人講話時自動壓低。
   const asset = newMediaAsset({ id: assetId, name: picked.name, kind: info.kind as "video" | "audio", duration: info.duration, role: BACKGROUND_MUSIC_ROLE, width: info.width, height: info.height });
   const clip = newTimelineClip({ id: clipId, assetId, trackId, timelineStart: start / fps, sourceStart: 0, duration: pieces[0]!.frames / fps, volume: options.volume });
-  commands.push({ type: "import_asset", asset: asset as unknown as AssetInput }, { type: "add_clip", clip: clip as ClipInput });
+  if (!view.assetById.has(assetId)) commands.push({ type: "import_asset", asset: asset as unknown as AssetInput });
+  commands.push({ type: "add_clip", clip: clip as ClipInput });
   // 這首歌的代號要另外取，不能和片段 id 一樣：一樣的字串會被當成「電腦版的東西指到這個片段」，之後就刪不掉。
   if (loop) commands.push({ type: "set_clip_own", clipId, patch: { loop: `song-${newId()}` } });
   const finish = start + last.at + last.frames;

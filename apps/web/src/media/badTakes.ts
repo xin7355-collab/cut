@@ -1,11 +1,10 @@
-import type { EditCommand, KeepRange } from "@cut/editor-core";
+import type { EditCommand } from "@cut/editor-core";
 import { isFrozen, sourceOffsetAt, type ClipView, type ProjectView } from "@cut/project-adapter";
 import { repeats, type Portrait } from "./alike";
-import { cutBatch, type Cut } from "./cutShift";
 import type { Footage } from "./footageScan";
 import { BLURRY, DARK, type Look, type LookTrack } from "./looks";
-import { mainVideoTrack } from "./plan";
-import { cutCommands, cutsOf, defaultId, type TimeRange } from "./silence";
+import { removeParts } from "./removeParts";
+import type { TimeRange } from "./silence";
 import { swayOf, type CameraTrack } from "./steady";
 
 /**
@@ -31,6 +30,9 @@ export interface BadPart {
   spoken: boolean;
 }
 
+/** 判斷要用到的紀錄。 */
+type Seen = Pick<Footage, "camera" | "looks">;
+
 /** 每隔多久判斷一次（秒，片段的時間）。 */
 const STEP = 0.1;
 /** 壞掉的地方至少要這麼長才列出來；中間好的不到這麼長，就連在一起算。 */
@@ -53,7 +55,7 @@ const NOT_CRISP = 0.5;
 const finite = (values: readonly number[]) => values.filter(Number.isFinite).sort((a, b) => a - b);
 
 /** 時間最接近的那一格是第幾格；離得太遠（那裡沒看過）是 -1。 */
-function nearest(times: Float64Array, time: number): number {
+export function nearest(times: Float64Array, time: number): number {
   let [low, high] = [0, times.length - 1];
   while (low < high) {
     const middle = (low + high) >> 1;
@@ -111,7 +113,7 @@ function sharpAt({ looks }: LookTrack, index: number): number {
 
 /** 每一次看到的那個場景平常多清楚。只和同一個場景比：剪好的影片裡，下一個鏡頭本來就可能比較柔。 */
 const usual = new WeakMap<LookTrack, number[]>();
-function usualSharp({ looks, camera }: Footage): number[] {
+function usualSharp({ looks, camera }: Seen): number[] {
   const done = usual.get(looks);
   if (done) return done;
   const scenes = Array.from(looks.times, (time) => camera.cuts.filter((index) => camera.times[index]! <= time).length);
@@ -125,7 +127,7 @@ function usualSharp({ looks, camera }: Footage): number[] {
 }
 
 /** 片段裡壞掉的地方。 */
-function badRuns(clip: ClipView, seen: Footage): Array<{ from: number; to: number; reasons: BadReason[] }> {
+function badRuns(clip: ClipView, seen: Seen): Array<{ from: number; to: number; reasons: BadReason[] }> {
   const { looks, camera } = seen;
   const count = Math.max(1, Math.round(clip.duration / STEP));
   const typical = usualSharp(seen);
@@ -165,7 +167,7 @@ function badRuns(clip: ClipView, seen: Footage): Array<{ from: number; to: numbe
 
 /** 看過影片之後知道的事（片段 id → …）。 */
 export interface Findings {
-  footage: ReadonlyMap<string, Footage>;
+  footage: ReadonlyMap<string, Seen>;
   /** 照片（一張一格）。 */
   photos: ReadonlyMap<string, Look>;
   portraits: readonly Portrait[];
@@ -223,39 +225,7 @@ export interface BadTakePlan {
 }
 
 /** 把勾選的地方剪掉、後面往前補。 */
-export function planBadTakes(view: ProjectView, chosen: readonly BadPart[], newId: () => string = defaultId): BadTakePlan {
-  const main = mainVideoTrack(view)?.clips ?? [];
-  const snap = (seconds: number) => Math.round(seconds * view.fps) / view.fps;
-  const cuts: Cut[] = [];
-  let kept = 0;
-  for (const clip of main) {
-    const parts = chosen.filter((part) => part.clipId === clip.id).sort((a, b) => a.from - b.from);
-    const keepRanges: KeepRange[] = [];
-    let cursor = 0;
-    for (const { from, to } of [...parts, { from: clip.duration, to: clip.duration }]) {
-      if (snap(from) - cursor > 0.5 / view.fps) keepRanges.push({ start: cursor, end: from >= clip.duration ? clip.duration : snap(from) });
-      cursor = Math.max(cursor, snap(to));
-    }
-    if (!parts.length || keepRanges.length) kept += 1;
-    if (!parts.length) continue;
-    if (keepRanges.length) {
-      cuts.push({ clip, removed: cutsOf(clip, keepRanges), commands: cutCommands(clip, keepRanges, newId) });
-      continue;
-    }
-    // 整段刪掉：它的字幕一起刪，不然會留在原地、壓到後面補上來的那一段。
-    const captions = view.captions.filter((caption) => Math.min(caption.end, clip.end) - Math.max(caption.start, clip.start) > (caption.end - caption.start) / 2);
-    cuts.push({
-      clip,
-      removed: [{ start: clip.start, end: clip.end }],
-      commands: [...captions.map((caption): EditCommand => ({ type: "delete_caption", captionId: caption.id })), { type: "ripple_delete_clip", clipId: clip.id }],
-    });
-  }
-  const ranges = cuts.flatMap(({ removed }) => removed);
-  const commands = kept ? cutBatch(view, cuts, { newId }) : [];
-  return {
-    ranges,
-    seconds: ranges.reduce((sum, { start, end }) => sum + end - start, 0),
-    command: commands.length ? { type: "batch", label: "剪掉拍壞的畫面", commands } : null,
-    nothingLeft: !kept,
-  };
+export function planBadTakes(view: ProjectView, chosen: readonly BadPart[], newId?: () => string): BadTakePlan {
+  const { commands, ...removal } = removeParts(view, chosen, newId ? { newId } : {});
+  return { ...removal, command: commands.length ? { type: "batch", label: "剪掉拍壞的畫面", commands } : null };
 }

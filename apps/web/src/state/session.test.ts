@@ -3,7 +3,7 @@ import { parseEditkinText, serializeEditkin } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import {
   applyToSession, exportSession, hasChanges, markExported, MAX_REPLAY, needsExport, needsReview, openSession, redoSession, resetSession, restoreSession,
-  restoreVersion, sessionText, snapshot, undoSession, type Session,
+  replaceDocument, sessionText, shortHistory, snapshot, undoSession, type Session,
 } from "./session";
 
 const TEXT = fixtureText("penghu-trip.editkin.json");
@@ -47,7 +47,7 @@ describe("工作階段", () => {
     const short = edited();
     const saved = sessionText(short);
     const longer = applyToSession(short, { type: "update_caption", captionId: "caption-2", patch: { text: "又改了" } }, 30);
-    const back = restoreVersion(longer, "短版", saved, 40);
+    const back = replaceDocument(longer, { label: "回到版本「短版」", text: saved, kind: "restore" }, 40);
     if (!("history" in back)) throw new Error(back.message);
     expect(sessionText(back)).toBe(saved);
     expect(back.log.at(-1)).toMatchObject({ label: "回到版本「短版」", command: null });
@@ -62,8 +62,45 @@ describe("工作階段", () => {
 
   it("回到和現在一樣的版本：不多一筆紀錄；內容壞掉：回傳錯誤、現在的內容不動", () => {
     const session = edited();
-    expect(restoreVersion(session, "一樣", sessionText(session))).toBe(session);
-    expect(restoreVersion(session, "壞掉", "{")).toMatchObject({ ok: false });
+    expect(replaceDocument(session, { label: "一樣", text: sessionText(session) })).toBe(session);
+    expect(replaceDocument(session, { label: "壞掉", text: "{" })).toMatchObject({ ok: false });
+  });
+
+  it("一鍵剪之前的樣子：連剪好幾次、剪完又修過都找得到；換回以前的版本之後就不算了", () => {
+    const full = edited();
+    const shorter = (session: Session, name: string) => {
+      const doc = applyToSession(session, { type: "update_caption", captionId: "caption-2", patch: { text: name } }).history.present;
+      const next = replaceDocument(session, { label: `一鍵短影音：${name}`, text: serializeEditkin(doc, session.original.formatting), kind: "short" });
+      if (!("history" in next)) throw new Error(next.message);
+      return next;
+    };
+    const base = full.history.present;
+    expect(shortHistory(full)).toBeNull();
+    const first = shorter(full, "第一版");
+    expect(shortHistory(first)).toEqual({ before: base, takes: [first.history.present] });
+    const second = shorter(first, "第二版");
+    const tuned = applyToSession(second, { type: "update_caption", captionId: "caption-2", patch: { text: "自己改的" } });
+    // 剪好之後自己改的不算進那一版：要記的是那一次挑了哪些畫面。
+    expect(shortHistory(tuned)).toEqual({ before: base, takes: [first.history.present, second.history.present] });
+    // 重新開啟之後也找得到。
+    const restored = restoreSession({ key: "key-1", fileName: "a", createdAt: 1 }, TEXT, snapshot(tuned));
+    if (!("history" in restored)) throw new Error(restored.message);
+    const found = shortHistory(restored)!;
+    expect(serializeEditkin(found.before, full.original.formatting)).toBe(sessionText(full));
+    expect(found.takes.map((doc) => serializeEditkin(doc, full.original.formatting))).toEqual([first, second].map(sessionText));
+
+    const back = replaceDocument(tuned, { label: "回到版本「完整版」", text: sessionText(full), kind: "restore" });
+    if (!("history" in back)) throw new Error(back.message);
+    expect(shortHistory(back)).toBeNull();
+    expect(shortHistory(resetSession(tuned))).toBeNull();
+    // 復原回到剪之前：也不算剪過。
+    expect(shortHistory(undoSession(first))).toBeNull();
+  });
+
+  it("剪之前的樣子已經超過一百步、復原不回去了：當成沒有", () => {
+    let session = replaceDocument(edited(), { label: "一鍵短影音", text: TEXT, kind: "short" }) as Session;
+    for (let index = 0; index < 101; index += 1) session = applyToSession(session, { type: "update_caption", captionId: "caption-2", patch: { text: `第 ${index} 次` } });
+    expect(shortHistory(session)).toBeNull();
   });
 
   it("重新開啟：重播紀錄後完全一致，復原與重做都能用", () => {

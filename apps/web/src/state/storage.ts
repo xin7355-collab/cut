@@ -62,6 +62,9 @@ export const db = new Dexie("cut-relay") as Dexie & {
 db.version(1).stores({ projects: "key, updatedAt, originalHash", originals: "key", states: "key" });
 db.version(2).stores({ versions: "id, projectKey", versionTexts: "id, projectKey", styles: "id" });
 
+/** 新的在前。 */
+export const savedStyles = () => db.styles.toArray().then((all) => all.sort((a, b) => b.createdAt - a.createdAt));
+
 function metaOf(session: Session, previous?: ProjectMeta): ProjectMeta {
   const name = typeof session.history.present.name === "string" ? session.history.present.name : session.fileName;
   return {

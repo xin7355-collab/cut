@@ -4,7 +4,7 @@ import type { EditCommand } from "@cut/editor-core";
 import { anchorOf, ANCHORS, overlaps, titleBox } from "./overlayPlace";
 import { edit, measure, movie, titleCommand, viewOf } from "./testing";
 import {
-  addSticker, addTitle, anchorTitlePatch, duplicateTitle, lookOf, moveTitlePatch, reframeTitles, spanWithin, STICKERS, TITLE_LOOKS, titleNoun, titlePatch, TITLE_TEMPLATES, wholeTitlePatch,
+  addSticker, addTitle, anchorTitlePatch, duplicateTitle, headline, lookOf, moveTitlePatch, reframeTitles, spanWithin, STICKERS, TITLE_LOOKS, titleNoun, titlePatch, TITLE_TEMPLATES, wholeTitlePatch,
   type TitleChange,
 } from "./titleStyles";
 
@@ -88,6 +88,50 @@ describe("範本與貼圖", () => {
       expect(box.cy - box.height / 2).toBeGreaterThanOrEqual(0);
     }
     expect(anchorOf(add("price"), portrait)).toBe("bottom-center");
+  });
+
+  it("開頭的大標題：已經有一個就換掉它的字，不會疊兩個；同樣的字不重複加；別的字卡不動", () => {
+    const doc = edit(movie([4, 6]), titleCommand("mine", 0, 3, { text: "第一天" }));
+    const added = headline(viewOf(doc), "澎湖三天兩夜", null, options())!;
+    const first = edit(doc, added.command);
+    expect([added.was, viewOf(first).graphics.map(({ text, start, duration }) => [text, start, duration])]).toEqual([null, [["第一天", 0, 3], ["澎湖三天兩夜", 0, 3]]]);
+    expect(headline(viewOf(first), "澎湖三天兩夜", null, options())).toBeNull();
+    // 使用者拖過位置、改過顏色：換字時照舊。
+    const moved = edit(first, update(last(first), { ...moveTitlePatch(last(first), 0, 700, portrait, measure), textColor: "#FF0000" }));
+    const changed = headline(viewOf(moved), "看海去", null, options())!;
+    const second = edit(moved, changed.command);
+    expect(changed.was).toBe("澎湖三天兩夜");
+    expect(viewOf(second).graphics.map(({ text }) => text)).toEqual(["第一天", "看海去"]);
+    expect(last(second)).toMatchObject({ textColor: "#FF0000", id: last(first).id });
+    expect(titleBox(last(second), portrait, measure).cy).toBeCloseTo(titleBox(last(moved), portrait, measure).cy, 0);
+    expect(problems(second)).toEqual([]);
+    // 套了風格就連樣式一起換；不在開頭的標題不算。
+    expect(lookOf(last(edit(first, headline(viewOf(first), "看海去", TITLE_LOOKS[2]!, options())!.command)))).toBe(TITLE_LOOKS[2]!.id);
+    const later = edit(movie([4, 6]), addTitle(viewOf(movie([4, 6])), template("headline"), "後面的", options(5)).command);
+    expect(headline(viewOf(later), "開頭", null, options())!.was).toBeNull();
+  });
+
+  it("字很多的大標題自動縮小，最多三行，不會蓋掉半個直式畫面；自己換的行照留、小字不動", () => {
+    const tall = (words: string, id = "headline", size = portrait) => {
+      const doc = edit(movie([8], size), addTitle(viewOf(movie([8], size)), template(id), words, options()).command);
+      expect(problems(doc), words).toEqual([]);
+      const title = last(doc);
+      return { size: title.fontSize, share: titleBox(title, size, measure).height / size.height };
+    };
+    const short = tall("澎湖三天");
+    const long = tall("帶兩個小孩去澎湖玩三天兩夜的行程分享、花費和必吃海鮮");
+    expect(long.size).toBeLessThan(short.size);
+    expect(long.share).toBeLessThan(0.26);
+    // 再長也不會縮到看不清楚。
+    expect(tall("字".repeat(80)).size).toBe(Math.round(0.07 * 1080));
+    expect(tall("一\n二\n三\n四\n五").size).toBe(short.size);
+    expect(tall("喜歡這支影片的話記得按讚訂閱開啟小鈴鐺", "thanks").share).toBeLessThan(0.28);
+    expect(tall("字".repeat(80), "text").size).toBe(tall("字", "text").size);
+    // 換標題：上一個因為太長縮小過，換成短的就變回大字；自己調過大小的照舊。
+    const doc = edit(movie([8]), headline(viewOf(movie([8])), "帶兩個小孩去澎湖玩三天兩夜的行程分享、花費和必吃海鮮", null, options())!.command);
+    expect(last(edit(doc, headline(viewOf(doc), "澎湖三天", null, options())!.command)).fontSize).toBe(short.size);
+    const mine = change(doc, { fontSize: 80 });
+    expect(last(edit(mine, headline(viewOf(mine), "澎湖三天", null, options())!.command)).fontSize).toBe(80);
   });
 
   it("貼圖是沒有描邊的表情符號，畫面上叫「貼圖」", () => {

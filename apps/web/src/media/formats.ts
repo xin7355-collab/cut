@@ -1,7 +1,8 @@
-import { applyEdit, type EditCommand } from "@cut/editor-core";
-import { buildView, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
+import type { EditCommand } from "@cut/editor-core";
+import type { ClipView, JsonObject, ProjectView } from "@cut/project-adapter";
 import { reframeOverlays, type OverlayClip } from "./addOverlay";
 import type { Measure } from "./captions";
+import { Draft } from "./draft";
 import type { Sighting } from "./follow";
 import { followCommands, worthFollowing } from "./followEdit";
 import type { LinkedMedia } from "./library";
@@ -37,6 +38,12 @@ export function formatCommands(view: ProjectView, media: Media, next: Size, meas
 /** 做成別的比例時，比例不合的部分：fill 裁掉（中間留著）、follow 裁掉但對著人、blur 完整顯示，空的地方放模糊的同一個畫面。 */
 export type Placing = "fill" | "follow" | "blur";
 
+export const PLACINGS: readonly { value: Placing; label: string }[] = [
+  { value: "fill", label: "裁掉放不下的，留中間" },
+  { value: "follow", label: "裁掉放不下的，對著人（AI 找人）" },
+  { value: "blur", label: "整個畫面都留著，空的地方放模糊背景" },
+];
+
 /** 換了比例要跟著人裁的片段：填滿之後真的有被裁掉的地方，而且還沒自己設過跟誰。 */
 export function clipsToFollow(view: ProjectView, media: Media, formats: readonly Size[]): ClipView[] {
   return (mainVideoTrack(view)?.clips ?? []).filter((clip) => {
@@ -46,13 +53,37 @@ export function clipsToFollow(view: ProjectView, media: Media, formats: readonly
 }
 
 export interface FormatOptions {
-  doc: JsonObject;
-  view: ProjectView;
   media: Media;
   measure: Measure;
   placing: Placing;
   /** 每一段裡的人在哪裡（placing 是 follow 才有）。 */
   sightings?: ReadonlyMap<string, readonly Sighting[]>;
+}
+
+/** 整支換成 format 這種比例（一次輸出好幾種比例、一鍵短影音共用）。回傳要讓使用者知道的事。 */
+export function changeFormat(draft: Draft, format: Size, { media, measure, placing, sightings }: FormatOptions): string[] {
+  const { view } = draft;
+  const locked = (mainVideoTrack(view)?.clips ?? []).filter((clip) => !framable(clip)).length;
+  draft.apply([
+    ...formatCommands(view, media, format, measure, placing === "blur" ? "fit" : "fill"),
+    // 自己選過背景（白色、某個顏色）的照樣用自己選的。
+    ...(placing === "blur" && view.backdrop === null ? [{ type: "set_project_own", patch: { backdrop: "blur" } } as const] : []),
+  ]);
+  let nobody = 0;
+  if (sightings?.size) {
+    const reframed = draft.view;
+    draft.apply((mainVideoTrack(reframed)?.clips ?? []).filter((clip) => sightings.has(clip.id)).flatMap((clip) => {
+      const source = sourceSizeOf(reframed, media, clip.assetId);
+      if (!source || !worthFollowing(clip, source, reframed)) return [];
+      const commands = followCommands(clip, source, reframed, sightings.get(clip.id)!);
+      if (!commands) nobody += 1;
+      return commands ?? [];
+    }));
+  }
+  return [
+    ...(nobody ? [`${nobody} 段沒看到人，畫面對著中間。`] : []),
+    ...(locked ? [`${locked} 段鎖住了或有動畫，照原本的大小放，可能會有黑邊。`] : []),
+  ];
 }
 
 export interface FormatVersion {
@@ -62,28 +93,8 @@ export interface FormatVersion {
 }
 
 /** 同一支影片做成 format 這種比例：回傳拿去輸出的規劃，使用者的專案完全不動。 */
-export function versionIn(format: CanvasFormat, { doc, view, media, measure, placing, sightings }: FormatOptions): FormatVersion {
-  const change = (current: JsonObject, commands: EditCommand[]) => (commands.length ? applyEdit(current, { type: "batch", label: `輸出 ${format.id}`, commands }).doc : current);
-  let next = change(doc, [
-    ...formatCommands(view, media, format, measure, placing === "blur" ? "fit" : "fill"),
-    // 自己選過背景（白色、某個顏色）的照樣用自己選的。
-    ...(placing === "blur" && view.backdrop === null ? [{ type: "set_project_own", patch: { backdrop: "blur" } } as const] : []),
-  ]);
-  const notes: string[] = [];
-  if (sightings?.size) {
-    const reframed = buildView(next);
-    const clips = (mainVideoTrack(reframed)?.clips ?? []).filter((clip) => sightings.has(clip.id));
-    let nobody = 0;
-    next = change(next, clips.flatMap((clip) => {
-      const source = sourceSizeOf(reframed, media, clip.assetId);
-      if (!source || !worthFollowing(clip, source, reframed)) return [];
-      const commands = followCommands(clip, source, reframed, sightings.get(clip.id)!);
-      if (!commands) nobody += 1;
-      return commands ?? [];
-    }));
-    if (nobody) notes.push(`${nobody} 段沒看到人，畫面對著中間。`);
-  }
-  const locked = (mainVideoTrack(view)?.clips ?? []).filter((clip) => !framable(clip)).length;
-  if (locked) notes.push(`${locked} 段鎖住了或有動畫，照原本的大小放，可能會有黑邊。`);
-  return { plan: buildRenderPlan(next, buildView(next), new Set(media.keys())), notes };
+export function versionIn(format: CanvasFormat, doc: JsonObject, options: FormatOptions): FormatVersion {
+  const draft = new Draft(doc);
+  const notes = changeFormat(draft, format, options);
+  return { plan: buildRenderPlan(draft.doc, draft.view, new Set(options.media.keys())), notes };
 }

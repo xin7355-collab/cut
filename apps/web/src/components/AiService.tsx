@@ -6,7 +6,7 @@ import {
 } from "../media/aiService";
 import { Button, FoldArrow, Help } from "./ui";
 
-/** 用到 AI 服務的功能（剪輯導演、翻譯）共用的介面：設定、進度、失敗的段落、會送出什麼。 */
+/** 用到 AI 服務的功能共用的介面：設定、進度、失敗的段落、會送出什麼。 */
 
 /** 還不能用時說明要做什麼；可以用回 null。 */
 export function aiNotReady(settings: ServiceSettings): string | null {
@@ -23,17 +23,18 @@ export function AiError({ message, testId }: { message: string; testId: string }
   return <p className="rounded-xl bg-rose-950/60 p-3 text-rose-100" role="alert" data-testid={testId}>{message}</p>;
 }
 
-/** doing：正在做的事，接在「第 1／3 段」前面。 */
+/** doing：正在做的事；要分好幾段問時後面會接「第 1／3 段」。 */
 export function AiProgress({ progress, doing, label, testId, onCancel }: { progress: PartProgress | null; doing: string; label: string; testId: string; onCancel: () => void }) {
+  const several = (progress?.parts ?? 1) > 1;
   return (
     <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid={testId}>
       <p role="status">
-        {progress ? `${doing}第 ${progress.part}／${progress.parts} 段${progress.retry ? `（連線不穩，重試第 ${progress.retry} 次）` : ""}…` : "準備中…"}
+        {progress ? `${doing}${several ? `第 ${progress.part}／${progress.parts} 段` : ""}${progress.retry ? `（連線不穩，重試第 ${progress.retry} 次）` : ""}…` : "準備中…"}
       </p>
       <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={progress?.parts ?? 1} aria-valuenow={(progress?.part ?? 1) - 1}>
         <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${progress ? ((progress.part - 1) / progress.parts) * 100 : 0}%` }} />
       </div>
-      <p className="text-xs text-slate-400">AI 忙的時候會排隊等一下，一段最多約 3 分鐘；畫面會保持亮著。</p>
+      <p className="text-xs text-slate-400">AI 忙的時候會排隊等一下，{several ? "一段" : ""}最多約 3 分鐘；畫面會保持亮著。</p>
       <Button tone="ghost" className="w-full" onClick={onCancel}>取消</Button>
     </div>
   );

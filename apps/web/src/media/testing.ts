@@ -1,6 +1,10 @@
 import { applyEdit, type EditCommand, type GraphicInput } from "@cut/editor-core";
 import { buildView, createPhoneProject, newGraphic, newMediaAsset, newTimelineClip, type JsonObject, type NewGraphicFields, type ProjectView } from "@cut/project-adapter";
+import type { ShortTools } from "./autoShort";
 import type { Measure } from "./captions";
+import type { Footage } from "./footageScan";
+import type { LinkedMedia } from "./library";
+import type { Look } from "./looks";
 import type { Grey } from "./motion";
 
 /** 單元測試共用的假專案與量字寬（只給 *.test.ts 用）。 */
@@ -51,6 +55,50 @@ export function titleCommand(id: string, timelineStart: number, duration: number
     outlineWidth: 6, shadowDepth: 0, cornerRadius: 10, textColor: "#FFFFFF", backgroundColor: "#000000", accentColor: "#000000", animation: "fade", ...fields, own: own ?? { align: "center" },
   });
   return { type: "add_motion_graphic", graphic: (own === null ? graphic : { ...graphic, cut: cut! }) as GraphicInput };
+}
+
+export const GOOD: Look = { sharp: 0.6, light: 120, bright: 220 };
+const DARK: Look = { sharp: 0.6, light: 5, bright: 8 };
+
+/** 假的「看過的結果」：lively 說素材的哪幾秒很熱鬧，dark 說哪幾秒太暗，sway 說鏡頭每一格往旁邊晃多少（畫面寬度的幾成）。 */
+export function footage(seconds: number, lively: (time: number) => boolean = () => false, dark: (time: number) => boolean = () => false, sway: (time: number) => number = () => 0): Footage {
+  const times = Float64Array.from({ length: Math.round(seconds * 10) }, (_, index) => index / 10);
+  const zeros = new Float64Array(times.length);
+  return {
+    camera: { times, x: Float64Array.from(times, sway), y: zeros, angle: zeros, cuts: [], ratio: 1 },
+    looks: { times, looks: Array.from(times, (time) => (dark(time) ? DARK : GOOD)) },
+    action: { times, values: Float32Array.from(times, (time) => (lively(time) ? 15 : 1)) },
+  };
+}
+
+export type Seen = Record<string, Footage>;
+
+/** 不用瀏覽器的一鍵短影音工具：seen 是每個素材看過的結果，沒給的就是平平的、清楚的畫面。 */
+export function shortToolsFor(seen: Seen = {}, more: Partial<ShortTools> = {}): ShortTools {
+  let next = 0;
+  return {
+    media: new Map(),
+    measure,
+    newId: () => `new-${++next}`,
+    signal: new AbortController().signal,
+    watch: async (clips) => ({
+      footage: new Map(clips.filter(({ assetId }) => assetId !== "photo").map((clip) => [clip.id, seen[clip.assetId] ?? footage(clip.sourceStart + clip.sourceDuration)])),
+      photos: new Map(), portraits: [],
+    }),
+    listen: async () => null,
+    beats: async () => null,
+    people: async () => new Map(),
+    takenAt: async () => new Map(),
+    ask: async () => ({ removed: new Set(), notes: [] }),
+    ...more,
+  };
+}
+
+/** 假裝這些素材都連結好手機裡的檔案了。 */
+export function linkedAssets(doc: JsonObject): Map<string, LinkedMedia> {
+  return new Map([...viewOf(doc).assetById].map(([id, { name, kind, duration, width, height }]) => [
+    id, { file: { name }, info: { kind, duration, width, height, videoCodec: null, audioCodec: null } } as unknown as LinkedMedia,
+  ]));
 }
 
 /** 每一格格點固定的亂數（0～1）：同一個地方每次都一樣。 */

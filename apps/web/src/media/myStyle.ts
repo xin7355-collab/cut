@@ -10,7 +10,8 @@ export interface StyleParts {
   /** 跟著字幕樣式一起套；null 是「不用逐字變色」，沒有這一項是 0.15.0 以前存的，套用時不動。 */
   karaoke?: Karaoke | null;
   color: ColorPatch | null;
-  transition: TransitionInput | null;
+  /** every：每幾個接點放一次，其他的直接切換；沒寫就是每個接點都放。"none" 是這個風格不用轉場，套用時有的也拿掉。 */
+  transition: (TransitionInput & { every?: number }) | "none" | null;
 }
 export type StylePart = Exclude<keyof StyleParts, "karaoke">;
 
@@ -47,16 +48,13 @@ export function styleOf(view: ProjectView): StyleParts {
 }
 
 /** 給人看的內容說明，例如「字幕 54 級、濾鏡「暖色」、轉場「交叉溶解」」。 */
-export function describeStyle(parts: StyleParts): string {
+export function describeStyle({ caption, karaoke, color, transition }: StyleParts): string {
   const items: string[] = [];
-  if (parts.caption?.fontSize) items.push(`字幕 ${Math.round(parts.caption.fontSize)} 級${parts.karaoke ? "（逐字變色）" : ""}`);
-  if (parts.color) items.push(`濾鏡「${colorName(parts.color)}」`);
-  if (parts.transition) items.push(`轉場「${transitionLabel(parts.transition.presetId)}」`);
+  if (caption?.fontSize) items.push(`字幕 ${Math.round(caption.fontSize)} 級${karaoke ? "（逐字變色）" : ""}`);
+  if (color) items.push(filterOf(color) ? `濾鏡「${FILTER_PRESETS.find(({ id }) => id === filterOf(color))?.label ?? "自訂"}」` : "不用濾鏡");
+  if (transition === "none") items.push("不用轉場");
+  else if (transition) items.push(`轉場「${transitionLabel(transition.presetId)}」${(transition.every ?? 1) > 1 ? `每 ${transition.every} 個接點一次` : ""}`);
   return items.join("、") || "沒有特別的設定";
-}
-
-function colorName(color: ColorPatch): string {
-  return FILTER_PRESETS.find((preset) => preset.id === filterOf(color))?.label ?? "自訂";
 }
 
 export interface StylePlan {
@@ -81,10 +79,13 @@ export function styleCommands(view: ProjectView, name: string, parts: StyleParts
     }
   }
   if (parts.transition && wanted.has("transition")) {
-    for (const joint of joints(clips, view.fps)) {
-      if (joint.left.analysis.canMove && joint.right.analysis.canMove) commands.push(...jointCommands(joint.left.id, joint.right.id, { ...parts.transition }));
-      else skipped.add(joint.left.id);
-    }
+    const { transition } = parts;
+    joints(clips, view.fps).forEach(({ left, right }, index) => {
+      const value = transition !== "none" && (index + 1) % (transition.every ?? 1) === 0 ? { presetId: transition.presetId, duration: transition.duration } : null;
+      if (!value && !left.transitionOut && !right.transitionIn) return;
+      if (left.analysis.canMove && right.analysis.canMove) commands.push(...jointCommands(left.id, right.id, value));
+      else skipped.add(left.id);
+    });
   }
   return { command: commands.length ? { type: "batch", label: `套用風格：${name}`, commands } : null, skipped: skipped.size };
 }

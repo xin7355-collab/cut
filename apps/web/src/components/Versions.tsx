@@ -49,7 +49,7 @@ export function Versions({ controller, view }: { controller: SessionController; 
       toast("這個版本的內容不見了（可能被瀏覽器清掉）。", "error");
       return;
     }
-    if (controller.restoreVersion(version.name, text)) toast(`已換成「${version.name}」。按上方的「復原」可以回到剛才的樣子。`, "success");
+    if (controller.replace({ label: `回到版本「${version.name}」`, text, kind: "restore" })) toast(`已換成「${version.name}」。按上方的「復原」可以回到剛才的樣子。`, "success");
   };
 
   const remove = (version: VersionMeta) => {

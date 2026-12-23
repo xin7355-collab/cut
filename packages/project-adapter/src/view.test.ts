@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseEditkinText } from "./format";
 import { buildView, fileNameFromUri } from "./view";
-import { alignTime, formatTimecode, toFrame } from "./time";
+import { alignTime, formatClock, formatTimecode, toFrame } from "./time";
 import { fixtureText } from "./testing";
 
 function view(name: string) {
@@ -76,6 +76,16 @@ describe("time", () => {
     const fps = 24000 / 1001;
     expect(formatTimecode(24 / fps, fps)).toBe("00:01:00");
     expect(formatTimecode(23 / fps, fps)).toBe("00:00:23");
+  });
+
+  it("短格式：先四捨五入再拆成分和秒，差一格滿一分鐘不會變成「0:60.0」", () => {
+    expect(formatClock(0)).toBe("0:00.0");
+    expect(formatClock(65.34)).toBe("1:05.3");
+    expect(formatClock(1799 / 30)).toBe("1:00.0");
+    expect(formatClock(119.96)).toBe("2:00.0");
+    expect(formatClock(59.94)).toBe("0:59.9");
+    expect(formatClock(3725)).toBe("62:05.0");
+    expect([formatClock(-3), formatClock(NaN)]).toEqual(["0:00.0", "0:00.0"]);
   });
 
   it("檔名取法：Windows 路徑、POSIX、file URL", () => {

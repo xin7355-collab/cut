@@ -1,4 +1,4 @@
-import { buildView, type ClipView } from "@cut/project-adapter";
+import type { ClipView, JsonObject, ProjectView } from "@cut/project-adapter";
 import type { ExportBatch, RenderResult } from "./exportFile";
 import type { Sighting } from "./follow";
 import { clipsToFollow, formatName, versionIn, type CanvasFormat, type FormatOptions } from "./formats";
@@ -43,6 +43,8 @@ export interface VersionTask {
 }
 
 export interface VersionsOptions extends Omit<FormatOptions, "sightings"> {
+  doc: JsonObject;
+  view: ProjectView;
   versions: readonly ExportVersion[];
   signal: AbortSignal;
   /** 開始做第幾支（從 0 算）。 */
@@ -60,8 +62,8 @@ export interface VersionsOutcome {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export async function renderVersions({ versions, signal, onVersion, findPeople, render, ...options }: VersionsOptions): Promise<VersionsOutcome> {
-  const { doc, view, media, placing } = options;
+export async function renderVersions({ doc, view, versions, signal, onVersion, findPeople, render, ...options }: VersionsOptions): Promise<VersionsOutcome> {
+  const { media, placing } = options;
   const outcome: VersionsOutcome = { finished: [], failed: [], cancelled: false };
   const loudness: ExportBatch["loudness"] = {};
   const follow = placing === "follow" ? clipsToFollow(view, media, versions.flatMap(({ format }) => format ?? [])) : [];
@@ -81,8 +83,8 @@ export async function renderVersions({ versions, signal, onVersion, findPeople, 
       }
       signal.throwIfAborted();
       const { plan, notes } = version.format
-        ? versionIn(version.format, { ...options, ...(sightings ? { sightings } : {}) })
-        : { plan: buildRenderPlan(doc, buildView(doc), new Set(media.keys())), notes: [] };
+        ? versionIn(version.format, doc, { ...options, ...(sightings ? { sightings } : {}) })
+        : { plan: buildRenderPlan(doc, view, new Set(media.keys())), notes: [] };
       const held = outcome.finished.reduce((sum, { result }) => sum + (result.storage === "memory" ? result.file.size : 0), 0);
       const result = await render({ version, plan, suffix: versions.length > 1 ? suffixOf(version) : "", batch: { slot: index, held, loudness } });
       outcome.finished.push({ version, result: { ...result, notes: [...(version.format && notFound ? [notFound] : []), ...notes, ...result.notes] } });

@@ -3,7 +3,7 @@ import { formatClock, type ClipView, type ProjectView } from "@cut/project-adapt
 import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
 import { mainVideoTrack } from "../media/plan";
-import { orderByTime, readTakenAt } from "../media/takenAt";
+import { orderByTime, readTakenTimes } from "../media/takenAt";
 import { toast } from "../lib/toast";
 import { Button, Help } from "./ui";
 
@@ -30,15 +30,8 @@ export function ClipOrder({ controller, view, onSelect }: { controller: SessionC
   const byTime = async () => {
     setBusy(true);
     try {
-      const taken = new Map<string, number | null>();
-      const unlinked = new Set<string>();
-      for (const clip of clips) {
-        if (taken.has(clip.assetId)) continue;
-        const linked = media.get(clip.assetId);
-        if (!linked) unlinked.add(clip.assetId);
-        // 一個一個讀：同時開好幾支大影片，舊 iPhone 記憶體會吃緊。
-        taken.set(clip.assetId, linked ? await readTakenAt(linked.file, linked.info.kind) : null);
-      }
+      const taken = await readTakenTimes(clips, media);
+      const unlinked = new Set([...taken.keys()].filter((id) => !media.has(id)));
       const { order, undated } = orderByTime(clips, taken);
       const missing = undated.filter((id) => !unlinked.has(id)).length;
       const notes = [

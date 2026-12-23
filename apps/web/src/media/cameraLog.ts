@@ -1,3 +1,4 @@
+import { ActionLog, type ActionTrack } from "./action";
 import { difference, thumbnailOf } from "./follow";
 import type { SmallPicture, Watcher } from "./footage";
 import { greyOf, motionBetween, pyramidOf, type Pyramid } from "./motion";
@@ -8,13 +9,14 @@ const LEAST_GAP = 1 / 65;
 /** 看不出鏡頭怎麼動、整張畫面又平均差這麼多（0～255）：影片在這裡換了鏡頭。同一個鏡頭裡最多差二十幾。 */
 const CUT_LEVEL = 20;
 
-/** 一格一格看過去，記下鏡頭怎麼動（防手震用）。純計算，Node 可測。 */
+/** 一格一格看過去，記下鏡頭怎麼動（防手震用），順便記下畫面裡有多少東西在動。純計算，Node 可測。 */
 export class CameraLog implements Watcher {
   private readonly times: number[] = [];
   private readonly x: number[] = [];
   private readonly y: number[] = [];
   private readonly angle: number[] = [];
   private readonly cuts: number[] = [];
+  private readonly movers = new ActionLog();
   private ratio = 1;
   /** 上一次看的那一格：第幾格、縮小的圖、判斷換鏡頭的縮圖。 */
   private last: { index: number; pyramid: Pyramid; thumb: Uint8Array } | null = null;
@@ -36,8 +38,10 @@ export class CameraLog implements Watcher {
     this.ratio = height / width;
     const { last } = this;
     this.last = { index, pyramid, thumb };
+    const motion = last && motionBetween(last.pyramid, pyramid);
+    // 縮成四分之一就夠了：看得到人在動，又不會因為鏡頭的移動差了零點幾個像素就算成有東西在動。
+    this.movers.add(time, pyramid[Math.min(2, pyramid.length - 1)]!, motion);
     if (!last) return;
-    const motion = motionBetween(last.pyramid, pyramid);
     if (!motion && difference(last.thumb, thumb) > CUT_LEVEL) {
       this.cuts.push(index);
       return;
@@ -49,6 +53,10 @@ export class CameraLog implements Watcher {
       this.y[at] = (motion?.y ?? NaN) * share;
       this.angle[at] = (motion?.angle ?? NaN) * share;
     }
+  }
+
+  get action(): ActionTrack {
+    return this.movers.track;
   }
 
   get track(): CameraTrack {

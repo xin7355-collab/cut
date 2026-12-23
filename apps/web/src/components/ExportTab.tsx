@@ -3,6 +3,7 @@ import type { SessionController } from "../state/useSession";
 import { exportSession, hasChanges, needsExport } from "../state/session";
 import { saveFile } from "../lib/share";
 import { toast } from "../lib/toast";
+import { PostText } from "./PostText";
 import { Button, Card, Help, Stat } from "./ui";
 import { VideoExport } from "./VideoExport";
 
@@ -45,6 +46,7 @@ export function ExportTab({ controller }: { controller: SessionController }) {
   return (
     <Card className="space-y-4">
       <VideoExport sessionKey={session.key} view={view} doc={session.history.present} />
+      <PostText controller={controller} view={view} />
       <hr className="border-slate-800" />
       <section className="space-y-4" aria-labelledby="project-export-title">
         <div>

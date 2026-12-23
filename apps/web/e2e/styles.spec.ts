@@ -119,3 +119,24 @@ test("只輸出聲音：不用等畫面，長度和音高都對；這個瀏覽�
   expect(tone(file, 0.5, 2.5).frequency).toBeCloseTo(440, -1);
   expect(tone(file, 3.5, 5.5).frequency).toBeCloseTo(880, -1);
 });
+
+test("現成的風格：套上去濾鏡、轉場、字幕樣式一起換；一次復原", async ({ page, media }) => {
+  await page.goto("./");
+  await page.getByTestId("video-input").setInputFiles([media.red, media.blue, media.red]);
+  await expect(clipButtons(page)).toHaveCount(3);
+  await openProjectTool(page, "整支");
+  const panel = page.getByTestId("my-styles");
+  await panel.locator("summary").click();
+  await panel.getByLabel("現成的風格").selectOption("cinema");
+  await panel.getByRole("button", { name: "套用 電影感" }).click();
+  await expect(page.getByRole("button", { name: "復原：套用風格：電影感" })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  for (const index of [0, 1, 2]) {
+    await selectClip(page, index);
+    await openTool(page, "濾鏡");
+    await expect(page.getByTestId("color-picker").getByLabel("濾鏡", { exact: true })).toHaveValue("soft");
+  }
+  await page.getByRole("button", { name: "復原：套用風格：電影感" }).click();
+  await openTool(page, "濾鏡");
+  await expect(page.getByTestId("color-picker").getByLabel("濾鏡", { exact: true })).toHaveValue("");
+});

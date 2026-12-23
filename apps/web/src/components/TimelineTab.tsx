@@ -6,6 +6,7 @@ import type { TimelineBeat } from "../media/beatCuts";
 import { useMedia } from "../media/library";
 import { clipCentrePatch } from "../media/overlayPlace";
 import { mainVideoTrack, visualSegments } from "../media/plan";
+import { loadShortPrefs, saveShortPrefs, type ShortPrefs } from "../media/shortPrefs";
 import type { TimeRange } from "../media/silence";
 import { moveTitlePatch, titleNoun } from "../media/titleStyles";
 import { measureText } from "../media/titles";
@@ -13,6 +14,7 @@ import { revealBelow } from "../lib/scroll";
 import { playheadToShow, type Selection, type Span } from "../state/selection";
 import { CopyProgress, MediaNotice } from "./media";
 import { AIDirector } from "./AIDirector";
+import { AutoShort } from "./AutoShort";
 import { AddMedia } from "./AddMedia";
 import { AddMusic } from "./AddMusic";
 import { AddSound } from "./AddSound";
@@ -21,6 +23,7 @@ import { BeatCut } from "./BeatCut";
 import { ClipOrder } from "./ClipOrder";
 import { ClipPanel, placeOfClip, type ClipTool } from "./ClipPanel";
 import { CoverPhoto } from "./CoverPhoto";
+import { EditOrders } from "./EditOrders";
 import { FollowAll } from "./FollowPeople";
 import { CanvasPicker } from "./FramePicker";
 import { MyStyles } from "./MyStyles";
@@ -101,8 +104,13 @@ export function TimelineTab(props: TimelineProps) {
   const previewBad = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, bad: ranges })), []);
   const cutPreview = useMemo(() => Object.values(previews).flatMap((ranges) => ranges ?? []), [previews]);
   const [beats, setBeats] = useState<TimelineBeat[] | null>(null);
-  /** 正在看找到的拍壞畫面：預覽要停在上方，按「看」才看得到。 */
+  /** 正在看找到的拍壞畫面、剛剪好的結果：預覽要停在上方，按「看」才看得到。 */
   const [reviewing, setReviewing] = useState(false);
+  const [shortPrefs, setShortPrefs] = useState(() => loadShortPrefs());
+  const chooseShort = useCallback((next: ShortPrefs) => {
+    setShortPrefs(next);
+    saveShortPrefs(next);
+  }, []);
 
   const player = useRef<PreviewControls>(null);
   const narration = useNarration(controller, view, aligned, setPlayhead, player);
@@ -129,6 +137,12 @@ export function TimelineTab(props: TimelineProps) {
     setPlayhead(alignTime(time, fps));
     const box = preview.current;
     if (box && getComputedStyle(box).position !== "sticky") revealBelow(box, null);
+  };
+
+  /** 整支換成剪好的短影音：從頭看，時間軸的縮放也重新調到剛好（十分鐘的刻度看不到 30 秒的片段）。 */
+  const startOver = (seconds: number) => {
+    lookAt(0);
+    setZoom(fitZoom(seconds, window.innerWidth));
   };
 
   /** 字卡、疊加的畫面：選起來，順便把播放頭移到看得到它的地方。 */
@@ -274,6 +288,9 @@ export function TimelineTab(props: TimelineProps) {
           <Versions controller={controller} view={view} />
         </div>
         <div className="space-y-2" hidden={group !== "auto"}>
+          {hasClips && linkedAny ? <AutoShort controller={controller} view={view} prefs={shortPrefs} onPrefs={chooseShort} onReview={review} onDone={startOver} /> : null}
+          {/* 字幕、順序、風格這些不用看影片也能改：電腦專案沒連結影片也能用。 */}
+          {hasClips ? <EditOrders controller={controller} view={view} prefs={shortPrefs} onPrefs={chooseShort} onReview={review} onDone={startOver} /> : null}
           {/* 看字幕挑句子不需要影片：電腦專案也能用（剪完帶回電腦用 Editkin 輸出）。先挑句子、再剪空白，所以排在前面。 */}
           {hasClips ? <AIDirector controller={controller} view={view} onPreview={previewDirector} /> : null}
           {/* 要有連結的影片才量得到聲音。 */}

@@ -12,6 +12,13 @@ const UNCLEAR_SHARE = 0.5;
 /** done：會防手震。still：本來就很穩。unclear：看不出鏡頭怎麼動（太暗、太糊，或人佔滿畫面）。long：太長，存不下。 */
 export type SteadyResult = "done" | "still" | "unclear" | "long";
 
+/** 沒有開防手震的原因，接在「這段」「3 段」後面。 */
+export const STEADY_WHY: Readonly<Record<Exclude<SteadyResult, "done">, string>> = {
+  still: "本來就很穩，不用防手震（開了只會白白裁掉一圈）",
+  unclear: "看不出鏡頭怎麼動（太暗、太糊，或人佔滿整個畫面）",
+  long: "太長了，存不下：先切成幾段再開",
+};
+
 export interface SteadyEdit {
   commands: EditCommand[];
   /** 片段 id → 結果。 */

@@ -1,4 +1,5 @@
 import type { ClipView } from "@cut/project-adapter";
+import type { LinkedMedia } from "./library";
 
 /** 拍攝時間：影片讀 MOV／MP4 裡的時間，照片讀 EXIF。用來把片段照拍攝先後排好。 */
 
@@ -101,6 +102,17 @@ export async function readTakenAt(file: File, kind: "video" | "audio" | "image")
   } catch {
     return null;
   }
+}
+
+/** 每個素材的拍攝時間；沒連結檔案、檔案裡沒寫的是 null。一個一個讀：同時開好幾支大影片，舊 iPhone 記憶體會吃緊。 */
+export async function readTakenTimes(clips: readonly ClipView[], media: ReadonlyMap<string, LinkedMedia>): Promise<Map<string, number | null>> {
+  const taken = new Map<string, number | null>();
+  for (const { assetId } of clips) {
+    if (taken.has(assetId)) continue;
+    const linked = media.get(assetId);
+    taken.set(assetId, linked ? await readTakenAt(linked.file, linked.info.kind) : null);
+  }
+  return taken;
 }
 
 export interface TimeOrder {

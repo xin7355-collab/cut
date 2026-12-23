@@ -1,14 +1,15 @@
 import {
-  checkPlanRequest, checkTranslateRequest, MAX_BODY_BYTES, MAX_REPLY_TOKENS, MAX_TRANSLATE_TOKENS, parsePlanReply, parseTranslateReply, passcodeCharsOk,
-  planMessages, PROTOCOL_VERSION, translateMessages, type ChatMessage, type Checked, type CheckResponse, type ErrorResponse, type JobResponse,
+  checkOrdersRequest, checkPlanRequest, checkPostRequest, checkTranslateRequest, MAX_BODY_BYTES, MAX_ORDER_TOKENS, MAX_POST_TOKENS, MAX_REPLY_TOKENS, MAX_TRANSLATE_TOKENS,
+  ordersMessages, parseOrdersReply, parsePlanReply, parsePostReply, parseTranslateReply, passcodeCharsOk, planMessages, postMessages, PROTOCOL_VERSION, translateMessages,
+  type ChatMessage, type Checked, type CheckResponse, type ErrorResponse, type JobResponse,
 } from "@cut/director-protocol";
 import { DEFAULT_LIMITS, parseLimit, periodKeys, type ConsumeResult, type Limits, type PeriodKeys, type Usage } from "./quota";
 
 /**
- * AI 剪輯導演、字幕翻譯的代理服務（Cloudflare Worker 的主體，純函式，測試直接呼叫）。
+ * AI 剪輯導演、字幕翻譯、打字叫它剪、寫標題簡介的代理服務（Cloudflare Worker 的主體，純函式，測試直接呼叫）。
  * 為什麼要有這一層：AI 金鑰不能放在網頁（GitHub Pages 是公開的），手機只拿得到「通關密語」，
  * 金鑰只在這裡；也在這裡擋次數上限、檢查格式，AI 回覆不合格就換模型（ai-model-router）。
- * 隱私：只收字幕的編號、秒數、文字（沒有影片、聲音、檔名），不寫 log、不存內容。
+ * 隱私：只收字幕（編號、秒數、文字）和使用者打的那句話，沒有影片、聲音、檔名；不寫 log、不存內容。
  */
 
 /** 供應商 → 金鑰的 Secret 名稱。供應商用 AI_PROVIDER 選；預設 Groq（免費層、不拿資料訓練）。 */
@@ -236,7 +237,7 @@ type JobHandler = (request: Request, env: Env, deps: Deps, origin: string | null
 const aiJob = <Req, Reply>(job: Job<Req, Reply>): JobHandler => async (request, env, deps, origin, provider, key) => {
   const text = await readLimited(request, MAX_BODY_BYTES);
   if (text === null) {
-    return fail(413, "too_large", `送來的字幕太大（上限 ${MAX_BODY_BYTES / 1024} KB）：請重新整理網頁更新到最新版再試。`, origin, env);
+    return fail(413, "too_large", `送來的內容太大（上限 ${MAX_BODY_BYTES / 1024} KB）：請重新整理網頁更新到最新版再試。`, origin, env);
   }
   let body: unknown;
   try {
@@ -285,6 +286,21 @@ const JOBS: Readonly<Record<string, JobHandler>> = {
     parse: (text, { lines, to }) => parseTranslateReply(text, to, lines.length),
     maxTokens: MAX_TRANSLATE_TOKENS,
     result: "翻譯",
+  }),
+  "/orders": aiJob({
+    check: checkOrdersRequest,
+    messages: ordersMessages,
+    parse: (text, { film }) => parseOrdersReply(text, film),
+    maxTokens: MAX_ORDER_TOKENS,
+    result: "聽懂要怎麼改",
+    withoutAi: "簡單一點的說法（例如「剪成 60 秒」）",
+  }),
+  "/describe": aiJob({
+    check: checkPostRequest,
+    messages: postMessages,
+    parse: parsePostReply,
+    maxTokens: MAX_POST_TOKENS,
+    result: "標題和簡介",
   }),
 };
 

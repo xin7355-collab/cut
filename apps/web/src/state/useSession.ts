@@ -5,8 +5,8 @@ import { describeError, toast } from "../lib/toast";
 import { copyText } from "../lib/share";
 import { setFlushBeforeReload } from "../lib/pwa";
 import {
-  applyToSession, markExported as markSessionExported, openSession, redoSession, resetSession, restoreVersion as restoreSessionVersion, undoSession,
-  type Session, type SessionOrigin,
+  applyToSession, markExported as markSessionExported, openSession, redoSession, replaceDocument, resetSession, undoSession,
+  type Replacement, type Session, type SessionOrigin,
 } from "./session";
 import { createProject, deleteProject, findByHash, loadProject, requestPersistence, saveState, sha256 } from "./storage";
 
@@ -25,8 +25,8 @@ export interface SessionController {
   undo: () => void;
   redo: () => void;
   reset: () => void;
-  /** 回到存過的版本（可以復原）；成功是 true。 */
-  restoreVersion: (name: string, text: string) => boolean;
+  /** 整份換掉（回到存過的版本、自動剪輯的結果），算一筆可以復原的修改。回傳換好的專案；沒換成是 null。 */
+  replace: (change: Replacement) => JsonObject | null;
 }
 
 /**
@@ -157,14 +157,17 @@ export function useSessionController(): SessionController {
   }, [activate, flush]);
 
   const key = session?.key;
-  const edit = useCallback((command: EditCommand) => {
+  /** 讀影片、錄音、辨識要等：等到好了，使用者可能已經打開別的專案，不能把東西加到那一個去。 */
+  const stillOpen = useCallback((): Session | null => {
     const current = latest.current;
+    if (!current || current.key === key) return current;
+    toast("這中間換了專案，剛剛的動作沒有套用：回到原本的專案再做一次。", "error");
+    return null;
+  }, [key]);
+
+  const edit = useCallback((command: EditCommand) => {
+    const current = stillOpen();
     if (!current) return null;
-    // 讀影片、錄音、辨識要等：等到好了，使用者可能已經打開別的專案，不能把東西加到那一個去。
-    if (current.key !== key) {
-      toast("這中間換了專案，剛剛的動作沒有套用：回到原本的專案再做一次。", "error");
-      return null;
-    }
     try {
       const next = applyToSession(current, command);
       commit(next);
@@ -173,7 +176,7 @@ export function useSessionController(): SessionController {
       toast(describeError(error), "error");
       return null;
     }
-  }, [commit, key]);
+  }, [commit, stillOpen]);
 
   const undo = useCallback(() => {
     if (!latest.current) return;
@@ -198,16 +201,17 @@ export function useSessionController(): SessionController {
     if (latest.current) commit(resetSession(latest.current));
   }, [commit]);
 
-  const restoreVersion = useCallback((name: string, text: string) => {
-    if (!latest.current) return false;
-    const next = restoreSessionVersion(latest.current, name, text);
+  const replace = useCallback((change: Replacement) => {
+    const current = stillOpen();
+    if (!current) return null;
+    const next = replaceDocument(current, change);
     if (!("history" in next)) {
-      toast(`這個版本讀不出來：${next.message}`, "error");
-      return false;
+      toast(`「${change.label}」的內容讀不出來：${next.message}`, "error");
+      return null;
     }
     commit(next);
-    return true;
-  }, [commit]);
+    return next.history.present;
+  }, [commit, stillOpen]);
 
   const markExported = useCallback((doc: JsonObject, fileName: string) => {
     if (latest.current) commit(markSessionExported(latest.current, doc, fileName));
@@ -215,7 +219,7 @@ export function useSessionController(): SessionController {
 
   const present = session?.history.present;
   const view = useMemo(() => (present ? buildView(present) : null), [present]);
-  return { session, view, storageOk, persisted, openText, resume, close, edit, markExported, undo, redo, reset, restoreVersion };
+  return { session, view, storageOk, persisted, openText, resume, close, edit, markExported, undo, redo, reset, replace };
 }
 
 /** 認不出格式時，讓使用者一鍵複製「只有欄位路徑與型別」的報告，方便回報新版 Editkin 的結構。 */

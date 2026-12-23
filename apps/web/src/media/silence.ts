@@ -240,6 +240,17 @@ export function cutsOf(clip: ClipView, keepRanges: readonly KeepRange[]): TimeRa
   return removed;
 }
 
+/** 片段只留這幾段；一段都不留就整個刪掉，它的字幕一起刪——留在原地的話，會壓到後面補上來的那一段。 */
+export function cutDownTo(view: ProjectView, clip: ClipView, keepRanges: KeepRange[], newId: () => string): Cut {
+  if (keepRanges.length) return { clip, removed: cutsOf(clip, keepRanges), commands: cutCommands(clip, keepRanges, newId) };
+  const captions = view.captions.filter((caption) => Math.min(caption.end, clip.end) - Math.max(caption.start, clip.start) > (caption.end - caption.start) / 2);
+  return {
+    clip,
+    removed: [{ start: clip.start, end: clip.end }],
+    commands: [...captions.map((caption): EditCommand => ({ type: "delete_caption", captionId: caption.id })), { type: "ripple_delete_clip", clipId: clip.id }],
+  };
+}
+
 /**
  * 依設定算出每個片段要剪哪裡。量聲音很慢、這裡很快：使用者改設定時不用重新量，畫面立刻更新。
  * newId：有轉場的片段剪開後新小段的 id（測試時給固定的）。

@@ -1,0 +1,319 @@
+import { describe, expect, it } from "vitest";
+import type { Order } from "@cut/director-protocol";
+import { BACKGROUND_MUSIC_ROLE, NARRATION_ROLE, SOUND_EFFECT_ROLE, type JsonObject, type ProjectView } from "@cut/project-adapter";
+import type { EditCommand } from "@cut/editor-core";
+import { makeShort } from "./autoShort";
+import { filterOf } from "./color";
+import { EDIT_STYLES } from "./editStyles";
+import type { Sighting } from "./follow";
+import { orderProblem, runOrders, type OrderOptions, type OrderTools } from "./orderRun";
+import { orderText } from "./orders";
+import { mainEnd } from "./plan";
+import { loadShortPrefs, shortStyleOf } from "./shortPrefs";
+import { edit, footage, linkedAssets, movie, shortToolsFor, soundCommands, titleCommand, viewOf, type Seen } from "./testing";
+
+const WIDE = { width: 1920, height: 1080 };
+
+function toolsFor(doc: JsonObject, seen: Seen = {}, more: Partial<OrderTools> = {}): OrderTools {
+  return { ...shortToolsFor(seen), media: linkedAssets(doc), brighten: async () => ({ commands: [], dark: 0, unlinked: 0 }), ...more };
+}
+
+const OPTIONS: OrderOptions = { history: null, prefs: loadShortPrefs(null), styleOf: (id) => shortStyleOf(id, []) };
+const run = (doc: JsonObject, orders: readonly Order[], more: { options?: Partial<OrderOptions>; tools?: OrderTools } = {}) =>
+  runOrders(doc, orders, { ...OPTIONS, ...more.options }, more.tools ?? toolsFor(doc));
+
+/** 有一個人站在畫面右邊。 */
+const SOMEONE: Sighting[] = [0, 1, 2, 3].map((time) => ({ time, found: [{ kind: "person", score: 0.9, left: 0.7, right: 0.9, top: 0.2, bottom: 0.9 }] }));
+
+const mainOf = (view: ProjectView) => [...view.tracks[0]!.clips].sort((a, b) => a.start - b.start);
+/** 主畫面每一段：[素材, 從素材第幾秒, 多長]。 */
+const film = (doc: JsonObject) => mainOf(viewOf(doc)).map(({ assetId, sourceStart, duration }) => [assetId, Number(sourceStart.toFixed(3)), Number(duration.toFixed(3))]);
+const say = (...lines: ReadonlyArray<readonly [number, number, string]>) => lines.map(([start, end, text], index): EditCommand => ({ type: "add_caption", caption: { id: `line-${index + 1}`, start, duration: end - start, text } }));
+/** 只說這一件，做不成：專案不動，說明裡有 why。 */
+async function refused(doc: JsonObject, order: Order, why: string, tools = toolsFor(doc)): Promise<void> {
+  const outcome = await run(doc, [order], { tools });
+  expect(outcome).toMatchObject({ short: null, done: [], notes: [expect.stringContaining(why)] });
+  expect(outcome.doc).toBe(doc);
+}
+
+/** 開頭 20 秒的音樂、一句字幕。 */
+const dressed = (doc: JsonObject) => edit(doc, ...soundCommands(doc, "song", 0, 20, { role: BACKGROUND_MUSIC_ROLE, volume: 0.4 }), ...say([1, 3, "今天去澎湖"]));
+
+describe("照著說的做", () => {
+  it("一次好幾件：剪短、比例、風格、標題、片尾都在，原本的專案不動", async () => {
+    const doc = movie([20, 20, 20], WIDE);
+    const text = JSON.stringify(doc);
+    const { doc: result, short, done, notes } = await run(doc, [
+      { do: "ending", text: "謝謝觀看" }, { do: "title", text: "澎湖三天兩夜" }, { do: "style", style: "viral" }, { do: "format", format: "9:16" }, { do: "shorten", seconds: 30 },
+    ]);
+    expect(JSON.stringify(doc)).toBe(text);
+    const view = viewOf(result);
+    expect([view.width, view.height]).toEqual([1080, 1920]);
+    expect(mainEnd(view)).toBeCloseTo(30, 6);
+    expect(short).toMatchObject({ result: { seconds: 30 }, prefs: { seconds: 30, style: "viral" } });
+    expect(mainOf(view).every((clip) => filterOf(clip.color) === EDIT_STYLES.find(({ id }) => id === "viral")!.filter)).toBe(true);
+    const [title, ending] = [...view.graphics].sort((a, b) => a.start - b.start);
+    expect([title!.text, title!.start, ending!.text]).toEqual(["澎湖三天兩夜", 0, "謝謝觀看"]);
+    expect(ending!.end).toBeCloseTo(30, 6);
+    expect(done).toEqual([expect.stringMatching(/^剪成 30\.0 秒、/), "套用「網紅短影音」風格", expect.stringMatching(/^畫面改成 9:16/), "開頭加標題「澎湖三天兩夜」", "最後加上「謝謝觀看」"]);
+    expect(notes).toEqual([]);
+    // 記「第幾段」用的欄位不會留在專案裡。
+    expect(JSON.stringify(result)).not.toContain('"number"');
+  });
+
+  it("說的第幾段，是使用者現在看到的那一段：前面剪掉、搬走都不會認錯", async () => {
+    const { doc, done } = await run(movie([4, 5, 6, 7]), [
+      { do: "filter", filter: "mono", clip: 3 }, { do: "speed", rate: 2, clip: 4 }, { do: "sound", change: "mute", clip: 1 },
+      { do: "move_clip", clip: 4, to: 1 }, { do: "delete_clip", clip: 2 }, { do: "cut", from: 0, to: 1 },
+    ]);
+    expect(done).toHaveLength(6);
+    const clips = mainOf(viewOf(doc));
+    expect(film(doc)).toEqual([["asset-4", 0, 3.5], ["asset-1", 1, 3], ["asset-3", 0, 6]]);
+    expect(clips.map(({ color }) => filterOf(color))).toEqual(["", "", "mono"]);
+    expect(clips.map(({ volume }) => volume)).toEqual([1, 0, 1]);
+  });
+
+  it("剪開的好幾小段還是同一段：一起搬、一起改；對調", async () => {
+    const { doc } = await run(movie([6, 5, 4]), [{ do: "cut", from: 2, to: 4 }, { do: "move_clip", clip: 1, to: 3 }, { do: "filter", filter: "warm", clip: 1 }]);
+    expect(film(doc)).toEqual([["asset-2", 0, 5], ["asset-3", 0, 4], ["asset-1", 0, 2], ["asset-1", 4, 2]]);
+    expect(mainOf(viewOf(doc)).map(({ color }) => filterOf(color))).toEqual(["", "", "warm", "warm"]);
+    const swapped = await run(movie([4, 5, 6, 7]), [{ do: "move_clip", clip: 2, to: 4 }, { do: "move_clip", clip: 4, to: 2 }]);
+    expect(film(swapped.doc).map(([asset]) => asset)).toEqual(["asset-1", "asset-4", "asset-3", "asset-2"]);
+    // 剪短之後也還認得：沒有被挑到的就說清楚。
+    const short = await run(movie([20, 20]), [{ do: "shorten", seconds: 10 }, { do: "filter", filter: "mono", clip: 2 }]);
+    for (const clip of mainOf(viewOf(short.doc))) expect(filterOf(clip.color)).toBe(clip.assetId === "asset-2" ? "mono" : "");
+  });
+
+  it("剪掉一段時間：跨過好幾段、旁白一起剪、疊在上面的跟著拿掉；開頭標題和片尾留著", async () => {
+    let doc = movie([4, 4, 4]);
+    doc = edit(doc, ...soundCommands(doc, "voice", 1, 8, { track: "voices", role: NARRATION_ROLE }), ...soundCommands(doc, "ding", 5, 0.5, { track: "effects", role: SOUND_EFFECT_ROLE }));
+    doc = edit(doc, titleCommand("head", 0, 2), titleCommand("tag", 4.5, 1), titleCommand("tail", 10, 2));
+    const { doc: result, notes } = await run(doc, [{ do: "cut", from: 3, to: 7 }]);
+    const view = viewOf(result);
+    expect(film(result)).toEqual([["asset-1", 0, 3], ["asset-2", 3, 1], ["asset-3", 0, 4]]);
+    expect(view.graphics.map(({ id, start }) => [id, start])).toEqual([["head", 0], ["tail", 6]]);
+    expect(notes).toEqual(["疊在剪掉的畫面上的字卡、貼圖、音效也一起拿掉了（2 個）。"]);
+    // 旁白第 3～7 秒那一段跟著不見：剩 1～3、7～9 秒講的。
+    const voice = view.tracks.flatMap(({ clips }) => clips).filter(({ assetId }) => assetId === "asset-voice").sort((a, b) => a.start - b.start);
+    expect(voice.map(({ start, sourceStart, duration }) => [start, sourceStart, duration].map((value) => Number(value.toFixed(3))))).toEqual([[1, 0, 2], [3, 6, 2]]);
+  });
+
+  it("一件做不成，其他照做，說清楚哪一件、為什麼；全部做不成就不動專案", async () => {
+    const doc = movie([4, -3]);
+    const { doc: result, done, notes } = await run(doc, [{ do: "remove_silence" }, { do: "caption_size", change: "bigger" }, { do: "speed", rate: 2, clip: 2 }, { do: "filter", filter: "cool" }]);
+    expect(done).toEqual(["整支用「冷色」濾鏡"]);
+    expect(mainOf(viewOf(result)).every(({ color }) => filterOf(color) === "cool")).toBe(true);
+    expect(notes).toEqual([
+      expect.stringMatching(/^沒有做「第 2 段改成 2 倍」：照片、定格沒有速度/), expect.stringMatching(/^沒有做「剪掉沒講話的空白」：聽不到聲音/), expect.stringMatching(/^沒有做「字幕放大」：還沒有字幕/),
+    ]);
+    const nothing = await run(doc, [{ do: "music", change: "remove" }, { do: "delete_clip", clip: 9 }]);
+    expect(nothing.doc).toBe(doc);
+    expect([nothing.done, nothing.notes.length]).toEqual([[], 2]);
+    await refused(movie([4]), { do: "delete_clip", clip: 1 }, "這樣整支影片都剪掉了");
+    // 瀏覽器自己的錯誤也要說得出來，不是只有英文。
+    const broken = toolsFor(doc, {}, { listen: async () => Promise.reject(new TypeError("decoder is closed")) });
+    await refused(doc, { do: "remove_silence" }, "沒有做「剪掉沒講話的空白」：出了錯（decoder is closed）。", broken);
+  });
+
+  it("按了取消就停，不會當成「這一件做不成」", async () => {
+    const doc = movie([4, 5]);
+    const task = new AbortController();
+    const tools = toolsFor(doc, {}, {
+      signal: task.signal,
+      watch: async () => {
+        task.abort();
+        throw new DOMException("已取消", "AbortError");
+      },
+    });
+    await expect(run(doc, [{ do: "remove_bad" }, { do: "filter", filter: "warm" }], { tools })).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("剪掉拍壞的：正在講話的、拍重複的不動，但要說", async () => {
+    const doc = edit(movie([10, 10]), ...say([12, 14, "這裡很暗但是有在講話"]));
+    const tools = toolsFor(doc, { "asset-1": footage(10, undefined, (time) => time >= 3 && time < 6), "asset-2": footage(10, undefined, (time) => time >= 1 && time < 5) });
+    const { doc: result, done, notes } = await run(doc, [{ do: "remove_bad" }], { tools });
+    expect(done).toEqual(["剪掉 1 處拍壞的畫面，共 3.0 秒"]);
+    expect(mainEnd(viewOf(result))).toBeCloseTo(17, 1);
+    expect(notes).toEqual(["有 1 處拍壞，但那時候正在講話，沒有剪。"]);
+    await refused(movie([4]), { do: "remove_bad" }, "沒有找到太暗、晃得厲害、模糊的畫面");
+  });
+
+  it("剪掉空白：量到的聲音說哪裡沒人講話", async () => {
+    const doc = movie([10]);
+    const peaks = Float32Array.from({ length: 301 }, (_, frame) => (frame < 90 || frame >= 210 ? 0.5 : 0));
+    const { doc: result, done } = await run(doc, [{ do: "remove_silence" }], { tools: toolsFor(doc, {}, { listen: async () => ({ fps: 30, peaks, unmeasured: new Map() }) }) });
+    expect(done[0]).toMatch(/^剪掉 1 段空白，共 3\.\d 秒$/);
+    expect(mainEnd(viewOf(result))).toBeCloseTo(6.4, 1);
+  });
+
+  it("照拍攝時間排、防手震、自動調亮度", async () => {
+    const doc = movie([4, 5, 6]);
+    const tools = toolsFor(doc, { "asset-1": footage(4, undefined, undefined, (time) => Math.sin(time * 40) / 50) }, {
+      takenAt: async () => new Map([["asset-1", 300], ["asset-2", null], ["asset-3", 100]]),
+      brighten: async (_view, clips) => ({ commands: clips.map(({ id }) => ({ type: "set_clip_color", clipId: id, patch: { whiteBalanceRed: 0.1 } })), dark: 1, unlinked: 0 }),
+    });
+    const { doc: result, done, notes } = await run(doc, [{ do: "brighten" }, { do: "steady" }, { do: "sort_by_time" }], { tools });
+    expect(film(result).map(([asset]) => asset)).toEqual(["asset-3", "asset-1", "asset-2"]);
+    expect(mainOf(viewOf(result)).map(({ steady, color }) => [Boolean(steady), color?.whiteBalanceRed])).toEqual([[false, 0.1], [true, 0.1], [false, 0.1]]);
+    expect(done).toEqual(["照拍攝時間排順序", "自動調亮度、顏色", "1 段加上防手震（畫面四周裁掉一點點）"]);
+    expect(notes).toEqual([expect.stringContaining("沒有拍攝時間"), expect.stringContaining("1 段幾乎全黑"), expect.stringContaining("2 段本來就很穩")]);
+  });
+
+  it("畫面對著人：和直式一起說，或已經是直式才說；比例一樣就說不用", async () => {
+    const doc = movie([4, 5], WIDE);
+    const people: OrderTools["people"] = async (clips) => new Map(clips.map(({ id }) => [id, id === "clip-1" ? SOMEONE : [{ time: 0, found: [] }]]));
+    const { doc: tall, notes, done } = await run(doc, [{ do: "follow" }, { do: "format", format: "9:16" }], { tools: toolsFor(doc, {}, { people }) });
+    expect(mainOf(viewOf(tall)).map(({ follow }) => Boolean(follow))).toEqual([true, false]);
+    expect(notes).toEqual(["1 段沒看到人，畫面對著中間。"]);
+    expect(done).toEqual(["畫面改成 9:16 直式（TikTok、Reels、Shorts、限時動態）", "畫面對著人"]);
+    // 先做成直式（沒有對著人），之後才說。
+    const { doc: middle, notes: placed } = await run(doc, [{ do: "format", format: "9:16" }]);
+    expect(placed).toEqual([expect.stringContaining("留中間")]);
+    const later = await run(middle, [{ do: "follow" }], { tools: toolsFor(doc, {}, { people }) });
+    expect(mainOf(viewOf(later.doc)).map(({ follow }) => Boolean(follow))).toEqual([true, false]);
+    await refused(doc, { do: "follow" }, "沒有被裁掉的地方", toolsFor(doc, {}, { people }));
+    // 找人的程式下載不下來：比例還是照換，先對著中間。
+    const offline = await run(doc, [{ do: "follow" }, { do: "format", format: "1:1" }], { tools: toolsFor(doc, {}, { people: async () => Promise.reject(new Error("下載失敗")) }) });
+    expect([viewOf(offline.doc).width, offline.notes[0]]).toEqual([1080, "下載失敗。畫面先對著中間。"]);
+  });
+
+  it("字幕：大小、位置、顏色、逐字變色；到底了就說", async () => {
+    const doc = dressed(movie([4, 6]));
+    const style = viewOf(doc).captionStyle!;
+    const { doc: result } = await run(doc, [{ do: "caption_size", change: "bigger" }, { do: "caption_place", place: "higher" }, { do: "caption_color", color: "black" }, { do: "word_by_word", on: true }]);
+    const view = viewOf(result);
+    expect(view.captionStyle).toMatchObject({ fontSize: Math.round(style.fontSize * 1.25), color: "#111827", outlineColor: "#FFFFFF", alignment: style.alignment });
+    expect(view.captionStyle!.marginV).toBeGreaterThan(style.marginV);
+    expect(view.karaoke?.mode).toBe("word");
+    const top = await run(doc, [{ do: "caption_place", place: "top" }, { do: "caption_color", color: "yellow" }]);
+    expect(viewOf(top.doc).captionStyle).toMatchObject({ alignment: style.alignment + 6, color: "#FFE14D" });
+    // 在上面的時候「往上」是離上緣更近。
+    const nearer = await run(top.doc, [{ do: "caption_place", place: "higher" }]);
+    expect(viewOf(nearer.doc).captionStyle!.marginV).toBeLessThan(style.marginV);
+    // 正中間沒有離邊緣多遠：「往下一點」換成離下緣三成。
+    const centre = await run(doc, [{ do: "caption_place", place: "middle" }]);
+    const below = await run(centre.doc, [{ do: "caption_place", place: "lower" }]);
+    expect(viewOf(below.doc).captionStyle).toMatchObject({ alignment: 2, marginV: 576 });
+    const huge = edit(doc, { type: "set_caption_style", patch: { fontSize: 160, marginV: 0 } });
+    await refused(huge, { do: "caption_size", change: "bigger" }, "字已經是最大了");
+    await refused(huge, { do: "caption_place", place: "lower" }, "不能再往下了");
+    const none = await run(doc, [{ do: "remove_captions" }]);
+    expect(viewOf(none.doc).captions).toEqual([]);
+  });
+
+  it("標題再說一次是換掉，不是疊上去；片尾同樣的字不重複放", async () => {
+    const doc = movie([8]);
+    const { doc: first } = await run(doc, [{ do: "title", text: "看海" }, { do: "ending", text: "謝謝觀看" }]);
+    const { doc: second, done, notes } = await run(first, [{ do: "title", text: "看山" }, { do: "ending", text: "謝謝觀看" }]);
+    expect(viewOf(second).graphics.map(({ text }) => text)).toEqual(["看山", "謝謝觀看"]);
+    expect([done, notes]).toEqual([["開頭的標題「看海」換成「看山」"], ["沒有做「最後加上「謝謝觀看」」：片尾已經有這行字了。"]]);
+    await refused(second, { do: "title", text: "看山" }, "開頭已經有這個標題了");
+  });
+
+  it("音樂、原本的聲音：大聲、小聲、拿掉；關掉的說大聲一點就開回來", async () => {
+    const doc = dressed(movie([4, 6, -3]));
+    const songs = (result: JsonObject) => viewOf(result).tracks.flatMap(({ clips }) => clips).filter(({ assetId }) => assetId === "asset-song").map(({ volume }) => volume);
+    const { doc: result } = await run(doc, [{ do: "music", change: "louder" }, { do: "sound", change: "softer" }, { do: "sound", change: "mute", clip: 2 }]);
+    expect(songs(result)).toEqual([0.6]);
+    expect(mainOf(viewOf(result)).map(({ volume }) => volume)).toEqual([0.6, 0, 1]);
+    const back = await run(result, [{ do: "sound", change: "louder" }]);
+    expect(mainOf(viewOf(back.doc)).map(({ volume }) => volume)).toEqual([0.9, 1, 1]);
+    expect(songs((await run(doc, [{ do: "music", change: "remove" }])).doc)).toEqual([]);
+    await refused(doc, { do: "sound", change: "mute", clip: 3 }, "照片沒有聲音");
+  });
+
+  it("轉場、鏡頭慢慢動、變速（倒轉的還是倒轉）", async () => {
+    const doc = edit(movie([4, 6, -3]), { type: "set_clip_speed", clipId: "clip-2", speed: { rate: 1, reverse: true } });
+    const { doc: result, notes } = await run(doc, [{ do: "transitions", transition: "cut.circle" }, { do: "slow_zoom", move: "in", photos: true }, { do: "speed", rate: 2 }]);
+    const clips = mainOf(viewOf(result));
+    expect(clips.map(({ transitionOut }) => transitionOut?.presetId ?? null)).toEqual(["cut.circle", "cut.circle", null]);
+    expect(clips.map(({ motion }) => Boolean(motion))).toEqual([false, false, true]);
+    expect(clips.map(({ timing }) => [timing?.rate ?? 1, timing?.reverse ?? false])).toEqual([[2, false], [2, true], [1, false]]);
+    expect(notes).toEqual([]);
+    const plain = await run(result, [{ do: "speed", rate: 1 }, { do: "transitions", transition: "none" }]);
+    expect(mainOf(viewOf(plain.doc)).map(({ timing, transitionOut }) => [timing?.rate ?? 1, transitionOut])).toEqual([[1, null], [1, null], [1, null]]);
+  });
+});
+
+describe("換一版、比現在長", () => {
+  it("從剪之前的完整影片重剪：樣子、比例照現在這一版，長度一樣，挑不同的畫面", async () => {
+    const before = movie([40, 40], WIDE);
+    const first = await run(before, [{ do: "shorten", seconds: 15 }, { do: "style", style: "food" }, { do: "format", format: "9:16" }]);
+    const options = { history: { before, takes: [first.doc] }, prefs: first.short!.prefs };
+    const second = await run(first.doc, [{ do: "again" }], { options });
+    const view = viewOf(second.doc);
+    expect([view.width, view.height, Number(mainEnd(view).toFixed(3))]).toEqual([1080, 1920, 15]);
+    expect(film(second.doc)).not.toEqual(film(first.doc));
+    expect(mainOf(view).map(({ color }) => filterOf(color))).toEqual(mainOf(view).map(() => EDIT_STYLES.find(({ id }) => id === "food")!.filter));
+    // 要比現在長：現在這一版不夠用，從完整的影片重剪。
+    const longer = await run(first.doc, [{ do: "shorten", seconds: 60 }], { options });
+    expect(mainEnd(viewOf(longer.doc))).toBeCloseTo(60, 6);
+    // 這時候「第 2 段」說的是哪一版的？不猜。
+    const mixed = await run(first.doc, [{ do: "again" }, { do: "delete_clip", clip: 2 }], { options });
+    expect(mixed.notes).toContainEqual(expect.stringContaining("先看新的一版"));
+  });
+
+  it("現在的音樂接著用；說不要音樂就不要", async () => {
+    const before = dressed(movie([40, 40]));
+    const first = await makeShort(before, { seconds: 15, by: "scene", style: null, format: null, placing: "fill", music: "keep", byTime: false, title: "", takes: [] }, shortToolsFor());
+    const options = { history: { before, takes: [first.doc] } };
+    const songs = (doc: JsonObject) => viewOf(doc).tracks.flatMap(({ clips }) => clips).filter(({ assetId }) => assetId === "asset-song").length;
+    expect(songs(first.doc)).toBe(1);
+    const tools = toolsFor(before);
+    expect(songs((await run(first.doc, [{ do: "again" }], { options, tools })).doc)).toBe(1);
+    expect(songs((await run(first.doc, [{ do: "again" }, { do: "music", change: "remove" }], { options, tools })).doc)).toBe(0);
+    // 現在這一版已經把音樂拿掉了：換一版不會又跑出來。
+    const silent = await run(first.doc, [{ do: "music", change: "remove" }]);
+    expect(songs((await run(silent.doc, [{ do: "again" }], { options, tools })).doc)).toBe(0);
+  });
+});
+
+describe("做之前就說做不到", () => {
+  const scene = { view: viewOf(movie([4, 6])), history: null };
+  it.each<[Order, string]>([
+    [{ do: "again" }, "還沒剪過短影音"], [{ do: "shorten", seconds: 60 }, "影片只有 10.0 秒"], [{ do: "delete_clip", clip: 3 }, "現在只有 2 段"], [{ do: "move_clip", clip: 1, to: 5 }, "現在只有 2 段"],
+    [{ do: "caption_place", place: "top" }, "還沒有字幕"], [{ do: "music", change: "softer" }, "還沒有背景音樂"], [{ do: "cut", from: 12, to: 15 }, "影片只到"],
+  ])("%o", (order, why) => {
+    expect(orderProblem(order, [order], scene)).toContain(why);
+  });
+
+  it("做得到的不囉嗦；只有一段時不用排、不用轉場", () => {
+    for (const order of [{ do: "shorten", seconds: 5 }, { do: "remove_bad" }, { do: "title", text: "哈" }, { do: "speed", rate: 2, clip: 2 }] satisfies Order[]) expect(orderProblem(order, [order], scene)).toBeNull();
+    const single = { view: viewOf(movie([30])), history: null };
+    expect(orderProblem({ do: "sort_by_time" }, [], single)).toContain("只有一段");
+    expect(orderProblem({ do: "transitions", transition: "cut.dissolve" }, [], single)).toContain("只有一段");
+    // 一起說要剪短的話，剪完就會有好幾段。
+    expect(orderProblem({ do: "transitions", transition: "cut.dissolve" }, [{ do: "shorten", seconds: 10 }], single)).toBeNull();
+  });
+});
+
+/** 每一種都要有例子：協定加了新動作、忘了做，這裡（和型別檢查）會擋下來。 */
+const EVERY: Readonly<Record<Order["do"], Order>> = {
+  shorten: { do: "shorten", seconds: 10 }, again: { do: "again" }, sort_by_time: { do: "sort_by_time" }, remove_bad: { do: "remove_bad" }, remove_silence: { do: "remove_silence" },
+  follow: { do: "follow" }, steady: { do: "steady" }, brighten: { do: "brighten" }, remove_captions: { do: "remove_captions" }, cut: { do: "cut", from: 1, to: 2 },
+  delete_clip: { do: "delete_clip", clip: 1 }, move_clip: { do: "move_clip", clip: 1, to: 2 }, style: { do: "style", style: "vlog" }, format: { do: "format", format: "1:1" },
+  filter: { do: "filter", filter: "mono" }, transitions: { do: "transitions", transition: "cut.blur" }, speed: { do: "speed", rate: 2 }, slow_zoom: { do: "slow_zoom", move: "in" },
+  title: { do: "title", text: "標題" }, ending: { do: "ending", text: "再見" }, caption_size: { do: "caption_size", change: "smaller" }, caption_place: { do: "caption_place", place: "middle" },
+  caption_color: { do: "caption_color", color: "red" }, word_by_word: { do: "word_by_word", on: true }, music: { do: "music", change: "softer" }, sound: { do: "sound", change: "mute" },
+};
+
+describe("清單上的每一種動作都真的有做", () => {
+  const before = dressed(movie([12, 12], WIDE));
+  // 直式畫面放橫的影片，才有「對著人」可以做。
+  const doc = edit(before, { type: "set_project_resolution", width: 1080, height: 1920 });
+  const tools = toolsFor(doc, { "asset-1": footage(12, undefined, (time) => time > 5 && time < 8, (time) => (time < 4 ? Math.sin(time * 40) / 50 : 0)) }, {
+    listen: async () => ({ fps: 30, peaks: Float32Array.from({ length: 721 }, (_, frame) => (frame % 200 < 100 ? 0.5 : 0)), unmeasured: new Map() }),
+    takenAt: async () => new Map([["asset-1", 200], ["asset-2", 100]]),
+    brighten: async (_view, clips) => ({ commands: clips.map(({ id }) => ({ type: "set_clip_color", clipId: id, patch: { whiteBalanceRed: 0.1 } })), dark: 0, unlinked: 0 }),
+    people: async (clips) => new Map(clips.map(({ id }) => [id, SOMEONE])),
+  });
+  it.each(Object.values(EVERY))("$do", async (order) => {
+    const take = await makeShort(before, { seconds: 10, by: "scene", style: null, format: null, placing: "fill", music: "keep", byTime: false, title: "", takes: [] }, shortToolsFor());
+    const again = order.do === "again";
+    const { doc: result, done } = await run(again ? take.doc : doc, [order], { tools, options: again ? { history: { before, takes: [take.doc] } } : {} });
+    expect(done).toHaveLength(1);
+    expect(orderText(order)).not.toBe("");
+    expect(JSON.stringify(result)).not.toBe(JSON.stringify(again ? take.doc : doc));
+    expect(JSON.stringify(result)).not.toContain('"number"');
+  });
+});

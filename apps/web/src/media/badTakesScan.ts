@@ -3,7 +3,7 @@ import { sourceOffsetAt } from "@cut/project-adapter";
 import type { Portrait } from "./alike";
 import type { Findings } from "./badTakes";
 import { thumbnailOf } from "./follow";
-import { scanFootage, type ScanProgressOptions } from "./footageScan";
+import { scanFootage, type Footage, type ScanProgressOptions } from "./footageScan";
 import type { LinkedMedia } from "./library";
 import { lookOf, type Look } from "./looks";
 import { greyOf, MOTION_SIZE, pyramidOf } from "./motion";
@@ -14,8 +14,12 @@ const WATCHING = 0.9;
 /** 代表畫面：片段的這幾成。頭尾常常是按下、放開錄影鍵的晃動，不看。 */
 const MOMENTS = [0.15, 0.5, 0.85];
 
-/** 看過這些片段，給 badTakes.ts 判斷。 */
-export async function watchForBadTakes(clips: readonly ClipView[], media: ReadonlyMap<string, LinkedMedia>, { signal, onProgress }: ScanProgressOptions): Promise<Findings> {
+export interface Watched extends Findings {
+  footage: ReadonlyMap<string, Footage>;
+}
+
+/** 看過這些片段，給 badTakes.ts 判斷哪裡拍壞了、shots.ts 判斷哪裡精彩。 */
+export async function watchForBadTakes(clips: readonly ClipView[], media: ReadonlyMap<string, LinkedMedia>, { signal, onProgress }: ScanProgressOptions): Promise<Watched> {
   const footage = await scanFootage(clips, media, { signal, onProgress: (fraction) => onProgress(fraction * WATCHING) });
   const photos = new Map<string, Look>();
   const portraits: Portrait[] = [];

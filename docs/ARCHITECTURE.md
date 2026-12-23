@@ -142,6 +142,22 @@
    - `formats.ts` 在專案的副本上換比例（裁掉、對著人、模糊背景三選一），`exportVersions.ts` 一支一支輸出：失敗或取消時，做好的留著；
    - 找人只做一次、音量只量一次，每一支共用；暫存檔一支一個（`cut-export.mp4`、`cut-export-2.mp4`…），下次輸出前清掉；
    - `ExportResults.tsx`：一次只播一支。全部加起來 200 MB 以內才能一起交給分享選單（WebKit 分享時會把檔案整個讀進記憶體）。
+24. 「自動」→「一鍵剪成短影音」（0.19.0；都在手機上算，影片不上傳）：
+   - 順序（`autoShort.ts` 的 `makeShort`）：配樂 → 照拍攝時間排 → 挑畫面或挑句子 → 剪 → 換比例 → 套風格 → 標題。
+     全部在專案的副本上做（`draft.ts`），做完才整份換上去（`state/adopt.ts`）：一筆復原，中途取消或出錯，原本的專案一點都沒動；
+   - 照畫面（`shots.ts`）：每 0.1 秒打一次分數＝清楚亮度 ×（有沒有東西在動、多大聲），扣掉拍壞的（`badTakes.ts`），
+     一次挑一個最值得的，換畫面對到配樂的拍子；字幕整句留或整句不留。看影片用第 22 項的紀錄，多記一份「有沒有東西在動」（`action.ts`）；
+   - 照講的話（`keyLines.ts`）：先拿掉語助詞、重講的（和 AI 剪輯導演同一套），再挑主題句；也可以改請 AI 服務挑（`/plan`）；
+   - 換一版：`state/session.ts` 的 `shortHistory()` 從復原紀錄找出「剪之前」和剪過的每一版，從剪之前的重挑、避開用過的畫面；
+   - 剪之前自動存一個版本；對拍子、找人、AI 任何一樣失敗都照樣剪好，並說少了什麼；
+   - 剪輯風格（`editStyles.ts`，10 種）：節奏、濾鏡、轉場、字幕、標題、現場聲音的組合，全用原本就有的零件；也能只套樣子（「整支」→「剪輯風格」）。
+25. 「自動」→「用說的剪」（0.19.0）：
+   - `orders.ts` 用規則把一句話變成一件一件的事（`director-protocol/src/orders.ts` 的清單），不上網；聽不懂的原句留著、照實說，
+     設定過 AI 服務才能按「請 AI 來看這句話」（`ordersService.ts`，AI 只能從同一張清單選）；
+   - 先列出來讓使用者勾，按了才做（`orderRun.ts`）：先剪、再套樣子、最後字幕和標題；說的「第 3 段」先在片段上做記號，剪開、換順序都還認得，做完拿掉；
+   - 一件一件試，做不成的記下原因、其他照做；全部算一筆復原。
+26. 「匯出」→「發文的標題、簡介、Hashtag」（0.19.0，`postText.ts`＋`PostText.tsx`）：字幕太長就平均挑幾句送到使用者自己的 AI 服務，
+    回 3 個標題、簡介、Hashtag 的草稿；存在手機（只留最近一支影片的），切到別的 App 貼上、網頁被關掉再回來也還在。
 
 ### 畫面怎麼畫（0.12.0 起預覽與輸出共用）
 
@@ -183,9 +199,9 @@
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
 | `packages/editor-core` | 33 種剪輯動作（24 種名稱對齊 Editkin，另外 9 種是掌鏡自己的：變速、定格、停留時間、換順序、空出位置、複製、片段的畫面效果、背景與逐字變色、單句字幕樣式；含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`、字卡的 `add_motion_graphic`、綠幕的 `set_clip_chroma_key` 等）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
-| `packages/director-protocol` | AI 功能（剪輯導演 `plan.ts`、字幕翻譯 `translate.ts`）手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
+| `packages/director-protocol` | AI 功能（挑句子 `plan.ts`、字幕翻譯 `translate.ts`、看懂一句話 `orders.ts`、寫標題簡介 `describe.ts`）手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
 | `services/ai-proxy` | AI 服務（Cloudflare Worker）：金鑰只在這裡；Origin 與通關密語檢查、每天／每月次數（Durable Object）、用 ai-model-router 選模型（[README](../services/ai-proxy/README.md)） |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片（addMedia 規則、image 把照片畫成輸出尺寸）、聲音（addMusic 背景音樂、sounds 內建音效清單、bundledSounds 下載、addSound 放音效、narration 旁白對時間、recorder 錄音、recordingFile 整理錄音檔、beats 找拍子、beatMeter 解碼量拍子、beatCuts 算剪哪裡、audioOut 出聲設定、previewSounds 預覽）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、一次好幾種比例（formats 換比例、exportVersions 一支一支做）、看懂畫面（footage 逐格看、footageScan 看過的留著、samples 看幾個時間點、motion 鏡頭怎麼動、cameraLog、looks 清不清楚、steady 防手震的路徑、steadyEdit 存什麼、alike 像不像、badTakes 拍壞的、badTakesScan、coverPick 封面建議、shownFrame 預覽時畫面上是哪一格）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、去背（cutout 公式與修邊；cutoutGl 顯示晶片版；cutoutFrames 輸出、previewCutout 預覽；cutoutChoice 選單）、看畫面的 AI（vision 下載與排隊、visionWorker 背景執行緒、people 把模型輸出換成框）、畫面跟著人（follow 鏡頭怎麼走、followScan 看影片、followEdit 存什麼）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，兩個 AI 功能共用）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片（addMedia 規則、image 把照片畫成輸出尺寸）、聲音（addMusic 背景音樂、sounds 內建音效清單、bundledSounds 下載、addSound 放音效、narration 旁白對時間、recorder 錄音、recordingFile 整理錄音檔、beats 找拍子、beatMeter 解碼量拍子、beatCuts 算剪哪裡、audioOut 出聲設定、previewSounds 預覽）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、一次好幾種比例（formats 換比例、exportVersions 一支一支做）、看懂畫面（footage 逐格看、footageScan 看過的留著、samples 看幾個時間點、motion 鏡頭怎麼動、cameraLog、looks 清不清楚、steady 防手震的路徑、steadyEdit 存什麼、alike 像不像、badTakes 拍壞的、badTakesScan、coverPick 封面建議、shownFrame 預覽時畫面上是哪一格）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、去背（cutout 公式與修邊；cutoutGl 顯示晶片版；cutoutFrames 輸出、previewCutout 預覽；cutoutChoice 選單）、看畫面的 AI（vision 下載與排隊、visionWorker 背景執行緒、people 把模型輸出換成框）、畫面跟著人（follow 鏡頭怎麼走、followScan 看影片、followEdit 存什麼）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，四個 AI 功能共用）、自動剪輯（draft 在副本上一次做很多修改、autoShort 一鍵短影音的流程、shots 挑畫面、keyLines 挑句子、action 有沒有東西在動、shortTools 看影片聽聲音問 AI、shortPrefs 記住上次的設定、editStyles 剪輯風格、removeParts 剪掉指定的幾段）、用說的剪（orders 聽懂一句話、ordersService 問 AI、orderRun 照做）、發文的標題簡介（postText）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
@@ -379,11 +395,11 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 - 實驗版一次最多 10 分鐘；更長的片要等正式版改成分段辨識。
 - 辨識中網頁被系統重新載入（多半是記憶體不夠），下次打開會說明並建議改小模型。
 
-### D11：AI 剪輯導演、翻譯：AI 只回編號和文字，金鑰放在使用者自己的 Cloudflare Worker（0.11.0、0.15.0）
+### D11：AI 功能：AI 只回編號、文字或清單裡的動作，金鑰放在使用者自己的 Cloudflare Worker（0.11.0、0.15.0、0.19.0）
 
 - 評估與理由見 [DECISIONS.md](DECISIONS.md)「AI 剪輯導演最小可用版」；設定步驟見 [AI_SETUP.md](AI_SETUP.md)。
 - 規格書 V2.0 讓 AI 產生剪輯計畫（EditGraph）；這裡更保守：AI 只回句子編號，時間由手機用字幕算，剪的動作仍是 Editkin 指令。
-  AI 回錯也剪不到別的地方，回覆格式不對整段不收。
+  AI 回錯也剪不到別的地方，回覆格式不對整段不收。0.19.0 的「聽不懂時問 AI」也一樣：AI 只能從手機那張動作清單裡選，選了什麼一律先列出來讓使用者按。
 - 金鑰不能放在 GitHub Pages（公開）。代理放 Cloudflare Worker 免費方案：從 GitHub Actions 部署，設定全程手機能做；
   不選 GAS（不能分段回應保活、UrlFetch 配額）、Supabase Edge Function（免費專案閒置會暫停，資料庫也還沒部署）。
 - 次數上限放在 Durable Object（SQLite），同時到的請求也不會少算；只有一組通關密語，給一個人用。要給別人用時改成帳號登入（Phase 1）。
@@ -393,7 +409,7 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 - 前端不放任何密鑰。
   - 雲端模式的前端只會有 Supabase 的 anon key。它本來就設計成公開，安全靠 RLS。
   - R2 金鑰只放在 Edge Function 的環境變數。
-  - AI 剪輯導演的 AI 金鑰只在 Cloudflare Worker 的 Secret（部署時從 GitHub Secrets 帶進去）；網頁只有使用者自己輸入的通關密語（存在那支手機）。
+  - AI 金鑰只在 Cloudflare Worker 的 Secret（部署時從 GitHub Secrets 帶進去）；網頁只有使用者自己輸入的通關密語（存在那支手機）。
 - 資料庫：
   - 三張表都開 RLS，只能讀自己的；
   - 寫入只能走函式，函式都設 `search_path = ''`，防止被換掉同名物件；
@@ -401,8 +417,8 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 - 網頁：
   - 加 `noindex, nofollow`；
   - 本機模式不連任何外部伺服器。例外只有兩種，畫面上都有寫：
-    自動字幕下載模型（Hugging Face，只下載、不上傳）；用 AI 時（剪輯導演選了 AI、按了翻譯）把字幕文字送到使用者自己的 AI 服務
-    （剪輯導演是編號、秒數、文字；翻譯只有編號和文字）；
+    自動字幕下載模型（Hugging Face，只下載、不上傳）；使用者選了 AI、按了送出時，把文字送到使用者自己的 AI 服務
+    （挑句子是編號、秒數、文字；翻譯只有編號和文字；聽不懂的話是那句話和影片多長、幾段、有沒有字幕音樂；寫標題是字幕文字和使用者自己打的說明）；
   - 手機剪輯的影片只在手機上處理，不上傳。輸出暫存檔在取消、失敗、重新輸出時刪除。
 - AI 服務（`services/ai-proxy`）：
   - 只回應允許的網址（Origin）；通關密語至少 12 個字，先算 SHA-256 再逐位元比對（比對時間不洩漏）；
@@ -423,10 +439,10 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 | 準則 | 做法 |
 |---|---|
 | 記憶體（OOM） | 讀檔前先看大小，超過 64 MiB 不讀；用字元數先擋，不額外複製大字串；復原紀錄用結構共享（100 步只多存改到的路徑） |
-| 影片（手機剪輯） | 影片只讀需要的片段，不整支載入；存影片副本一次讀 8 MB、寫完才讀下一塊（不用 `Blob.stream()`：WebKit 沒有背壓）；iPhone 預覽 16 MiB 以上的影音走背景程式的網址，一次最多 8 MiB、同時最多讀 2 段（`blob:` 會整段進記憶體）；影像和聲音每 1 秒交錯處理；能寫檔就邊做邊寫（每塊 4 MiB），不能才放記憶體並限 200 MB；取消、失敗都刪暫存檔 |
+| 影片（手機剪輯） | 影片只讀需要的片段，不整支載入；要把影片從頭看過的工作（跟著人、防手震、找拍壞的、一鍵短影音、用說的剪）一次只能做一件；存影片副本一次讀 8 MB、寫完才讀下一塊（不用 `Blob.stream()`：WebKit 沒有背壓）；iPhone 預覽 16 MiB 以上的影音走背景程式的網址，一次最多 8 MiB、同時最多讀 2 段（`blob:` 會整段進記憶體）；影像和聲音每 1 秒交錯處理；能寫檔就邊做邊寫（每塊 4 MiB），不能才放記憶體並限 200 MB；取消、失敗都刪暫存檔 |
 | 自動字幕 | 聲音 1 秒一段混音、降頻成 16 kHz 單聲道（10 分鐘約 38 MB），不整段解碼；辨識在背景執行緒，做完或取消就整個關掉；模型下載用瀏覽器快取，下載中斷可重試 |
 | 資料庫併發 | PostgreSQL 交易內 `for update`；斷線重送冪等（同一版內容、同作者不會存兩次）；衝突回明確代碼 |
-| API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試；AI 剪輯導演、翻譯一段一段送（不同時送），斷線或 5xx 等 2／4 秒重試，服務端有每天／每月次數上限，ai-model-router 遇到限流會冷卻、換模型 |
+| API 限流 | 雲端同步（Phase 5）用佇列＋指數退避；對照測試下載原始碼時用 2／4／8／16 秒退避重試；AI 功能（挑句子、翻譯、看懂一句話、寫標題）一段一段送（不同時送），斷線或 5xx 等 2／4 秒重試，服務端有每天／每月次數上限，ai-model-router 遇到限流會冷卻、換模型 |
 | 金鑰 | 不進前端、不進 repo；放 Supabase／GitHub Secrets；AI 金鑰只在 Cloudflare Worker 的 Secret |
 | iPhone 儲存 | 7 天未使用會被清：提醒加到主畫面，並申請 `persist()`；以存出的檔或雲端版本為準 |
 | 螢幕與中斷 | 選檔等手機準備、讀檔、存影片副本、輸出、自動字幕時螢幕保持亮著（`lib/wakeLock.ts`：計數、點擊裡先要、回到前景再要）；存副本每 32 MB flush 一次，中斷後重選同一支從最後一次確定寫好的地方接著存（`mediaStore.ts`） |
@@ -463,8 +479,9 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 - 出處：[R2 pricing](https://developers.cloudflare.com/r2/pricing/)
 - 【尚待驗證】開通 R2 可能要先綁定付款方式。綁了就要設帳單通知，或預算上限。
 
-### AI 剪輯導演（Groq、Cloudflare Workers）
+### AI 功能（Groq、Cloudflare Workers）
 
 - Groq 免費方案、Cloudflare Workers 免費方案（含 SQLite 版 Durable Object）：不用綁信用卡，超過額度只會被拒絕。
-- 數字與資料政策（含出處、哪些沒有直接核對）見 [DECISIONS.md](DECISIONS.md)「AI 剪輯導演最小可用版」的「免費額度與資料政策」。
+- 數字與資料政策（含出處、哪些沒有直接核對）見 [DECISIONS.md](DECISIONS.md)「AI 剪輯導演最小可用版」的「免費額度與資料政策」；
+  2026-12-14 起免費方案據說變小（每個模型每天 100 次，二手資料），見同一份的「Groq 免費方案變小了」。
 - 服務自己再設每天 40 次、每月 400 次（Actions 變數可改）。換成付費供應商前，先到供應商後台設每月花費上限。

@@ -12,7 +12,7 @@ const format = (id: string): CanvasFormat => CANVAS_FORMATS.find((item) => item.
 const none: ReadonlyMap<string, LinkedMedia> = new Map();
 const wide = (seconds: number[] = [4, 6]) => movie(seconds, WIDE);
 const place = (clipId: string, patch: { x?: number; y?: number; scale?: number }): EditCommand => ({ type: "update_clip_transform", clipId, patch });
-const version = (doc: JsonObject, id: string, more: Partial<FormatOptions> = {}) => versionIn(format(id), { doc, view: viewOf(doc), media: none, measure, placing: "fill", ...more });
+const version = (doc: JsonObject, id: string, more: Partial<FormatOptions> = {}) => versionIn(format(id), doc, { media: none, measure, placing: "fill", ...more });
 const person = (x: number): Sighting[] => [0, 1, 2, 3].map((time) => ({ time, found: [{ kind: "person", score: 0.9, left: x - 0.1, right: x + 0.1, top: 0.2, bottom: 0.9 }] }));
 
 describe("換畫面比例要改什麼", () => {

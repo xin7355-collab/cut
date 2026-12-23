@@ -147,8 +147,9 @@ test("畫面跟著人：橫的影片改直式，人走到哪都在中間；換�
   await follow.getByRole("button", { name: "讓畫面跟著人" }).click();
   await expect(page.getByText("先在上面把「畫面比例」改成直式")).toBeVisible();
 
-  await page.getByTestId("canvas-picker").locator("summary").first().click();
-  await page.getByLabel("畫面比例", { exact: true }).selectOption("9:16");
+  const canvas = page.getByTestId("canvas-picker");
+  await canvas.locator("summary").first().click();
+  await canvas.getByLabel("畫面比例", { exact: true }).selectOption("9:16");
   await follow.getByRole("button", { name: "讓畫面跟著人" }).click();
   await expect(page.getByText("1 段會跟著人。1 段沒看到人，沒有改。")).toBeVisible({ timeout: 60_000 });
   await expect(follow.locator("summary").first()).toContainText("1 段");

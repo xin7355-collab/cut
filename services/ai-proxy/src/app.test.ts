@@ -1,5 +1,8 @@
 import { createRequire } from "node:module";
-import { MAX_BODY_BYTES, MAX_REPLY_TOKENS, MAX_TRANSLATE_TOKENS, planMessages, translateMessages, type PlanRequest, type TranslateRequest } from "@cut/director-protocol";
+import {
+  MAX_BODY_BYTES, MAX_ORDER_TOKENS, MAX_POST_TOKENS, MAX_REPLY_TOKENS, MAX_TRANSLATE_TOKENS, ordersMessages, planMessages, postMessages, translateMessages,
+  type OrdersRequest, type PlanRequest, type PostRequest, type TranslateRequest,
+} from "@cut/director-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handle, type Deps, type Env } from "./app";
 import { consume, peek, type CounterStore } from "./quota";
@@ -101,7 +104,7 @@ describe("/health 與 CORS", () => {
     expect((await handle(request("/check", { method: "POST", body: "{}" }), env(), deps)).status).toBe(405);
     const missing = await read(await handle(request("/nope"), env(), deps));
     expect(missing.status).toBe(404);
-    expect(missing.body.message).toContain("/plan、/translate");
+    expect(missing.body.message).toContain("/plan、/translate、/orders、/describe");
     // 物件內建的屬性名稱不是路徑。
     expect((await handle(request("/constructor", { method: "POST", body: "{}" }), env(), deps)).status).toBe(404);
   });
@@ -278,6 +281,36 @@ describe("/translate", () => {
     expect(failed.body).toMatchObject({ ok: false, code: "ai_failed", message: "AI 的回覆格式不對，這次沒有翻譯。可以再按一次。" });
     const blocked = await read(await handle(translate(), env({ DAILY_LIMIT: "1" }), deps));
     expect(blocked.body).toMatchObject({ code: "quota_day", message: "今天的 AI 次數（1 次）用完了，明天（台灣時間 0 點）恢復。要提高上限就改 GitHub 的 Actions 變數 CUT_AI_DAILY_LIMIT。" });
+  });
+});
+
+describe("/orders、/describe", () => {
+  it("打字叫它剪：每一件事都要看得懂、段數不能超過影片有的，才收", async () => {
+    const body: OrdersRequest = { v: 1, text: "弄得有活力一點，第二段不要", film: { seconds: 40, clips: 3, captions: false, music: true } };
+    const REPLY = '{"orders":[{"do":"style","style":"viral"},{"do":"delete_clip","clip":2}],"cannot":""}';
+    const { deps, chat } = makeDeps();
+    chat.mockResolvedValueOnce(REPLY);
+    expect((await read(await handle(request("/orders", { method: "POST", body: JSON.stringify(body) }), env(), deps))).body).toMatchObject({
+      ok: true, reply: { orders: [{ do: "style", style: "viral" }, { do: "delete_clip", clip: 2 }], cannot: "" }, used: { day: 1, month: 1 },
+    });
+    const [, , messages, options] = chat.mock.calls[0]!;
+    expect(messages).toEqual(ordersMessages(body));
+    expect(options.maxTokens).toBe(MAX_ORDER_TOKENS);
+    expect([REPLY, '{"orders":[{"do":"delete_clip","clip":4}],"cannot":""}', '{"orders":[],"cannot":""}'].map(options.validate)).toEqual([true, false, false]);
+  });
+
+  it("寫標題簡介：三個標題、簡介、Hashtag 都有才收", async () => {
+    const body: PostRequest = { v: 1, about: "全家去澎湖", lines: ["今天要去吉貝島", "海水好清澈"] };
+    const REPLY = '{"titles":["帶孩子玩吉貝","澎湖的海有多清","三天兩夜這樣玩"],"description":"一家人在吉貝島玩水。","hashtags":["澎湖","#吉貝島","# 親子 旅遊"]}';
+    const { deps, chat } = makeDeps();
+    chat.mockResolvedValueOnce(REPLY);
+    expect((await read(await handle(request("/describe", { method: "POST", body: JSON.stringify(body) }), env(), deps))).body).toMatchObject({
+      ok: true, reply: { titles: ["帶孩子玩吉貝", "澎湖的海有多清", "三天兩夜這樣玩"], hashtags: ["#澎湖", "#吉貝島", "#親子旅遊"] },
+    });
+    const [, , messages, options] = chat.mock.calls[0]!;
+    expect(messages).toEqual(postMessages(body));
+    expect(options.maxTokens).toBe(MAX_POST_TOKENS);
+    expect([REPLY, '{"titles":["只有一個"],"description":"有","hashtags":["#a","#b","#c"]}'].map(options.validate)).toEqual([true, false]);
   });
 });
 

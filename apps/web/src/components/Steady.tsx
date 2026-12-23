@@ -4,20 +4,13 @@ import type { ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { scanFootage } from "../media/footageScan";
 import { mainVideoTrack } from "../media/plan";
-import { STEADY_LEVELS } from "../media/steady";
-import { steadyCommands, steadyFallsShort } from "../media/steadyEdit";
+import { DEFAULT_STEADY_ZOOM, STEADY_LEVELS } from "../media/steady";
+import { steadyCommands, steadyFallsShort, STEADY_WHY } from "../media/steadyEdit";
 import { toast } from "../lib/toast";
 import { ScanProgress, useScan } from "./Scan";
 import { Button, Choice, Help, Section } from "./ui";
 
-const DEFAULT_LEVEL = 1.1;
 const LEVELS = STEADY_LEVELS.map(({ value, label }) => ({ value: String(value), label }));
-
-const WHY_NOT = {
-  still: "本來就很穩，不用防手震（開了只會白白裁掉一圈）",
-  unclear: "看不出鏡頭怎麼動（太暗、太糊，或人佔滿整個畫面）",
-  long: "太長了，存不下：先切成幾段再開",
-} as const;
 
 /** 看這些片段的鏡頭怎麼晃、加上防手震。整支和單一片段共用。 */
 function useSteady(controller: SessionController, view: ProjectView) {
@@ -55,7 +48,7 @@ export function SteadyChoice({ controller, view, clip }: { controller: SessionCo
   const run = (zoom: number) => start([clip], zoom, (results) => {
     const result = results.get(clip.id);
     if (!result) return "這支手機解不開這段影片，沒辦法防手震。";
-    return result === "done" ? "這段會防手震了，畫面四周裁掉一點點。" : `這段${WHY_NOT[result]}，沒有改。`;
+    return result === "done" ? "這段會防手震了，畫面四周裁掉一點點。" : `這段${STEADY_WHY[result]}，沒有改。`;
   });
   return (
     <div className="space-y-2" data-testid="steady-clip">
@@ -86,7 +79,7 @@ export function SteadyAll({ controller, view }: { controller: SessionController;
   const clips = (mainVideoTrack(view)?.clips ?? []).filter((clip) => view.assetById.get(clip.assetId)?.kind === "video");
   const steady = clips.filter((clip) => clip.steady);
   const [draft, setDraft] = useState<string | null>(null);
-  const level = draft ?? (steady[0] && LEVELS.some(({ value }) => value === String(steady[0]!.steady!.zoom)) ? String(steady[0].steady!.zoom) : String(DEFAULT_LEVEL));
+  const level = draft ?? (steady[0] && LEVELS.some(({ value }) => value === String(steady[0]!.steady!.zoom)) ? String(steady[0].steady!.zoom) : String(DEFAULT_STEADY_ZOOM));
   if (!clips.length) return null;
   const disabled = !view.editable.timeline;
 
@@ -103,7 +96,7 @@ export function SteadyAll({ controller, view }: { controller: SessionController;
       const count = (wanted: string) => [...results.values()].filter((result) => result === wanted).length;
       const done = count("done");
       const left = [
-        ...(["still", "unclear", "long"] as const).map((key) => (count(key) ? `${count(key)} 段${WHY_NOT[key]}` : "")),
+        ...(["still", "unclear", "long"] as const).map((key) => (count(key) ? `${count(key)} 段${STEADY_WHY[key]}` : "")),
         targets.length > results.size ? `${targets.length - results.size} 段這支手機解不開` : "",
         unlinked ? `${unlinked} 段還沒連結影片` : "",
         locked ? `${locked} 段鎖住了` : "",

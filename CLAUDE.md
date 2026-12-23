@@ -67,14 +67,15 @@
 ## 7. 本專案資訊
 - 用途：「掌鏡」（2026-12-06 由「接力剪」改名；網址、repo、套件名 `@cut/*`、儲存鍵 `cut.*` 都不變）——與 Editkin 相容（非官方）的手機剪輯工具：
   - 手機剪輯：從相簿選影片、剪輯，直接在 iPhone 輸出 MP4（不需要電腦，影片不上傳；聲音要 iOS 26）。
-  - AI 剪輯導演：看字幕挑出要剪的句子（本機規則；可選雲端 AI，只送字幕文字），逐句確認後一次剪、可復原；字幕翻譯也用同一個雲端 AI。
+  - AI 剪輯導演：看字幕挑出要剪的句子（本機規則；可選雲端 AI，只送字幕文字），逐句確認後一次剪、可復原；字幕翻譯、發文標題也用同一個雲端 AI。
+  - 自動剪輯：一鍵剪成 15 秒～3 分鐘的短影音（可「換一版」）、打字說想怎麼剪。
   - 接力：電腦存的 `.editkin.json` 在 iPhone 上改字幕、切片段，存成新檔帶回電腦用 Editkin 輸出。
   - 研究與計畫在 `docs/`（PROJECT_AUDIT、ARCHITECTURE、IMPLEMENTATION_PLAN、DECISIONS）；和 Editkin 的相容性在 `docs/editkin-compatibility/`（REPORT、SCHEMA、IMPORT-EXPORT、KNOWN-LIMITATIONS）。
   - 使用者要的、還沒做的功能記在 `docs/IMPLEMENTATION_PLAN.md` §7；外部開源方案的評估在 `docs/DECISIONS.md`（同一個點子先查這裡）。
 - 主要檔案：
   - `packages/project-adapter/`：讀檔、判斷版本、盤點未知欄位（`known.ts` 是 Editkin 0.15 的欄位清單）、規則檢查、照原檔排版寫回。
   - `packages/editor-core/`：剪輯指令（名稱刻意對齊 Editkin 的 `EditorCommand`，方便對照與將來交給 Editkin MCP 重播）、復原／重做、存出。
-  - `apps/web/`：手機 PWA（本機模式；例外只有自動字幕從 Hugging Face 下載模型、AI 剪輯導演與翻譯送字幕文字到使用者自己的 AI 服務）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
+  - `apps/web/`：手機 PWA（本機模式；例外只有自動字幕從 Hugging Face 下載模型、AI 功能送字幕文字或使用者打的話到使用者自己的 AI 服務）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
   - `apps/web/src/media/`：手機輸出 MP4（Mediabunny＋WebCodecs，MPL-2.0 原封使用、不改它的原始碼）。
     字幕、字卡的字型自帶 Noto Sans／Serif TC（`fonts.ts`，Fontsource 切片、OFL），畫布畫字前一定要先等字型。
   - `apps/web/src/media/speech*.ts`：自動字幕（實驗）。Whisper（transformers.js）在背景執行緒辨識；模型清單只在 `speech.ts` 的 `ASR_MODELS`。
@@ -115,20 +116,25 @@
     要看影片的介面都用 `components/Scan.tsx` 的 `useScan()`（進度、取消、看到一半換了專案）。
   - 一次輸出多種比例（0.18.0）：`media/formats.ts`（換比例，「畫面比例」也用它）＋`exportVersions.ts`（一支一支做，失敗、取消都留著做好的）＋`components/ExportFormats.tsx`、`ExportResults.tsx`。
     分享檔案一律用 `lib/share.ts` 的 `shareFiles()`；好幾支加起來 200 MB 以內才一起給（WebKit 會整個讀進記憶體）。
+  - 自動剪輯（0.19.0，流程都 Node 可測；看影片、聽聲音、問 AI 由 `media/shortTools.ts` 給，單元測試給假的）：
+    一鍵短影音 `media/autoShort.ts`（流程）＋`shots.ts`（挑畫面、對拍子）＋`keyLines.ts`（挑句子）＋`action.ts`（有沒有東西在動）＋`components/AutoShort.tsx`；風格 `editStyles.ts`。
+    用說的剪 `media/orders.ts`（一句話 → 要做的事；新說法加規則也加測試）→ `orderRun.ts`（照做）＋`components/EditOrders.tsx`；動作清單在 `director-protocol/src/orders.ts`，手機和 AI 共用。
+    一次做很多修改用 `media/draft.ts` 的 `Draft`，做好用 `state/adopt.ts` 換上去（一筆復原）；「換一版」靠 `state/session.ts` 的 `shortHistory()`。
   - `apps/web/src/media/mastering.ts`（響度量測、拉平、閃避、限幅、淡入淡出的公式，Node 可測）＋`audioChain.ts`（一秒一秒的處理鏈）＋`exportAudio.ts`（先量再輸出）＋`denoise.ts`（RNNoise wasm 人聲降噪）：
     輸出的聲音照 Editkin 0.15（背景音樂靠素材 `role: "background-music"` 判斷）；改了要和 `tests/fixtures/audio-reference.json` 比（`npm run audio:reference` 重產，要 ffmpeg）。
   - 字幕分頁（0.15.0，`components/CaptionsTab.tsx` 四組工具）：逐字變色 `media/captionWords.ts`（拆字、估每個字的時間，Node 可測）＋`voiceMeter.ts`（量人聲找停頓）；
     單句樣式 `project-adapter/src/captionLook.ts`＋`captionPresets.ts`；預覽、封面、輸出都用 `captionPainter.ts` 畫，不要各寫一次。
   - AI 剪輯導演：`apps/web/src/media/director.ts`（本機規則、勾選的句子換成剪輯指令，Node 可測）＋`directorService.ts`＋`components/AIDirector.tsx`；
-    AI 翻譯：`media/translate.ts`＋`components/TranslateCaptions.tsx`。兩者共用 `media/aiService.ts`（切段、一次送一段、重試、部分失敗）與 `components/AiService.tsx`（設定、錯誤、進度）；
-    `packages/director-protocol/`（`plan.ts`、`translate.ts`）：手機與服務共用的格式、提示詞、回覆檢查（改了兩邊一起測）。E2E 的假服務在 `e2e/ai-service.ts`。
+    AI 翻譯：`media/translate.ts`＋`components/TranslateCaptions.tsx`；聽不懂的話問 AI：`media/ordersService.ts`；發文的標題、簡介：`media/postText.ts`＋`components/PostText.tsx`。
+    都共用 `media/aiService.ts`（切段、一次送一段、重試、部分失敗）與 `components/AiService.tsx`（設定、錯誤、進度）；
+    `packages/director-protocol/`（`plan.ts`、`translate.ts`、`orders.ts`、`describe.ts`）：手機與服務共用的格式、提示詞、回覆檢查（改了兩邊一起測）。E2E 的假服務在 `e2e/ai-service.ts`。
   - `services/ai-proxy/`：AI 代理服務（Cloudflare Worker）：金鑰只在這裡、通關密語、每日／每月次數上限（Durable Object）；`Deploy AI service` 工作流部署。
     `src/vendor/model_router.cjs` 是 skl `ai-model-router` 原封複製（不要改：改 skl 那份再整份複製）。本機測試 `npx wrangler dev`（步驟見 services/ai-proxy/README.md）。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。
   - `tools/editkin-oracle/`：和 Editkin 0.15 真程式對照（手動工作流程；GPL 原始碼只下載到 `.oracle/`，絕不 commit）。
     `--snapshot=dev` 改比同 repo 的 GPL 開發快照（schemaVersion 9／10），`--start=editkin` 改從 Editkin 存過的檔開始。
   - `tests/fixtures/`：自製假資料樣本（`npm run fixtures` 重產）。真實專案檔不進 repo，要用先去識別化。
-- 需要的 Secrets：雲端 AI（剪輯導演、翻譯）才要（選用，步驟 `docs/AI_SETUP.md`）：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`GROQ_API_KEY`、`CUT_AI_PASSCODE`；
+- 需要的 Secrets：要用雲端 AI 才要（選用，步驟 `docs/AI_SETUP.md`）：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`GROQ_API_KEY`、`CUT_AI_PASSCODE`；
   Actions 變數（選用）：`CUT_AI_PROVIDER`、`CUT_AI_DAILY_LIMIT`、`CUT_AI_MONTHLY_LIMIT`、`CUT_AI_URL`。
   Phase 1 起 Supabase URL／anon key 放 Actions Variables（anon key 本來就公開，安全靠 RLS）；
   `service_role` 與 R2 金鑰只放伺服器端，絕不進前端。

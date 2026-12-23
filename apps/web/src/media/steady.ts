@@ -29,6 +29,7 @@ export function steadySpan(clip: Pick<ClipView, "sourceStart" | "sourceDuration"
   return { from: Math.max(0, clip.sourceStart - STEADY_MARGIN), to: Math.min(duration, clip.sourceStart + clip.sourceDuration + STEADY_MARGIN) };
 }
 
+export const DEFAULT_STEADY_ZOOM = 1.1;
 export const STEADY_LEVELS = [
   { value: 1.05, label: "輕（少裁一點）" },
   { value: 1.1, label: "中（建議）" },

@@ -8,7 +8,7 @@ import { FilePickButton } from "./media";
 import { Choice, Help, Section } from "./ui";
 
 /** iPhone 的「檔案」App 有時給不出音樂檔的類型：副檔名也列上，才選得到。 */
-const MUSIC_ACCEPT = "audio/*,.mp3,.m4a,.aac,.wav";
+export const MUSIC_ACCEPT = "audio/*,.mp3,.m4a,.aac,.wav";
 
 /** 加背景音樂：選檔 → 讀 → 鋪到片尾（一筆可以復原）→ 連結並存一份在手機。 */
 export function AddMusic({ controller, view, playhead }: { controller: SessionController; view: ProjectView; playhead: number }) {

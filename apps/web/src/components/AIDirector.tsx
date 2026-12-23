@@ -182,7 +182,7 @@ export function AIDirector({ controller, view, onPreview }: { controller: Sessio
           </div>
 
           {status.kind === "running" ? (
-            <AiProgress progress={status.progress} doing="請 AI 看" label="AI 挑段落進度" testId="ai-director-progress" onCancel={() => abort.current?.abort()} />
+            <AiProgress progress={status.progress} doing="請 AI 看字幕" label="AI 挑段落進度" testId="ai-director-progress" onCancel={() => abort.current?.abort()} />
           ) : ready && status.kind === "done" && cut ? (
             <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="ai-director-result">
               {suggestions.length ? (

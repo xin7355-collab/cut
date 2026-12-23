@@ -9,6 +9,7 @@ import { needsReview, type Session } from "../state/session";
 import { db, deleteProject, type ProjectMeta } from "../state/storage";
 import { forgetMedia, linkMedia, type MediaInfo } from "../media/library";
 import { deleteMediaCopies, saveMediaCopies, useCopyUsage } from "../media/mediaCopies";
+import { forgetPostDraft } from "../media/postText";
 import { formatBytes } from "../lib/format";
 import { copyText } from "../lib/share";
 import { startupCrashReport } from "../lib/stepGuard";
@@ -82,6 +83,7 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
     if (!window.confirm(`從這台手機移除「${meta.name}」的修改紀錄？\n${detail}${copyNote}`)) return;
     if (session?.key === meta.key) controller.close();
     forgetMedia(meta.key);
+    forgetPostDraft(meta.key);
     await deleteProject(meta.key);
     await deleteMediaCopies(meta.key, false).catch((error: unknown) => {
       // 專案已經刪掉了：副本沒刪成的，下次打開 App 時會自動收掉，不會一直佔空間。

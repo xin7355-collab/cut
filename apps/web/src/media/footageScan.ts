@@ -1,18 +1,20 @@
 import type { ClipView } from "@cut/project-adapter";
+import type { ActionTrack } from "./action";
 import { CameraLog } from "./cameraLog";
 import { mergeSpans, watchFrames, type SmallPicture, type Span, type Watcher } from "./footage";
 import type { LinkedMedia } from "./library";
 import { LookLog, type LookTrack } from "./looks";
 import { steadySpan, type CameraTrack } from "./steady";
 
-/** 看片段裡的每一格：鏡頭怎麼動、畫面清不清楚（防手震、找拍壞的共用）。算法在 motion.ts、cameraLog.ts、looks.ts。 */
+/** 看片段裡的每一格：鏡頭怎麼動、畫面清不清楚、有沒有東西在動（防手震、找拍壞的、一鍵短影音共用）。算法在 motion.ts、cameraLog.ts、looks.ts、action.ts。 */
 
 export interface Footage {
   camera: CameraTrack;
   looks: LookTrack;
+  action: ActionTrack;
 }
 
-/** 看一次，兩份紀錄都留著：解開影片最花時間，找過拍壞的再開防手震（或反過來）就不用再等一次。 */
+/** 看一次，每一份紀錄都留著：解開影片最花時間，找過拍壞的再開防手震（或反過來）就不用再等一次。 */
 class FootageLog implements Watcher {
   private readonly camera = new CameraLog();
   private readonly looks = new LookLog();
@@ -28,7 +30,7 @@ class FootageLog implements Watcher {
   }
 
   get footage(): Footage {
-    return { camera: this.camera.track, looks: this.looks.track };
+    return { camera: this.camera.track, looks: this.looks.track, action: this.camera.action };
   }
 }
 

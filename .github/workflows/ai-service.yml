@@ -167,7 +167,7 @@ jobs:
           if [[ "$MONTHLY_LIMIT" =~ ^[0-9]+$ ]]; then args+=(--var "MONTHLY_LIMIT:$MONTHLY_LIMIT"); fi
           npx --yes "wrangler@${WRANGLER_VERSION}" "${args[@]}"
 
-      # 部署成功不代表能用：用通關密語問一次狀態，再用假的三句逐字稿實際請 AI 挑一次、翻譯一次（用掉 2 次額度）。
+      # 部署成功不代表能用：用通關密語問一次狀態，再用假的內容把每一種功能實際請 AI 做一次（用掉 4 次額度）。
       - name: Check the live service
         if: steps.config.outputs.ready == 'true'
         env:
@@ -221,6 +221,8 @@ jobs:
           }
           try_ai plan "挑段落" '{"v":1,"style":"highlights","target":null,"part":{"index":1,"count":1},"lines":[{"n":1,"d":2.5,"t":"大家好，今天要介紹澎湖的海"},{"n":2,"d":1,"t":"嗯"},{"n":3,"d":3,"t":"這裡的海水非常清澈，適合浮潛"}]}'
           try_ai translate "翻譯" '{"v":1,"to":"en","part":{"index":1,"count":1},"lines":[{"n":1,"t":"大家好，今天要介紹澎湖的海"},{"n":2,"t":"這裡的海水非常清澈，適合浮潛"}]}'
+          try_ai orders "看懂一句話" '{"v":1,"text":"弄得有活力一點，長度一分鐘左右","film":{"seconds":180,"clips":6,"captions":true,"music":false}}'
+          try_ai describe "寫標題和簡介" '{"v":1,"about":"","lines":["大家好，今天要介紹澎湖的海","這裡的海水非常清澈，適合浮潛"]}'
 
       - name: Rebuild the web page with the service address
         if: steps.config.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'

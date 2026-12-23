@@ -9,7 +9,7 @@ import { holdReload } from "../lib/updateGate";
 import { holdScreen } from "../lib/wakeLock";
 import { Button } from "./ui";
 
-/** 「一段一段看過影片」的工作共用（跟著人、防手震、找廢片）：進度、取消、螢幕亮著、錯誤訊息。 */
+/** 「一段一段看過影片」的工作共用（跟著人、防手震、找廢片、一鍵短影音、用說的剪）：進度、取消、螢幕亮著、錯誤訊息。 */
 
 export interface ScanOptions {
   media: ReadonlyMap<string, LinkedMedia>;
@@ -26,8 +26,13 @@ export interface ScanJob<Result> {
   amount: string;
   work(options: ScanOptions): Promise<Result>;
   /** 看完之後。要看一陣子，期間專案可能又被改過：用 latest 拿最新的片段。取消了就不會呼叫。 */
-  use(result: Result): void;
+  use(result: Result): void | Promise<void>;
+  /** 本來就寫好給使用者看的錯誤說明；不是的話回傳 null。 */
+  explain?(error: unknown): string | null;
 }
+
+/** 正在做的那一件：一次只做一件，同時解好幾支影片手機記憶體不夠，網頁會被關掉。 */
+let doing: string | null = null;
 
 export function useScan(controller: SessionController, view: ProjectView) {
   const media = useMedia(controller.session?.key);
@@ -37,7 +42,12 @@ export function useScan(controller: SessionController, view: ProjectView) {
   latest.current = { view, media };
   useEffect(() => () => abort.current?.abort(), []);
 
-  const scan = async <Result,>({ kind, what, amount, work, use }: ScanJob<Result>) => {
+  const scan = async <Result,>({ kind, what, amount, work, use, explain }: ScanJob<Result>) => {
+    if (doing) {
+      toast(`還在${doing}：等它做完（或按取消）再按一次。`, "info");
+      return;
+    }
+    doing = what;
     const task = new AbortController();
     abort.current = task;
     let shown = 0;
@@ -53,12 +63,13 @@ export function useScan(controller: SessionController, view: ProjectView) {
           if (next !== shown) setPercent((shown = next));
         },
       });
-      if (!task.signal.aborted) use(result);
+      if (!task.signal.aborted) await use(result);
     } catch (error) {
       if (!task.signal.aborted) {
-        toast(error instanceof VisionError ? error.message : `${what}時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`, "error");
+        toast(explain?.(error) ?? (error instanceof VisionError ? error.message : null) ?? `${what}時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`, "error");
       }
     } finally {
+      doing = null;
       step.end();
       releases.forEach((release) => release());
       setPercent(null);

@@ -1,8 +1,8 @@
 import { charCount, passcodeCharsOk, PROTOCOL_VERSION, type CheckResponse, type DayMonth, type ErrorResponse, type JobResponse } from "@cut/director-protocol";
 
 /**
- * 手機呼叫 AI 服務（services/ai-proxy，使用者自己的 Cloudflare Worker）：剪輯導演、字幕翻譯共用。
- * 只送字幕的編號、秒數、文字：影片、聲音、檔名、專案內容都不送。
+ * 手機呼叫 AI 服務（services/ai-proxy，使用者自己的 Cloudflare Worker）：挑句子、翻譯、看懂一句話、寫標題簡介共用。
+ * 只送文字（字幕，或使用者自己打的話）：影片、聲音、檔名、專案內容都不送。
  * 一次只送一段、送完才送下一段：免費層每分鐘有額度，同時送只會一起被限流。
  */
 

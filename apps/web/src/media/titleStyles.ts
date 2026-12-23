@@ -170,8 +170,25 @@ const alignFor = (anchor: Anchor): GraphicAlign => (anchor.endsWith("left") ? "l
 
 const shortSide = (project: Size) => Math.min(project.width, project.height);
 
+/** 大字最多排幾行、最小縮到畫面短邊的幾成：AI 寫的、用講的標題常有二三十個字，照原本的大小會蓋掉半個直式畫面。 */
+const BIG_LINES = 3;
+const SMALLEST_BIG = 0.07;
+
+/** 從 size（畫面短邊的幾成）往下找排得進三行的字級（專案像素）；使用者自己換的行照算。本來就不大的字不動。 */
+function fittingSize(view: Size, words: string, panel: boolean, size: number, measure: Measure): number {
+  const lines = (fontSize: number) => layoutTitle({
+    text: words, x: 0, y: 0, width: 1, fontSize, fontFamily: DEFAULT_FONT, fontWeight: 700, letterSpacing: 0, outlineWidth: 0, shadowDepth: 0, cornerRadius: 0,
+    textColor: "", backgroundColor: "", accentColor: "", own: { align: "center", panel, rotation: 0 },
+  }, view, measure).lines.length;
+  const allowed = Math.max(BIG_LINES, words.split("\n").length);
+  const pixels = (share: number) => Math.round(share * shortSide(view));
+  let share = size;
+  while (share > SMALLEST_BIG + EPSILON && lines(pixels(share)) > allowed) share = Math.max(SMALLEST_BIG, share - 0.005);
+  return pixels(share);
+}
+
 export function addTitle(view: ProjectView, template: TitleTemplate, words: string, options: AddOptions): AddedTitle {
-  const fontSize = Math.round(template.size * shortSide(view));
+  const fontSize = fittingSize(view, words, template.look.panel, template.size, options.measure);
   const time = template.when === "playhead" ? spanWithin(view, options.playhead, template.seconds)
     : template.when === "ending" ? spanWithin(view, mainEnd(view), template.seconds)
       : { timelineStart: 0, duration: mainEnd(view) };
@@ -187,6 +204,25 @@ export function addTitle(view: ProjectView, template: TitleTemplate, words: stri
     animation: template.animation,
     own: { align: alignFor(template.anchor), panel: template.look.panel, still: whole, whole },
   }, template.anchor, time, options);
+}
+
+const HEADLINE = TITLE_TEMPLATES.find(({ id }) => id === "headline")!;
+
+/**
+ * 影片開頭的大標題。開頭已經有一個就換掉它的字（位置照舊），不會兩個標題疊在一起；was 是被換掉的字。
+ * 本來就是這幾個字時是 null。look：剪輯風格要的樣式，沒有就照範本（或原本）的。
+ */
+export function headline(view: ProjectView, words: string, look: TitleLook | null, options: Omit<AddOptions, "playhead">): { command: EditCommand; was: string | null } | null {
+  const opening = view.graphics.filter(({ start }) => start < 0.5);
+  if (opening.some(({ text }) => text === words)) return null;
+  const old = opening.find((title) => title.supported && title.own && !title.whole && title.name === HEADLINE.label);
+  if (!old) return { command: addTitle(view, look ? { ...HEADLINE, look } : HEADLINE, words, { playhead: 0, ...options }).command, was: null };
+  const panel = look?.panel ?? old.own!.panel;
+  // 大小沒有自己調過（跟著字數自動決定的）就重新決定；調過的照舊，新的字太長才縮小。
+  const untouched = old.fontSize === fittingSize(view, old.text, old.own!.panel, HEADLINE.size, options.measure);
+  const fontSize = fittingSize(view, words, panel, untouched ? HEADLINE.size : old.fontSize / shortSide(view), options.measure);
+  const patch = titlePatch(old, { text: words, fontSize, ...(look ? { look } : {}) }, view, options.measure);
+  return { command: { type: "batch", label: "改開頭的標題", commands: [{ type: "update_motion_graphic", graphicId: old.id, patch }] }, was: old.text };
 }
 
 /** 表情符號貼圖：就是一張只有表情符號、沒有描邊的字卡。 */

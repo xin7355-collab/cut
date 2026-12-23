@@ -34,10 +34,8 @@ export function formatTimecode(seconds: number, fps: number): string {
   return hours > 0 ? `${hours}:${core}` : core;
 }
 
-/** 給一般人看的短格式：1:05.3 */
+/** 給一般人看的短格式：1:05.3。先四捨五入到 0.1 秒再拆成分和秒：59.97 秒是 1:00.0，不是 0:60.0。 */
 export function formatClock(seconds: number): string {
-  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-  const minutes = Math.floor(safe / 60);
-  const rest = safe - minutes * 60;
-  return `${minutes}:${rest.toFixed(1).padStart(4, "0")}`;
+  const tenths = Math.round(Math.max(0, Number.isFinite(seconds) ? seconds : 0) * 10);
+  return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
 }

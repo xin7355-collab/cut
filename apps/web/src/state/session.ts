@@ -6,13 +6,17 @@ import {
   type EditCommand, type History,
 } from "@cut/editor-core";
 
-/** 一筆修改紀錄。command 為 null 代表「整份換掉」：回到存過的版本（text），沒有 text 就是還原到原始檔。存進 IndexedDB，重新開啟時用來重建復原紀錄。 */
+/** 整份換掉的兩種：restore 是換回以前的樣子（回到版本、還原），short 是一鍵剪成短影音的結果。 */
+export type ReplacementKind = "restore" | "short";
+
+/** 一筆修改紀錄。command 為 null 代表「整份換掉」（text 是新的內容），沒有 text 就是還原到原始檔。存進 IndexedDB，重新開啟時用來重建復原紀錄。 */
 export interface LoggedEdit {
   label: string;
   at: number;
   command: EditCommand | null;
   /** 換成哪一份內容。整份記下來：那個版本之後被刪掉，復原紀錄照樣重建得出來。 */
   text?: string;
+  kind?: ReplacementKind;
 }
 
 /** file：開電腦存的專案檔；phone：在手機上用影片建立（沒有「原始檔」可以另存，沒改過也能存出）。 */
@@ -70,10 +74,6 @@ export function openSession(fileName: string, text: string, key = newKey(), now 
   };
 }
 
-export function currentDoc(session: Session): JsonObject {
-  return session.history.present;
-}
-
 /** 開檔後要不要先停在相容性說明：格式不是 0.15、有新版欄位、排版不同或有部分只能檢視時。 */
 export function needsReview(session: Session): boolean {
   const { original } = session;
@@ -112,18 +112,48 @@ export function resetSession(session: Session, now = Date.now()): Session {
   return {
     ...session,
     history: pushHistory(session.history, session.original.doc, RESET_LABEL),
-    log: [...session.log, { label: RESET_LABEL, at: now, command: null }],
+    log: [...session.log, { label: RESET_LABEL, at: now, command: null, kind: "restore" }],
     redo: [],
   };
 }
 
-/** 回到存過的版本，算一個可以復原的動作。和現在一模一樣時不動；內容讀不懂（資料壞掉）回傳錯誤。 */
-export function restoreVersion(session: Session, name: string, text: string, now = Date.now()): Session | ParseFailure {
-  if (sessionText(session) === text) return session;
-  const parsed = parseEditkinText(text);
+export interface Replacement {
+  /** 復原按鈕上顯示的名稱。 */
+  label: string;
+  text: string;
+  kind?: ReplacementKind;
+}
+
+/** 整份換掉（回到存過的版本、自動剪輯的結果），算一個可以復原的動作。和現在一模一樣時不動；內容讀不懂（資料壞掉）回傳錯誤。 */
+export function replaceDocument(session: Session, change: Replacement, now = Date.now()): Session | ParseFailure {
+  if (sessionText(session) === change.text) return session;
+  const parsed = parseEditkinText(change.text);
   if (!parsed.ok) return parsed;
-  const label = `回到版本「${name}」`;
-  return { ...session, history: pushHistory(session.history, parsed.doc, label), log: [...session.log, { label, at: now, command: null, text }], redo: [] };
+  return { ...session, history: pushHistory(session.history, parsed.doc, change.label), log: [...session.log, { ...change, at: now, command: null }], redo: [] };
+}
+
+export interface ShortHistory {
+  /** 剪之前的樣子。 */
+  before: JsonObject;
+  /** 剪過的每一版（剛剪好、還沒自己修的樣子），舊的在前。 */
+  takes: JsonObject[];
+}
+
+/**
+ * 一鍵剪成短影音之前的樣子，和剪過哪幾版（連剪好幾次、剪完又自己修過都算）；沒有剪過是 null。
+ * 之後整份換回以前的樣子就不算了：現在的內容已經不是從那裡剪出來的。
+ */
+export function shortHistory({ log, history: { past, present } }: Session): ShortHistory | null {
+  // 復原只留最近一百步，修改紀錄是全部：從後面對齊。
+  const forgotten = log.length - past.length;
+  let before: JsonObject | null = null;
+  const takes: JsonObject[] = [];
+  for (let index = log.length - 1; index >= forgotten && log[index]!.kind !== "restore"; index -= 1) {
+    if (log[index]!.kind !== "short") continue;
+    before = past[index - forgotten]!.doc;
+    takes.unshift(past[index + 1 - forgotten]?.doc ?? present);
+  }
+  return before && { before, takes };
 }
 
 /** 目前內容的文字（和存進手機的一樣）：存版本用。 */

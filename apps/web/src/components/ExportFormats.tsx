@@ -1,12 +1,6 @@
 import { OWN_VERSION, type ExportVersion } from "../media/exportVersions";
-import type { Placing } from "../media/formats";
+import { PLACINGS, type Placing } from "../media/formats";
 import { CheckField, Choice, Help, Section } from "./ui";
-
-const PLACINGS: readonly { value: Placing; label: string }[] = [
-  { value: "fill", label: "裁掉放不下的，留中間" },
-  { value: "follow", label: "裁掉放不下的，對著人（AI 找人）" },
-  { value: "blur", label: "整個畫面都留著，空的地方放模糊背景" },
-];
 
 /** 匯出頁：這次要輸出哪幾種比例。收成一列，只要一支的人不用管它。 */
 export function ExportFormats({ versions, wanted, placing, onWanted, onPlacing }: {
