@@ -1,5 +1,5 @@
 /**
- * 輸出時的聲音串流：人聲、背景音樂兩路各自混好 →（降噪）→ 依人聲壓低音樂 → 相加 → 拉平 → 限幅 → 開頭結尾淡入淡出。
+ * 輸出時的聲音串流：人聲（→ 降噪）＋音效、背景音樂各自混好 → 依人聲壓低音樂 → 相加 → 拉平 → 限幅 → 開頭結尾淡入淡出。
  * 每一段都是「依序讀下一小段」，一次只處理約 1 秒，長影片也不會把整段聲音放進記憶體。
  * 有延遲的處理（降噪、限幅）由 alignedReader 補回：一開始多讀幾個樣本、丟掉對應的輸出，讀到的每個樣本都和時間軸對齊。
  * 純計算，Node 可測（混音器、降噪都可以換成假的）。
@@ -57,6 +57,25 @@ export function alignedReader(source: AudioReader, processor: DelayedProcessor):
   };
 }
 
+/** 兩路直接相加（人聲＋音效）；少一路就是另一路，都沒有是 null。 */
+export function sumReader(a: AudioReader | null, b: AudioReader | null): AudioReader | null {
+  if (!a || !b) return a ?? b;
+  return {
+    async read(frames) {
+      const out = await a.read(frames);
+      addInPlace(out, await b.read(frames));
+      return out;
+    },
+  };
+}
+
+function addInPlace(target: readonly Float32Array[], source: readonly Float32Array[]): void {
+  target.forEach((channel, index) => {
+    const from = source[index] ?? source[0]!;
+    for (let sample = 0; sample < channel.length; sample += 1) channel[sample]! += from[sample]!;
+  });
+}
+
 function silence(frames: number): Float32Array[] {
   return [new Float32Array(frames), new Float32Array(frames)];
 }
@@ -72,11 +91,7 @@ export function premixReader(voice: AudioReader | null, music: AudioReader | nul
       if (!speech) return bed ?? silence(frames);
       if (!bed) return speech;
       if (ducker) ducker.processInPlace(bed, speech);
-      for (let channel = 0; channel < speech.length; channel += 1) {
-        const target = speech[channel]!;
-        const source = bed[channel] ?? bed[0]!;
-        for (let index = 0; index < frames; index += 1) target[index]! += source[index]!;
-      }
+      addInPlace(speech, bed);
       return speech;
     },
   };

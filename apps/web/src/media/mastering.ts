@@ -45,6 +45,27 @@ export function edgeFade(position: number, length: number, fadeIn: number, fadeO
   return gain;
 }
 
+/** 旁白講話的一段時間：影片本身的聲音剩 level 倍。 */
+export interface DuckWindow {
+  start: number;
+  end: number;
+  level: number;
+}
+
+/** 講話前多久開始慢慢變小、講完後多久慢慢回來：直接切換會聽到「啵」一聲，也很突兀。 */
+const DUCK_IN_SECONDS = 0.25;
+const DUCK_OUT_SECONDS = 0.4;
+
+/** 影片本身的聲音在這一刻的倍數；好幾段旁白靠在一起時取最小聲的。 */
+export function duckGain(windows: readonly DuckWindow[], time: number): number {
+  let gain = 1;
+  for (const { start, end, level } of windows) {
+    const away = time < start ? (start - time) / DUCK_IN_SECONDS : time > end ? (time - end) / DUCK_OUT_SECONDS : 0;
+    if (away < 1) gain = Math.min(gain, level + (1 - level) * away);
+  }
+  return gain;
+}
+
 /** 整支影片開頭結尾的淡入淡出：太短的影片每一頭最多佔一半，淡入淡出不會互相蓋掉。 */
 export function programFade(duration: number, seconds: number): { fadeIn: number; fadeOut: number } {
   const each = Math.max(0, Math.min(seconds, duration / 2));

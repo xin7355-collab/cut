@@ -8,6 +8,20 @@ import { EditError } from "./commands";
 /** Editkin 0.15 的時間容差（fastCommands.ts／timelineCommands.ts 的 EPSILON）。 */
 export const EPSILON = 1e-6;
 
+/** Editkin 預設的主畫面軌。 */
+export const MAIN_TRACK = "video-main";
+
+/** 主畫面軌；找不到 Editkin 預設的那條時用第一條畫面軌。 */
+export function mainTrackOf(doc: JsonObject): JsonObject | undefined {
+  const tracks = asObjects(doc.tracks).filter((track) => track.kind === "video");
+  return tracks.find((track) => track.id === MAIN_TRACK) ?? tracks[0];
+}
+
+/** 主畫面到第幾秒為止；沒有畫面是 0。 */
+export function mainEnd(doc: JsonObject): number {
+  return Math.max(0, ...asObjects(mainTrackOf(doc)?.clips).map(endOf));
+}
+
 /** 移除值為 undefined 的鍵：JSON.stringify 本來就會略過，這裡讓記憶體裡的文件也維持合法 JSON。 */
 export function clean(value: Record<string, JsonValue | undefined>): JsonObject {
   const result: JsonObject = {};

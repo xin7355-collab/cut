@@ -18,3 +18,10 @@ export function formatBytes(bytes: number): string {
   }
   return `${Math.round(value)} B`;
 }
+
+/** 給人看的長度：「8.3 秒」「1 分 5 秒」。先取整數再換算，才不會出現「1 分 60 秒」。 */
+export function formatLength(seconds: number): string {
+  if (seconds < 59.95) return `${seconds.toFixed(1)} 秒`;
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)} 分 ${whole % 60} 秒`;
+}

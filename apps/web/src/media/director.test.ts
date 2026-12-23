@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asObjects, buildView, createPhoneProject, type JsonObject } from "@cut/project-adapter";
+import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, createPhoneProject, NARRATION_ROLE, type JsonObject } from "@cut/project-adapter";
 import { applyEdit, type EditCommand } from "@cut/editor-core";
 import { MAX_PART_CHARS, parsePlanReply } from "@cut/director-protocol";
 import {
@@ -7,6 +7,7 @@ import {
   type Line,
 } from "./director";
 import { SKIP_TEXT } from "./silence";
+import { edit, soundCommands } from "./testing";
 
 function phoneProject(durations: number[]): { doc: JsonObject; clipIds: string[] } {
   let counter = 0;
@@ -180,19 +181,44 @@ describe("planDirectorCuts：勾選的句子換算成剪輯指令", () => {
     expect(captionsOf(result)[1]![1]).toBeCloseTo(3.5, 1);
   });
 
-  it("疊了背景音樂的片段不能剪：列出原因、沒有指令", () => {
+  it("疊了背景音樂照樣剪，音樂縮到新的片尾；聲音軌鎖定時不能剪：列出原因、沒有指令", () => {
     const { doc } = phoneProject([10]);
-    const tracks = asObjects(doc.tracks);
-    const video = asObjects(tracks[0]!.clips)[0]!;
-    const music = { ...video, id: "clip-music", trackId: "audio-main", timelineStart: 0, duration: 10 };
-    const withMusic: JsonObject = {
-      ...doc,
-      tracks: tracks.map((track) => (track.id === "audio-main" ? { ...track, clips: [music] } : track)),
-    };
-    const view = buildView(withCaptions(withMusic, [["k1", 1, 2, "開場"], ["r1", 3, 4, "離題"]]));
-    const cut = planDirectorCuts(view, transcriptOf(view), new Set(["r1"]), "x");
-    expect(cut.command).toBeNull();
-    expect(cut.blocked).toEqual([{ line: line("r1", 3, 4, "離題"), reason: SKIP_TEXT.overlap }]);
+    const scored = edit(doc, ...soundCommands(doc, "music", 0, 10, { role: BACKGROUND_MUSIC_ROLE }));
+    const withMusic = (locked: boolean) => withCaptions({
+      ...scored,
+      tracks: asObjects(scored.tracks).map((track) => (track.id === "audio-main" ? { ...track, locked } : track)),
+    }, [["k1", 1, 2, "開場"], ["r1", 3, 4, "離題"]]);
+    const open = buildView(withMusic(false));
+    const cut = planDirectorCuts(open, transcriptOf(open), new Set(["r1"]), "x");
+    expect(cut.blocked).toEqual([]);
+    const after = buildView(applyEdit(withMusic(false), cut.command!).doc);
+    const [main, audio] = after.tracks;
+    expect([audio!.clips[0]!.start, audio!.clips[0]!.end]).toEqual([0, main!.clips.at(-1)!.end]);
+
+    const locked = buildView(withMusic(true));
+    const refused = planDirectorCuts(locked, transcriptOf(locked), new Set(["r1"]), "x");
+    expect(refused.command).toBeNull();
+    expect(refused.blocked).toEqual([{ line: line("r1", 3, 4, "離題"), reason: SKIP_TEXT.overlap }]);
+  });
+
+  it("旁白講的句子：畫面和旁白的那一段一起剪掉，前後接起來；照片、靜音的片段一樣剪得動", () => {
+    const { doc } = phoneProject([10]);
+    const asset = asObjects(doc.assets)[0]!;
+    const photo: JsonObject = { ...doc, assets: [{ ...asset, kind: "image" }] };
+    const spoken = edit(photo, ...soundCommands(photo, "voice", 1, 8, { role: NARRATION_ROLE }));
+    const edited = withCaptions(spoken, [["k1", 1, 3, "第一句"], ["r1", 4, 5, "講錯了"], ["k2", 6, 9, "第二句"]]);
+    const view = buildView(edited);
+    let counter = 0;
+    const cut = planDirectorCuts(view, transcriptOf(view), new Set(["r1"]), "x", () => `n${++counter}`);
+    expect(cut.blocked).toEqual([]);
+    // 前後的停頓各留 0.25 秒：剪掉 3.25～5.75 秒。
+    expect(cut.removedRanges).toEqual([{ start: 3.25, end: 5.75 }]);
+    const after = buildView(applyEdit(edited, cut.command!).doc);
+    const sound = after.tracks.find((track) => track.id === "audio-main")!.clips;
+    expect(sound.map((clip) => [clip.id, clip.start, clip.end, clip.sourceStart].map((value) => (typeof value === "number" ? Number(value.toFixed(2)) : value)))).toEqual([
+      ["voice", 1, 3.27, 0], ["clip-n1", 3.27, 6.5, 4.77],
+    ]);
+    expect(captionsOf(applyEdit(edited, cut.command!).doc).map(([id]) => id)).toEqual(["k1", "k2"]);
   });
 
   it("有轉場的片段：照自動剪空白的做法拿掉轉場、剪、再放回去（離場轉場回到最後一小段）", () => {

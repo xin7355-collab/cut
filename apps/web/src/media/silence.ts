@@ -1,7 +1,7 @@
-import { asObjects, isObject, type ClipView, type JsonObject, type ProjectView, type TransitionView } from "@cut/project-adapter";
+import { asObjects, isObject, NARRATION_ROLE, type ClipView, type JsonObject, type ProjectView, type TransitionView } from "@cut/project-adapter";
 import type { CreativePatch, EditCommand, KeepRange } from "@cut/editor-core";
-import { graphicShiftCommands } from "./cutShift";
-import { isSilentTiming, mainVideoTrack } from "./plan";
+import { cutBatch, stepsAside, type Cut } from "./cutShift";
+import { isSilentTiming, mainVideoTrack, trackSounds } from "./plan";
 
 /**
  * 自動剪掉沒講話的空白：規則部分（Node 可測）。量聲音的部分在 silenceLevels.ts（要瀏覽器的解碼器）。
@@ -14,7 +14,7 @@ import { isSilentTiming, mainVideoTrack } from "./plan";
  * 剪的動作是 Editkin 的 smart_cut_clip（一個片段一個指令，包成一次可以復原的批次）。
  * 有轉場的片段：先拿掉轉場、剪、再把入場轉場放回第一小段、離場轉場放回最後一小段
  * （smart_cut_clip 會把轉場複製到每一小段，變成每一刀都有轉場，所以剪輯核心不讓有轉場的片段直接剪）。
- * 字卡不在 smart_cut_clip 的範圍裡：同一批最後補上它們的新時間（cutShift.ts）。
+ * 疊在上面的東西（旁白、音效、子母畫面、字卡）：同一批裡先讓開、剪完再照內容放回來（cutShift.ts）。
  */
 
 export interface SilenceSettings {
@@ -94,8 +94,9 @@ function runsOf(flags: Uint8Array, value: 0 | 1): Array<[number, number]> {
 /**
  * 一個片段每格的最大振幅（片段裡的第 0 格起）→ 要保留的範圍（片段裡的秒數，給 smart_cut_clip）。
  * 回傳 null：整段都安靜。這種多半是沒講話的空景，整段刪掉太武斷，交給使用者自己決定。
+ * spared：一定要留的範圍（片段裡的秒數）。
  */
-export function keepRangesOf(peaks: ArrayLike<number>, fps: number, settings: SilenceSettings, duration = peaks.length / fps): KeepRange[] | null {
+export function keepRangesOf(peaks: ArrayLike<number>, fps: number, settings: SilenceSettings, duration = peaks.length / fps, spared: readonly TimeRange[] = []): KeepRange[] | null {
   const count = peaks.length;
   const sound = new Uint8Array(count);
   for (let index = 0; index < count; index += 1) sound[index] = peaks[index]! >= settings.threshold ? 1 : 0;
@@ -107,6 +108,7 @@ export function keepRangesOf(peaks: ArrayLike<number>, fps: number, settings: Si
   const keep = new Uint8Array(count);
   for (const [from, to] of runsOf(sound, 1)) keep.fill(1, Math.max(0, from - margin), Math.min(count, to + margin));
   if (!keep.includes(1)) return null;
+  for (const range of spared) keep.fill(1, Math.max(0, Math.floor(range.start * fps + EPSILON)), Math.max(0, Math.ceil(range.end * fps - EPSILON)));
 
   const minCut = Math.max(1, Math.round(MIN_CUT_SECONDS * fps));
   for (const [from, to] of runsOf(keep, 0)) if (to - from < minCut) keep.fill(1, from, to);
@@ -124,7 +126,7 @@ export const SKIP_TEXT: Record<SkipReason, string> = {
   timed: "倒轉、定格或變速後靜音（沒有聲音可以判斷）",
   blocked: "在電腦上加了動畫等效果或軌道鎖定，手機不能剪",
   transitions: "轉場資料不完整，剪了沒辦法把轉場放回去（請在電腦上檢查轉場）",
-  overlap: "同一段時間還有背景音樂或其他片段（剪了會對不上）",
+  overlap: "同一段時間有鎖定的軌道，或電腦版做了動畫的片段（剪了會對不上）",
   missing: "影片還沒連結",
   undecodable: "這個瀏覽器解不開它的聲音",
   silent: "整段都很安靜（可能是沒講話的畫面），保留沒動",
@@ -136,27 +138,38 @@ export interface SilenceTarget {
   skip: SkipReason | null;
 }
 
-/** 主畫面軌上的片段，依時間排序，並先標出不能剪的。 */
-export function silenceTargets(view: ProjectView): SilenceTarget[] {
+export interface CutTarget {
+  clip: ClipView;
+  /** 手機剪不了的原因。 */
+  skip: "blocked" | "transitions" | "overlap" | null;
+}
+
+/** 主畫面軌上的片段，依時間排序，並標出手機剪不了的。不管有沒有聲音：照字幕剪、卡點，照片和靜音的片段一樣可以剪。 */
+export function cutTargets(view: ProjectView): CutTarget[] {
   const track = mainVideoTrack(view);
   if (!track) return [];
-  // 「整支都顯示」的浮水印剪完會自己對齊新的長度，不算。
-  const everything = view.tracks.flatMap((item) => item.clips).filter((clip) => !clip.whole);
+  // 和剪的片段同一段時間、又不能先讓開的東西：剪完會對不上，整段不剪。
+  const fixed = view.tracks.filter((item) => item !== track).flatMap((item) => item.clips).filter((clip) => !stepsAside(clip));
   return track.clips
     .filter((clip) => clip.duration > EPSILON)
     .sort((a, b) => a.start - b.start)
-    .map((clip): SilenceTarget => {
-      const asset = view.assetById.get(clip.assetId);
-      let skip: SkipReason | null = null;
-      if (!asset || asset.kind !== "video" || asset.isComposition) skip = "no-audio";
-      else if (track.muted || clip.hidden || clip.volume <= 0) skip = "muted";
-      else if (isSilentTiming(clip.timing)) skip = "timed";
-      else if (!clip.analysis.canRetime) skip = "blocked";
-      else if (![clip.transitionIn, clip.transitionOut].every(restorable)) skip = "transitions";
-      // 和 smart_cut_clip 同一條規則：任何軌道上有東西和它重疊（例如背景音樂）就不剪。
-      else if (everything.some((other) => other.id !== clip.id && other.start < clip.end - EPSILON && clip.start < other.end - EPSILON)) skip = "overlap";
+    .map((clip): CutTarget => {
+      const skip = !clip.analysis.canRetime ? "blocked"
+        : ![clip.transitionIn, clip.transitionOut].every(restorable) ? "transitions"
+          : fixed.some((other) => other.start < clip.end - EPSILON && clip.start < other.end - EPSILON) ? "overlap" : null;
       return { clip, skip };
     });
+}
+
+/** 自動剪空白的片段：要有聲音可以判斷。 */
+export function silenceTargets(view: ProjectView): SilenceTarget[] {
+  const muted = mainVideoTrack(view)?.muted;
+  return cutTargets(view).map(({ clip, skip }): SilenceTarget => {
+    const asset = view.assetById.get(clip.assetId);
+    if (!asset || asset.kind !== "video" || asset.isComposition) return { clip, skip: "no-audio" };
+    if (muted || clip.hidden || clip.volume <= 0) return { clip, skip: "muted" };
+    return { clip, skip: isSilentTiming(clip.timing) ? "timed" : skip };
+  });
 }
 
 export interface SilenceLevels {
@@ -191,7 +204,7 @@ function restorable(transition: TransitionView | null): boolean {
   return transition === null || (transition.presetId.trim().length > 0 && Number.isFinite(transition.duration) && transition.duration > 0);
 }
 
-function defaultId(): string {
+export function defaultId(): string {
   return globalThis.crypto.randomUUID();
 }
 
@@ -234,7 +247,9 @@ export function cutsOf(clip: ClipView, keepRanges: readonly KeepRange[]): TimeRa
 export function planSilenceCuts(view: ProjectView, targets: readonly SilenceTarget[], levels: SilenceLevels, settings: SilenceSettings, newId: () => string = defaultId): SilencePlan {
   const { fps, peaks } = levels;
   const cuts: ClipCut[] = [];
-  const commands: EditCommand[] = [];
+  const batch: Cut[] = [];
+  // 有旁白的地方要留著：影片本身沒聲音，但旁白正在講，剪掉就沒有畫面可以配。
+  const narration = trackSounds(view).filter((segment) => view.assetById.get(segment.assetId)?.role === NARRATION_ROLE);
   const skipped = new Map<SkipReason, number>();
   const skip = (reason: SkipReason) => skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
   for (const { clip, skip: reason } of targets) {
@@ -245,7 +260,8 @@ export function planSilenceCuts(view: ProjectView, targets: readonly SilenceTarg
     }
     const first = Math.round(clip.start * fps);
     const frames = Math.max(1, Math.round(clip.duration * fps));
-    const keepRanges = keepRangesOf(peaks.subarray(first, first + frames), fps, settings, clip.duration);
+    const spared = narration.map((segment) => ({ start: segment.start - clip.start, end: segment.end - clip.start }));
+    const keepRanges = keepRangesOf(peaks.subarray(first, first + frames), fps, settings, clip.duration, spared);
     if (!keepRanges) {
       skip("silent");
       continue;
@@ -254,9 +270,9 @@ export function planSilenceCuts(view: ProjectView, targets: readonly SilenceTarg
     if (!removedRanges.length) continue;
     const removed = removedRanges.reduce((sum, range) => sum + range.end - range.start, 0);
     cuts.push({ clipId: clip.id, keepRanges, removed, removedRanges });
-    commands.push(...cutCommands(clip, keepRanges, newId));
+    batch.push({ clip, removed: removedRanges, commands: cutCommands(clip, keepRanges, newId) });
   }
-  commands.push(...graphicShiftCommands(view, cuts.flatMap((cut) => cut.removedRanges)));
+  const commands = cutBatch(view, batch);
   const order: SkipReason[] = ["silent", "overlap", "transitions", "blocked", "muted", "timed", "no-audio", "missing", "undecodable"];
   return {
     cuts,

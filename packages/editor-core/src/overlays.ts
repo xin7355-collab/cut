@@ -3,11 +3,10 @@ import {
   withOwn, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import { EditError, type ClipOwnPatch, type GraphicInput, type GraphicPatch, type ProjectOwnPatch, type TrackInput } from "./commands";
-import { endOf, EPSILON, locate, mapIfChanged, replaceTrackClips, requireAllowed, requireTimeline } from "./support";
+import { setLoop } from "./music";
+import { EPSILON, locate, MAIN_TRACK, mainEnd, mainTrackOf, mapIfChanged, replaceTrackClips, requireAllowed, requireTimeline } from "./support";
 
 /** 疊在主畫面上的東西（字卡、貼圖、圖片、子母畫面的軌道），以及掌鏡自己的畫面設定。 */
-
-const MAIN = "video-main";
 
 /** 手機建立、修改字卡只用這些欄位：其他（逐字動畫、跟著主體跑、外觀素材包）是電腦版的，手機畫不出來。 */
 const GRAPHIC_KEYS: ReadonlySet<string> = new Set([
@@ -81,18 +80,26 @@ export function addTrack(doc: JsonObject, input: TrackInput): JsonObject {
   return { ...doc, tracks: [...(doc.tracks as JsonValue[]), { ...input }] };
 }
 
-const CLIP_OWN_KEYS: ReadonlySet<string> = new Set<keyof ClipOwnPatch>(["motion", "shape", "whole"]);
+const CLIP_OWN_KEYS: ReadonlySet<string> = new Set<keyof ClipOwnPatch>(["motion", "shape", "whole", "loop", "duck"]);
 
-/** 片段的畫面設定：慢慢推近、形狀、整支都顯示。變速存在同一個欄位，不會被動到。 */
+/** 片段自己的設定：畫面的（慢慢推近、形狀、整支都顯示）和聲音的（自動接到片尾、講話時影片變小聲）。變速存在同一個欄位，不會被動到。 */
 export function setClipOwn(doc: JsonObject, clipId: string, patch: ClipOwnPatch): JsonObject {
   const { trackIndex, track, clip, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canMove);
   const unknown = Object.keys(patch).find((key) => !CLIP_OWN_KEYS.has(key));
   if (unknown) throw new EditError(`不認識的畫面設定：${unknown}`, "BAD_DATA");
-  if (track.kind !== "video") throw new EditError("只有畫面可以這樣設定，聲音不行。", "BLOCKED", "track-kind");
+  if (patch.loop !== undefined) {
+    if (Object.keys(patch).length > 1) throw new EditError("音樂自動接到片尾要單獨設定", "BAD_DATA");
+    const problem = clipOwnProblem(withOwn(clip, { loop: patch.loop === null ? null : { song: patch.loop, part: 1 } }));
+    if (problem) throw new EditError(problem, "OUT_OF_RANGE");
+    return setLoop(doc, trackIndex, clip, patch.loop);
+  }
+  const { duck, ...picture } = patch;
+  if (Object.keys(picture).length && track.kind !== "video") throw new EditError("只有畫面可以這樣設定，聲音不行。", "BLOCKED", "track-kind");
+  if (duck !== undefined && track.kind !== "audio") throw new EditError("只有聲音軌上的聲音（旁白）可以讓影片變小聲。", "BLOCKED", "track-kind");
   const animated = analysis.blockers.find((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
   if (patch.motion && animated) throw new EditError("這段有電腦版的動畫，畫面已經會跟著動：請在電腦上用 Editkin 調。", "BLOCKED", animated.code);
-  if ((patch.shape || patch.whole) && track.id === MAIN) throw new EditError("這個設定只給疊在上面的畫面用，主畫面不行。", "BLOCKED", "main-track");
+  if ((patch.shape || patch.whole) && track.id === MAIN_TRACK) throw new EditError("這個設定只給疊在上面的畫面用，主畫面不行。", "BLOCKED", "main-track");
   const asset = asObjects(doc.assets).find((item) => item.id === clip.assetId);
   if (patch.whole && asset?.kind !== "image") throw new EditError("只有圖片可以整支都顯示；影片播完就沒有了。", "BLOCKED", "not-still");
   const updated = withOwn(clip, patch as unknown as Record<string, JsonValue | undefined>);
@@ -125,9 +132,7 @@ export function releaseWhole(doc: JsonObject, clipId: string): JsonObject {
  */
 export function settleWhole(doc: JsonObject): JsonObject {
   if (!isFiniteNumber(doc.fps) || doc.fps <= 0) return doc;
-  const tracks = asObjects(doc.tracks);
-  const main = tracks.find((track) => track.kind === "video" && track.id === MAIN) ?? tracks.find((track) => track.kind === "video");
-  const end = Math.max(0, ...asObjects(main?.clips).map(endOf));
+  const end = mainEnd(doc);
   if (end <= 0) return doc;
   const length = alignTime(end, doc.fps);
   const stretch = (item: JsonObject): JsonObject => {
@@ -137,7 +142,8 @@ export function settleWhole(doc: JsonObject): JsonObject {
 
   let next = doc;
   const needed = new Map<JsonValue, number>();
-  tracks.forEach((track, index) => {
+  const main = mainTrackOf(doc);
+  asObjects(doc.tracks).forEach((track, index) => {
     if (track === main) return;
     const original = asObjects(track.clips);
     const clips = mapIfChanged(original, stretch);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignedReader, masterReader, measureProgram, mixReader, premixReader, sanitizeInPlace, type AudioReader, type DelayedProcessor } from "./audioChain";
+import { alignedReader, masterReader, measureProgram, mixReader, premixReader, sanitizeInPlace, sumReader, type AudioReader, type DelayedProcessor } from "./audioChain";
 import { Ducker, EDITKIN_LOUDNESS, GainCurve, levelingGains, LoudnessMeter, programLoudness, truePeak, TruePeakLimiter } from "./mastering";
 
 const RATE = 48_000;
@@ -69,6 +69,18 @@ function loudness(channels: Float32Array[]): number {
   meter.push(channels);
   return programLoudness(meter.energies());
 }
+
+describe("sumReader（人聲＋音效）", () => {
+  it("兩路相加；少一路就是另一路，都沒有是 null；單聲道的那路兩邊都加", async () => {
+    const voice = () => arrayReader([new Float32Array(4).fill(0.25), new Float32Array(4).fill(0.5)]);
+    const effect = () => arrayReader([new Float32Array(2).fill(0.125)]);
+    expect((await sumReader(voice(), effect())!.read(4)).map((channel) => [...channel])).toEqual([[0.375, 0.375, 0.25, 0.25], [0.625, 0.625, 0.5, 0.5]]);
+    const only = voice();
+    expect(sumReader(only, null)).toBe(only);
+    expect(sumReader(null, only)).toBe(only);
+    expect(sumReader(null, null)).toBeNull();
+  });
+});
 
 describe("mixReader", () => {
   it("依序向混音器要下一段；非數字歸零（不讓一個壞樣本弄壞後面有狀態的處理）", async () => {

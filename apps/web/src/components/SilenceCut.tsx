@@ -8,6 +8,7 @@ import {
   type SilenceLevels, type SilenceSettings, type TimeRange,
 } from "../media/silence";
 import { SilenceError, measureSilenceLevels } from "../media/silenceLevels";
+import { formatLength } from "../lib/format";
 import { toast } from "../lib/toast";
 import { startStep } from "../lib/stepGuard";
 import { holdScreen } from "../lib/wakeLock";
@@ -20,10 +21,6 @@ type Status =
   /** doc：量的時候的專案。之後又改過，量到的位置就對不上了，要重新量。 */
   | { kind: "done"; levels: SilenceLevels; doc: JsonObject }
   | { kind: "error"; message: string };
-
-function seconds(value: number): string {
-  return value >= 60 ? `${Math.floor(value / 60)} 分 ${Math.round(value % 60)} 秒` : `${value.toFixed(1)} 秒`;
-}
 
 /**
  * 自動剪掉沒講話的空白。量聲音（慢）只做一次；改設定時立刻重算，時間軸上用紅色標出會剪掉的地方，
@@ -99,7 +96,7 @@ export function SilenceCut({ controller, view, onPreview }: { controller: Sessio
     // 失敗時 controller 會顯示原因（例如這份專案的字幕只能檢視）；畫面保留，讓使用者看完再決定。
     if (!controller.edit(punch ? withPunchIn(doc, view, plan.command) : plan.command)) return;
     setStatus({ kind: "idle" });
-    toast(`已剪掉 ${plan.gaps} 段空白，共 ${seconds(plan.removed)}。不滿意可以按上方的「復原」。`, "success");
+    toast(`已剪掉 ${plan.gaps} 段空白，共 ${formatLength(plan.removed)}。不滿意可以按上方的「復原」。`, "success");
   };
 
   const running = status.kind === "running";
@@ -127,7 +124,7 @@ export function SilenceCut({ controller, view, onPreview }: { controller: Sessio
         <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="silence-result">
           {plan.cuts.length ? (
             <p className="text-slate-100">
-              找到 {plan.gaps} 段空白，共 {seconds(plan.removed)}（時間軸上紅色的地方）。影片約 {seconds(view.duration)} → {seconds(Math.max(0, view.duration - plan.removed))}。
+              找到 {plan.gaps} 段空白，共 {formatLength(plan.removed)}（時間軸上紅色的地方）。影片約 {formatLength(view.duration)} → {formatLength(Math.max(0, view.duration - plan.removed))}。
             </p>
           ) : (
             <p className="text-slate-100">沒有找到夠長的空白。如果明明有停頓，把「多小聲算沒講話」改成「有點吵也算」試試。</p>
@@ -153,7 +150,8 @@ export function SilenceCut({ controller, view, onPreview }: { controller: Sessio
       <Help summary="怎麼判斷哪裡沒講話？">
         <p>每 1/{view.fps} 秒看一次聲音最大有多大，比「多小聲算沒講話」的標準小就算安靜；不到 {MIN_SOUND_SECONDS} 秒的聲音（碰到手機、咔嗒聲）不算講話。</p>
         <p>講話前後會多留一點（「講話前後保留」），字的開頭和尾音才不會被吃掉；扣掉保留的部分後不到 {MIN_CUT_SECONDS} 秒的停頓不剪，畫面才不會一直跳。</p>
-        <p>整段都很安靜的片段（例如沒講話的風景）不會整段刪掉；疊了背景音樂、子母畫面的片段也不剪，不然剪完會對不上：先剪空白再加音樂、子母畫面。</p>
+        <p>整段都很安靜的片段（例如沒講話的風景）不會整段刪掉；你錄了旁白的地方也不剪。</p>
+        <p>音效、子母畫面、字卡會跟著它原本對到的畫面一起往前移；自動接到片尾的背景音樂剪完還是剛好到片尾。</p>
         <p>聲音只在這支手機上處理、不會上傳。需要 iOS 26 以上的 Safari（網頁要能處理聲音）。</p>
       </Help>
     </Section>

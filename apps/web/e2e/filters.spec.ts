@@ -127,7 +127,6 @@ test("濾鏡：照片也能套（整段只算一次），預覽與輸出一樣�
   await page.getByTestId("video-input").setInputFiles([tan]);
   await expect(clipButtons(page)).toHaveCount(1);
   const panel = page.getByTestId("add-media");
-  await panel.getByText("加入影片、照片、背景音樂").click();
   await panel.getByLabel("每張照片顯示").selectOption("2");
   await panel.getByTestId("add-photo-input").setInputFiles(photos);
   await expect(clipButtons(page)).toHaveCount(3);

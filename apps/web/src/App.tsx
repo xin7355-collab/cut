@@ -9,6 +9,7 @@ import { TimelineTab, type ProjectTool } from "./components/TimelineTab";
 import { CaptionsTab } from "./components/CaptionsTab";
 import { ExportTab } from "./components/ExportTab";
 import { Button, Icon } from "./components/ui";
+import { useBundledSounds } from "./media/bundledSounds";
 import { restoreMediaCopies, scheduleMediaCopiesCleanup } from "./media/mediaCopies";
 
 type Tab = "project" | "timeline" | "captions" | "export";
@@ -55,6 +56,8 @@ function Editor() {
       toast(`讀不回存在手機裡的影片（${error instanceof Error ? error.message : String(error)}）：請重新選一次影片。`, "error");
     });
   }, [sessionKey]);
+
+  useBundledSounds(sessionKey, view);
 
   // 收拾上次寫到一半（網頁被關掉）或已經沒有專案在用的影片副本。
   useEffect(() => scheduleMediaCopiesCleanup(), []);

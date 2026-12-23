@@ -152,3 +152,12 @@ registerRoute(
   }),
   "GET",
 );
+// 內建音效：一個幾十 KB，用到才下載，之後沒網路也能用。檔名沒有內容雜湊：同一個檔名的內容永遠不改（要換聲音就用新的檔名）。
+registerRoute(
+  /\/sounds\/[^/]+\.mp3$/,
+  new CacheFirst({
+    cacheName: "bundled-sounds",
+    plugins: [new ExpirationPlugin({ maxEntries: 120, purgeOnQuotaError: true }), new CacheableResponsePlugin({ statuses: [200] })],
+  }),
+  "GET",
+);

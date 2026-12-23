@@ -5,14 +5,14 @@ import type { AudioSegment } from "./plan";
 import { addEnergy, toLevels, voiceChunks, voiceOf } from "./voiceMeter";
 
 const segment = (assetId: string, start: number, end: number, sourceStart: number, more: Partial<AudioSegment> = {}): AudioSegment => ({
-  clipId: `clip-${assetId}-${start}`, assetId, start, end, sourceStart, volume: 1, music: false, ...more,
+  clipId: `clip-${assetId}-${start}`, assetId, start, end, sourceStart, volume: 1, role: "voice", ...more,
 });
 const caption = (start: number, end: number) => ({ start, end, duration: end - start, text: "字" }) as CaptionView;
 const listed = (map: Map<string, Set<number>>) => Object.fromEntries([...map].map(([id, chunks]) => [id, [...chunks].sort((a, b) => a - b)]));
 
 describe("要量哪幾塊", () => {
   it("只量字幕底下的素材，一塊 10 秒；背景音樂不算", () => {
-    const segments = [segment("a", 0, 60, 100), segment("song", 0, 60, 0, { music: true })];
+    const segments = [segment("a", 0, 60, 100), segment("song", 0, 60, 0, { role: "music" })];
     expect(listed(voiceChunks(segments, [caption(2, 5), caption(25, 31)]))).toEqual({ a: [10, 12, 13] });
     expect(listed(voiceChunks(segments, []))).toEqual({});
   });

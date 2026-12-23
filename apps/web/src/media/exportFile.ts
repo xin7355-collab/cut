@@ -154,7 +154,11 @@ export function audibleSegments(plan: RenderPlan, opened: ReadonlyMap<string, Op
     const names = [...new Set(withSound.filter((segment) => !opened.get(segment.assetId)?.audioSink).map((segment) => opened.get(segment.assetId)!.name))];
     notes.push(`${names.join("、")} 的聲音格式這個瀏覽器解不開，那幾段會沒有聲音。`);
   }
-  if (plan.missingAudio.length) notes.push(`沒連結的聲音素材不會出現在輸出的檔案裡：${plan.missingAudio.map((asset) => asset.name).join("、")}。`);
+  const names = (assets: RenderPlan["missingAudio"]) => assets.map((asset) => asset.name).join("、");
+  const unlinked = plan.missingAudio.filter((asset) => !asset.bundled);
+  const undownloaded = plan.missingAudio.filter((asset) => asset.bundled);
+  if (unlinked.length) notes.push(`沒連結的聲音素材不會出現在輸出的檔案裡：${names(unlinked)}。`);
+  if (undownloaded.length) notes.push(`內建的聲音還沒下載好，輸出的檔案裡沒有：${names(undownloaded)}。連上網路、等幾秒再輸出一次。`);
   return { segments, hasSound: withSound.length > 0 };
 }
 

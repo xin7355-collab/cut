@@ -32,7 +32,6 @@ test("換順序、複製、插在播放頭：清單和片段面板都能換；�
   await seekSeconds(page, 4);
   await openProjectTool(page, "加入");
   const add = page.getByTestId("add-media");
-  await add.locator("summary").first().click();
   await add.getByLabel("影片、照片加在哪裡").selectOption("playhead");
   await add.getByTestId("add-photo-input").setInputFiles([makePhoto(media.dir, "middle.jpg", "yellow", 640, 360)]);
   await expect(page.getByText("已加入 1 張照片，插在 0:04.0，後面的往後移。")).toBeVisible();
@@ -61,7 +60,6 @@ test("依拍攝時間排序：影片讀檔案裡的時間、照片讀 EXIF；沒
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles(videos);
   await expect(clipButtons(page)).toHaveCount(3);
-  await page.getByTestId("add-media").locator("summary").first().click();
   await page.getByTestId("add-photo-input").setInputFiles([stampPhoto(makePhoto(media.dir, "day2.jpg", "yellow", 320, 180), "2026:12:02 10:00:00")]);
   await expect.poll(() => names(page)).toEqual(["day3.mp4", "forwarded.mp4", "day1.mp4", "day2.jpg"]);
 

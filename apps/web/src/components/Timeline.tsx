@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatClock, type ClipView, type GraphicView, type ProjectView, type TrackView } from "@cut/project-adapter";
 import { lanesOf } from "../lib/lanes";
-import { mainVideoTrack, overlayTracks } from "../media/plan";
+import type { TimelineBeat } from "../media/beatCuts";
+import { mainVideoTrack } from "../media/plan";
 import type { TimeRange } from "../media/silence";
 import { titleNoun } from "../media/titleStyles";
 import { isSelected, type Selection } from "../state/selection";
@@ -9,6 +10,8 @@ import { speedBadge } from "./SpeedPicker";
 
 const RULER_HEIGHT = 22;
 const ROW_HEIGHT = 48;
+/** 聲音軌矮一點：配樂、音效、旁白都加的話有好幾條，照畫面那麼高會把工具擠出畫面。 */
+const SOUND_ROW_HEIGHT = 32;
 const CAPTION_ROW_HEIGHT = 40;
 const TITLE_LANE_HEIGHT = 32;
 /** 字卡最多排幾列：再多時間軸會把下面的工具擠出畫面。 */
@@ -18,14 +21,16 @@ function rulerStep(pps: number): number {
   return [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((step) => step * pps >= 64) ?? 1200;
 }
 
-/** 有東西的軌道才佔一列：刪光了的疊加軌、空的字幕軌不顯示。 */
+/** 有東西的軌道才佔一列（音樂、音效刪光了就收起來）；主畫面軌一定留著。 */
 function visibleTracks(view: ProjectView): TrackView[] {
-  const overlays = new Set(overlayTracks(view));
-  return view.tracks.filter((track) => track.clips.length > 0 || (track.kind !== "caption" && !overlays.has(track)));
+  const main = mainVideoTrack(view);
+  return view.tracks.filter((track) => track.clips.length > 0 || track === main);
 }
 
+const rowHeight = (track: TrackView) => (track.kind === "audio" ? SOUND_ROW_HEIGHT : ROW_HEIGHT);
+
 /** 時間軸：左右滑就是移動播放頭；點片段、字卡選起來，點字幕去改字。 */
-export function Timeline({ view, pps, playhead, setPlayhead, selection, onSelectClip, onSelectTitle, openCaption, cutPreview }: {
+export function Timeline({ view, pps, playhead, setPlayhead, selection, onSelectClip, onSelectTitle, openCaption, cutPreview, beats }: {
   view: ProjectView;
   /** 一秒幾個像素。 */
   pps: number;
@@ -36,6 +41,8 @@ export function Timeline({ view, pps, playhead, setPlayhead, selection, onSelect
   onSelectTitle: (title: GraphicView) => void;
   openCaption: (id: string) => void;
   cutPreview: readonly TimeRange[];
+  /** 找到的音樂拍子（卡點）：標在時間尺上，自己剪的時候也看得到拍子在哪。 */
+  beats: readonly TimelineBeat[] | null;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -102,7 +109,11 @@ export function Timeline({ view, pps, playhead, setPlayhead, selection, onSelect
   const content = Math.max(view.duration, 0.5) * pps;
   const step = rulerStep(pps);
   const ticks = Array.from({ length: Math.floor(view.duration / step) + 1 }, (_, index) => index * step);
-  const captionTop = RULER_HEIGHT + tracks.length * ROW_HEIGHT;
+  /** 每一列從哪裡開始；最後一個是字幕列。 */
+  const tops = tracks.reduce((list, track) => [...list, list.at(-1)! + rowHeight(track)], [RULER_HEIGHT]);
+  const captionTop = tops.at(-1)!;
+  // 自動接到片尾的音樂有好幾段，其實是同一首：選了就整首一起亮。
+  const song = selection?.kind === "clip" ? tracks.flatMap((track) => track.clips).find((clip) => clip.id === selection.id)?.loop?.song : undefined;
 
   return (
     // isolate：裡面的 z-10、z-20 只在時間軸裡比高低，才不會蓋到捲動時停在上面的預覽和頁首。
@@ -136,11 +147,12 @@ export function Timeline({ view, pps, playhead, setPlayhead, selection, onSelect
               {ticks.map((tick) => (
                 <span key={tick} className="absolute top-0 h-full border-l border-slate-700 pl-1 text-[10px] text-slate-400" style={{ left: tick * pps }}>{formatClock(tick)}</span>
               ))}
+              {beats?.length ? <BeatMarks beats={beats} pps={pps} width={content} /> : null}
             </div>
             {tracks.map((track) => (
-              <div key={track.id} className="relative border-b border-slate-800/70" style={{ height: ROW_HEIGHT }}>
+              <div key={track.id} className="relative border-b border-slate-800/70" style={{ height: rowHeight(track) }}>
                 {track.clips.map((clip) => (
-                  <ClipBlock key={clip.id} clip={clip} pps={pps} kind={track.kind} photo={view.assetById.get(clip.assetId)?.kind === "image"} locked={track.locked} name={view.assetById.get(clip.assetId)?.name ?? clip.assetId} selected={isSelected(selection, "clip", clip.id)} onSelect={() => onSelectClip(clip, track)} />
+                  <ClipBlock key={clip.id} clip={clip} pps={pps} kind={track.kind} photo={view.assetById.get(clip.assetId)?.kind === "image"} locked={track.locked} name={view.assetById.get(clip.assetId)?.name ?? clip.assetId} selected={isSelected(selection, "clip", clip.id) || (song !== undefined && clip.loop?.song === song)} onSelect={() => onSelectClip(clip, track)} />
                 ))}
                 {/* 斜線紅底：不只靠顏色分辨（色弱也看得出來）；不擋手指，照樣點得到底下的片段。 */}
                 {track.id === mainId ? cutPreview.map((range, index) => (
@@ -179,7 +191,7 @@ export function Timeline({ view, pps, playhead, setPlayhead, selection, onSelect
       </div>
       <div className="pointer-events-none absolute left-1 top-0">
         {tracks.map((track, index) => (
-          <RowLabel key={track.id} top={RULER_HEIGHT + index * ROW_HEIGHT}>{track.kind === "audio" ? "♪" : "▶"} {track.name}{track.locked ? " 🔒" : ""}</RowLabel>
+          <RowLabel key={track.id} top={tops[index]!}>{track.kind === "audio" ? "♪" : "▶"} {track.name}{track.locked ? " 🔒" : ""}</RowLabel>
         ))}
         <RowLabel top={captionTop}>字幕</RowLabel>
         {laneCount ? <RowLabel top={captionTop + CAPTION_ROW_HEIGHT}>字卡</RowLabel> : null}
@@ -188,6 +200,22 @@ export function Timeline({ view, pps, playhead, setPlayhead, selection, onSelect
     </div>
   );
 }
+
+/** 標記至少要隔這麼多像素，再擠就糊成一片。 */
+const MIN_MARK_GAP = 5;
+
+/** 拍子：小節的第一拍長一點。縮小時只畫小節、每四小節。一首歌好幾百拍，畫成一條路徑才不會讓時間軸變慢。 */
+const BeatMarks = memo(function BeatMarks({ beats, pps, width }: { beats: readonly TimelineBeat[]; pps: number; width: number }) {
+  const gap = ((beats.at(-1)!.time - beats[0]!.time) / Math.max(1, beats.length - 1)) * pps;
+  const every = [1, 4, 16].find((step) => step * gap >= MIN_MARK_GAP);
+  if (!every) return null;
+  const path = beats.filter((beat) => beat.order % every === 0).map((beat) => `M${(beat.time * pps).toFixed(1)} ${RULER_HEIGHT}v${beat.order % 4 === 0 ? -10 : -5}`).join("");
+  return (
+    <svg className="pointer-events-none absolute inset-0 text-amber-300" width={width} height={RULER_HEIGHT} data-testid="beat-marks" aria-hidden>
+      <path d={path} stroke="currentColor" strokeWidth={1.5} />
+    </svg>
+  );
+});
 
 function RowLabel({ top, children }: { top: number; children: ReactNode }) {
   return <span className="absolute whitespace-nowrap rounded bg-slate-950/80 px-1 text-[10px] text-slate-300" style={{ top: top + 2 }}>{children}</span>;
@@ -211,7 +239,7 @@ function ClipBlock({ clip, pps, kind, photo, locked, name, selected, onSelect }:
       {clip.transitionIn ? <span className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-amber-300/90 to-transparent" /> : null}
       {clip.transitionOut ? <span className="absolute inset-y-0 right-0 w-1.5 bg-gradient-to-l from-amber-300/90 to-transparent" /> : null}
       {clip.duration * pps > 30 ? <span className="block truncate pt-0.5">{photo ? "🖼 " : ""}{name}</span> : null}
-      {clip.duration * pps > 60 ? <span className="block truncate opacity-80">{formatClock(clip.duration)}{speed ? `・${speed}` : ""}</span> : null}
+      {clip.duration * pps > 60 && kind !== "audio" ? <span className="block truncate opacity-80">{formatClock(clip.duration)}{speed ? `・${speed}` : ""}</span> : null}
     </button>
   );
 }

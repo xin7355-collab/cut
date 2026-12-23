@@ -3,7 +3,7 @@ import { formatClock, type ProjectView } from "@cut/project-adapter";
 import type { EditCommand } from "@cut/editor-core";
 import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
-import { buildRenderPlan, mainTrackSpeech } from "../media/plan";
+import { buildRenderPlan, speechOf } from "../media/plan";
 import {
   ASR_MODELS, MAX_SPEECH_SECONDS, SPEECH_LANGUAGES, STAGE_NAMES, approxDownload, chunksToCaptions, formatMB, realTimeFactor, recoveryAfterCrash, speechReport,
   type AsrDevice, type AsrDeviceChoice, type AsrModelId, type CaptionDraft, type Recovery, type SpeechLanguage, type SpeechMetrics, type SpeechStage,
@@ -120,11 +120,12 @@ export function AutoCaptions({ controller, view, onBusy, onShowLines }: {
   const media = useMedia(session.key);
   const doc = session.history.present;
   const plan = useMemo(() => buildRenderPlan(doc, view, new Set(media.keys())), [doc, view, media]);
-  const mainOnly = useMemo(() => mainTrackSpeech(plan, view), [plan, view]);
-  // 聲音軌（背景音樂、旁白）預設不辨識；有旁白的專案自己勾。只在這次打開時記得，不存：下一部片多半是別的情況。
-  const [withAudioTracks, setWithAudioTracks] = useState(false);
-  const audioTrackSegments = plan.audio.length - mainOnly.audio.length;
-  const speech = withAudioTracks ? plan : mainOnly;
+  const mainOnly = useMemo(() => speechOf(plan, view, false), [plan, view]);
+  const { extra } = mainOnly;
+  // 旁白預設就聽；其他聲音（多半是背景音樂）預設不聽，要自己勾。只在這次打開時記得，不存：下一部片多半是別的情況。
+  const [chosenExtra, setChosenExtra] = useState<boolean | null>(null);
+  const withExtra = chosenExtra ?? extra?.kind === "narration";
+  const speech = useMemo(() => (withExtra ? speechOf(plan, view, true) : mainOnly), [withExtra, mainOnly, plan, view]);
   const [initial] = useState(startup);
   const [model, setModel] = useState<AsrModelId>(initial.settings.model);
   const [language, setLanguage] = useState<SpeechLanguage>(initial.settings.language);
@@ -182,7 +183,7 @@ export function AutoCaptions({ controller, view, onBusy, onShowLines }: {
   const linked = speech.audio.some((segment) => media.has(segment.assetId));
   const tooLong = plan.duration > MAX_SPEECH_SECONDS;
   const blocker = !speech.audio.length
-    ? (audioTrackSegments ? "影片本身沒有會出聲的片段。要辨識聲音軌上的旁白，請勾選「也辨識聲音軌」。" : "時間軸上沒有會出聲的片段。")
+    ? (extra ? `影片本身沒有會出聲的片段。要辨識聲音軌上的旁白，請勾選「也辨識${extra.kind === "narration" ? "旁白" : "聲音軌"}」。` : "時間軸上沒有會出聲的片段。")
     : !linked ? "請先到「專案」選擇手機裡的影片（要用影片的聲音辨識）。"
     : tooLong ? `實驗版一次最多辨識 ${MAX_SPEECH_SECONDS / 60} 分鐘，這部片約 ${Math.round(plan.duration / 60)} 分鐘。`
     : null;
@@ -316,12 +317,14 @@ export function AutoCaptions({ controller, view, onBusy, onShowLines }: {
             </select>
           </label>
         </div>
-        {audioTrackSegments ? (
+        {extra ? (
           <label className="flex min-h-11 items-start gap-3 py-1">
-            <input type="checkbox" checked={withAudioTracks} disabled={running} onChange={(event) => setWithAudioTracks(event.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400" />
+            <input type="checkbox" checked={withExtra} disabled={running} onChange={(event) => setChosenExtra(event.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400" />
             <span>
-              也辨識聲音軌（{audioTrackSegments} 段）
-              <span className="block text-xs text-slate-400">聲音軌放的是旁白才勾。背景音樂會讓字幕亂掉，預設只聽影片本身的聲音。</span>
+              {extra.kind === "narration" ? "也辨識旁白" : "也辨識聲音軌"}（{extra.count} 段）
+              <span className="block text-xs text-slate-400">
+                {extra.kind === "narration" ? "在這裡錄的旁白，預設和影片一起辨識。" : "聲音軌放的是旁白才勾。背景音樂會讓字幕亂掉，預設只聽影片本身的聲音。"}
+              </span>
             </span>
           </label>
         ) : null}

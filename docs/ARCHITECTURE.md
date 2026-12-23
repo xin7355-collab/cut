@@ -51,12 +51,11 @@
 9. 「時間軸」→「自動剪掉沒講話的空白」（0.5.0）：
    - 用同一套混音量主畫面軌每一格的最大音量（1 秒一段），找出夠長的安靜段落；
    - 先在時間軸上用紅色標出來，改設定立刻重算；確認後用 Editkin 的 `smart_cut_clip` 一次剪（一筆可以復原）。
-10. 「時間軸」→「加入影片、照片、背景音樂」（0.6.0）：
+10. 「時間軸」→「加入」影片、照片（0.6.0；背景音樂 0.16.0 移到「聲音」，見第 20 項）：
    - 影片、照片照選的順序接在主畫面軌最後面，或插在播放頭（0.13.0：切開那一段、`insert_gap` 空出位置、放進去，同一筆復原）；
-     背景音樂放在聲音軌，從開頭或播放頭放到影片結尾；
    - 用 Editkin 的 `import_asset`＋`add_clip`，一次加入算一筆（可以復原）；檔案和建立專案時一樣存一份副本；
    - 照片只讀尺寸；輸出時每段只畫一次到輸出尺寸的畫布（等比、黑邊），換段馬上釋放；
-   - 預覽：照片用 `<img>`；背景音樂用另一個 `<audio>` 跟著播放頭走，音量經 Web Audio（iOS 不能用 JavaScript 設 `volume`）。
+   - 預覽：照片用 `<img>`。
 11. 「時間軸」→ 選一段 →「轉場」（0.7.0，0.12.0 加到 19 種）：
    - 一次改兩邊（這段的 `transitionOut`＋下一段的 `transitionIn`，Editkin 的 `set_clip_creative`），0.2～1 秒；可以一次套到所有接點；
    - 和 Editkin 0.15 一樣，轉場在各自片段的時間裡（不重疊），總長度不變。推、擦除、溶解這類「前後兩段同時出現」的，
@@ -90,7 +89,7 @@
      `timelineStart`、`duration` 照 Editkin 的意思存（時間軸上的位置與長度），所以原本的剪輯規則都不用改；
    - 「輸出的第幾秒 → 素材的第幾秒」只在 `project-adapter/timing.ts` 算一次，畫面、聲音、字幕、剪空白都用它；
    - 聲音：維持音高（`timeStretch.ts`，WSOLA）、跟著變快變慢、靜音三選一；倒轉和定格沒有聲音。
-17. 整支影片的操作（0.13.0；沒選片段時，時間軸下面分「加入／順序／整支／自動」四組）：
+17. 整支影片的操作（0.13.0；沒選片段時，時間軸下面分成幾組，一次看一組）：
    - 換順序：`reorder_clips` 重排主畫面軌、補滿空隙，字幕和圖卡跟著自己那一段走；聲音軌不動（配樂是整支片的）。
      拍攝時間（`takenAt.ts`）：影片讀檔頭、照片讀 EXIF，沒有就說沒有，不拿檔案的修改時間充數（重新整理後用的副本，修改時間是存的那一刻）；
    - 一大一小（`punch.ts`）：自動剪空白、AI 剪輯導演剪開的接點，後一段放大 1.15 倍，和剪是同一筆；只動這次剪到的接點；
@@ -111,6 +110,16 @@
    - AI 翻譯：一段最多 40 句、900 字，一段一段送到使用者自己的 AI 服務，每一句都要有翻譯，少一句整段不收；
      某一段失敗時其他段照樣加上、說是哪一段，再按一次只翻剩下的；
    - 預覽、封面、輸出用同一支 `captionPainter.ts` 畫。
+20. 「時間軸」→「聲音」（0.16.0：背景音樂、卡點、音效、錄旁白）：
+   - 背景音樂比影片短就從頭再放、一路接到片尾（`cut.loop`，`editor-core/music.ts`）：第一段是使用者放的，後面幾段每次修改後重新鋪，
+     所以影片剪短、加長、換順序都不用自己調；接的地方重疊、交叉淡化。同一個時間加第二首就是換掉；
+   - 音效 49 個放在 `public/sounds/`（CC0），用到才下載、下載過就留在手機（`sw.ts`），專案檔只記代號；
+     可以一次放在每個轉場、每張字卡出現的地方，對齊的是「打在點上」那一刻（`sounds.ts` 的 `hit`），不是檔案開頭；
+   - 錄旁白：倒數的最後一秒就開始錄，邊錄邊記「錄到幾秒、畫面播到幾秒」，停了之後用中間值對齊（`narration.ts`）；
+     錄好的檔案換一個外殼（不重新壓縮）才讀得出長度、跳得到中間（`recordingFile.ts`）；講話時影片原聲變小（`cut.duck`）；
+   - 卡點：找出音樂的拍子（`beats.ts`），把片段剪短到拍子上（`beatCuts.ts`），音樂不動。拍子標在時間尺上；
+   - 自動剪（剪空白、AI 剪輯導演、卡點）後，音效、旁白、子母畫面跟著它對到的畫面移動；AI 剪輯導演剪掉一句話時，旁白也剪在同一個地方（`cutShift.ts`）；
+   - 預覽（`previewSounds.ts`）：3 個 `<audio>` 輪流放音樂和旁白，音效用 Web Audio 排時間；音量都經 Web Audio（iOS 不能用 JavaScript 設 `volume`）。
 
 ### 畫面怎麼畫（0.12.0 起預覽與輸出共用）
 
@@ -154,7 +163,7 @@
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
 | `packages/director-protocol` | AI 功能（剪輯導演 `plan.ts`、字幕翻譯 `translate.ts`）手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
 | `services/ai-proxy` | AI 服務（Cloudflare Worker）：金鑰只在這裡；Origin 與通關密語檢查、每天／每月次數（Durable Object）、用 ai-model-router 選模型（[README](../services/ai-proxy/README.md)） |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，兩個 AI 功能共用）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片（addMedia 規則、image 把照片畫成輸出尺寸）、聲音（addMusic 背景音樂、sounds 內建音效清單、bundledSounds 下載、addSound 放音效、narration 旁白對時間、recorder 錄音、recordingFile 整理錄音檔、beats 找拍子、beatMeter 解碼量拍子、beatCuts 算剪哪裡、audioOut 出聲設定、previewSounds 預覽）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，兩個 AI 功能共用）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |

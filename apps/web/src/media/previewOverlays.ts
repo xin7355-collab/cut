@@ -9,7 +9,7 @@ import { mediaUrl, type LinkedMedia } from "./library";
 import { guardPlayback } from "./mediaServer";
 import { isStepped, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
-import { setPlaybackSpeed } from "./previewMusic";
+import { setPlaybackSpeed } from "./previewSounds";
 import { elementSource, PREVIEW_PIXELS, previewPixels } from "./previewStage";
 import { Stage, stillZoom, type FrameSource, type StageProject } from "./stage";
 import { TitlePainter } from "./titles";

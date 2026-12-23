@@ -24,11 +24,11 @@ const measured = new WeakMap<File, Measured>();
 
 type Media = ReadonlyMap<string, LinkedMedia>;
 
-/** 字幕底下用到素材的哪幾塊（素材 id → 第幾個 10 秒）。背景音樂不算：量它會把旋律當成人聲。 */
+/** 字幕底下用到素材的哪幾塊（素材 id → 第幾個 10 秒）。背景音樂、音效不算：量它們會把旋律當成人聲。 */
 export function voiceChunks(segments: readonly AudioSegment[], captions: readonly CaptionView[]): Map<string, Set<number>> {
   const needed = new Map<string, Set<number>>();
   for (const segment of segments) {
-    if (segment.music) continue;
+    if (segment.role !== "voice") continue;
     for (const caption of captions) {
       const from = Math.max(segment.start, caption.start);
       const to = Math.min(segment.end, caption.end);
@@ -134,7 +134,7 @@ export function toLevels(energy: Float64Array, counts: Uint32Array): Uint8Array 
 
 /** 時間軸某一刻的人聲多大聲；還沒量到的地方回 undefined。 */
 export function voiceOf(segments: readonly AudioSegment[], media: Media): Loudness {
-  const voices = segments.filter((segment) => !segment.music);
+  const voices = segments.filter((segment) => segment.role === "voice");
   return (time) => {
     let loudest = 0;
     for (const segment of voices) {

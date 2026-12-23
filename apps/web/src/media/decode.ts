@@ -1,7 +1,7 @@
 import { ALL_FORMATS, AudioSampleSink, BlobSource, Input, VideoSampleSink } from "mediabunny";
 import type { AudioPlacement, PcmSource } from "./audio";
 import type { LinkedMedia } from "./library";
-import type { Segment } from "./plan";
+import type { AudioSegment, Segment } from "./plan";
 import { stretchedSource, stretchRange } from "./timeStretch";
 
 /** 打開的一支素材：輸出影片與自動字幕共用（兩邊都要「照時間軸把聲音解出來」）。 */
@@ -41,9 +41,9 @@ const MARGIN_SECONDS = 0.05;
  * 片段在時間軸上怎麼出聲（輸出、量空白、自動字幕共用，三邊的時間才會完全一致）。
  * 變速的片段由 clipSound 先換算成「從片段開頭算起的時間軸時間」，所以時間差只有片段的位置。
  */
-export function clipPlacement(segment: Segment, startTime: number, volume: number, fade = 0): AudioPlacement {
+export function clipPlacement(segment: Segment & Pick<AudioSegment, "ducks">, startTime: number, volume: number, fade = 0): AudioPlacement {
   const offset = segment.timing ? -segment.start : segment.sourceStart - segment.start + startTime;
-  return { start: segment.start, end: segment.end, offset, volume, ...(fade > 0 ? { fade } : {}) };
+  return { start: segment.start, end: segment.end, offset, volume, ...(fade > 0 ? { fade } : {}), ...(segment.ducks ? { ducks: segment.ducks } : {}) };
 }
 
 /** 片段的聲音，一塊一塊解碼（不整段放進記憶體）；變速的片段先拉長或縮短（timeStretch.ts）。 */

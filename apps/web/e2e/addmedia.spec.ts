@@ -1,20 +1,18 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, nav, seekSeconds } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, nav, openSoundTool, seekSeconds } from "./helpers";
 import { areaColor, averageColor, band, copyFiles, downloadVideo, exportVideo, makeMusic, makePhoto, probe, samples, test, tone } from "./media";
 
 function inRange(value: number, min: number, max: number) {
   return value >= min && value <= max;
 }
 
-/** 用一支影片建立專案（建好會在時間軸），打開「加入影片、照片、背景音樂」。 */
+/** 用一支影片建立專案：建好會在時間軸，下面就是加影片、照片的工具。 */
 async function startWith(page: Page, video: string) {
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([video]);
   await expect(clipButtons(page)).toHaveCount(1);
-  const panel = page.getByTestId("add-media");
-  await panel.getByText("加入影片、照片、背景音樂").click();
-  return panel;
+  return page.getByTestId("add-media");
 }
 
 test("加入照片和影片：照選的順序接在最後面、每次一筆可以復原；預覽顯示照片；輸出時照片整段同一張、比例不同加黑邊；重新整理後不用重選", async ({ page, media }) => {
@@ -94,27 +92,28 @@ test("背景音樂：放到影片結尾為止、照選的音量；預覽時跟�
   // 照片那段（3～6 秒）沒有聲音：輸出時只聽得到音樂，量得出音高和音量。
   await panel.getByTestId("add-photo-input").setInputFiles([photo]);
   await expect(clipButtons(page)).toHaveCount(2);
-  await expect(panel.getByLabel("音樂音量")).toHaveValue("0.3");
-  await panel.getByTestId("add-music-input").setInputFiles([music]);
-  await expect(page.getByText("已加入背景音樂（0 秒起、6 秒，音量 30%）。比影片長的部分在影片結尾切掉了。")).toBeVisible();
+  const tool = await openSoundTool(page, "add-music");
+  await expect(tool.getByLabel("音樂音量")).toHaveValue("0.3");
+  await tool.getByTestId("add-music-input").setInputFiles([music]);
+  await expect(page.getByText("已加入背景音樂（0 秒起、放到 6 秒，音量 30%）。比影片長的部分切掉了。")).toBeVisible();
   await expect(page.getByRole("button", { name: "片段：music.m4a" })).toBeVisible();
   await expect(page.getByText("/ 00:06:00"), "音樂不會讓影片變長").toBeVisible();
   await expectNoHorizontalOverflow(page);
 
-  // 同一個時間點已經有音樂：不疊第二首，說明怎麼做。
-  await panel.getByTestId("add-music-input").setInputFiles([music]);
-  await expect(page.getByText("這個時間點已經有音樂了")).toBeVisible();
+  // 同一個時間點已經有音樂：換掉，不疊成兩首。
+  await tool.getByTestId("add-music-input").setInputFiles([music]);
+  await expect(page.getByText("已把「music.m4a」換掉（0 秒起、放到 6 秒，音量 30%）。")).toBeVisible();
   await expect(clipButtons(page)).toHaveCount(3);
 
   // 預覽：從 3 秒（照片）開始播，音樂跳到同一個位置、音量照設定。
   await seekSeconds(page, 3);
   await page.getByRole("button", { name: "播放預覽" }).click();
-  const audio = page.getByTestId("preview-music");
+  const audio = page.locator('[data-testid="preview-sound"][data-clip]');
   await expect(audio).toHaveAttribute("data-volume", "0.3");
   await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => !element.paused && element.currentTime > 3)).toBe(true);
   await expect(page.getByTestId("preview-photo")).toBeVisible();
   await page.getByRole("button", { name: "暫停預覽" }).click();
-  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused)).toBe(true);
+  await expect.poll(() => page.getByTestId("preview-sound").evaluateAll((list) => list.every((element) => (element as HTMLAudioElement).paused))).toBe(true);
 
   // 原音：不拉平，音樂的音量才量得準（淡入淡出與講話時調小，三種聲音處理都一樣會做）。
   await exportVideo(page, "720p", { sound: "original" });
@@ -142,5 +141,6 @@ test("背景音樂：放到影片結尾為止、照選的音量；預覽時跟�
   const projectDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "儲存專案檔" }).click();
   const saved = JSON.parse(await readFile(await (await projectDownload).path(), "utf8")) as { assets: Array<{ name: string; role?: string }> };
-  expect(saved.assets.map((asset) => [asset.name, asset.role ?? null])).toEqual([["red.mp4", null], ["still.png", null], ["music.m4a", "background-music"]]);
+  // 換掉的那首還留在素材清單（和刪除片段一樣）：復原時才找得回來。
+  expect(saved.assets.map((asset) => [asset.name, asset.role ?? null])).toEqual([["red.mp4", null], ["still.png", null], ["music.m4a", "background-music"], ["music.m4a", "background-music"]]);
 });

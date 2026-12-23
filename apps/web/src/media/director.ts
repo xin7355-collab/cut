@@ -5,8 +5,8 @@ import {
   type DirectorStyle, type PlanReply, type PlanRequest,
 } from "@cut/director-protocol";
 import { groupLines } from "./aiService";
-import { graphicShiftCommands } from "./cutShift";
-import { SKIP_TEXT, cutCommands, cutsOf, silenceTargets, type SilenceTarget, type TimeRange } from "./silence";
+import { cutBatch, type Cut } from "./cutShift";
+import { SKIP_TEXT, cutCommands, cutTargets, cutsOf, defaultId, type TimeRange } from "./silence";
 
 /**
  * AI 剪輯導演：規則部分（Node 可測）。
@@ -15,7 +15,8 @@ import { SKIP_TEXT, cutCommands, cutsOf, silenceTargets, type SilenceTarget, typ
  * - AI 只回「剪掉第幾句」：剪哪裡由這裡用字幕時間算，AI 寫錯也剪不到別的地方。
  * - 剪的動作和「自動剪掉空白」一樣是 smart_cut_clip（共用 silence.ts 的 cutCommands，轉場的處理也一樣），
  *   整批包成一次可以復原的動作；整個片段都要剪掉時改成刪字幕＋波紋刪除（smart_cut_clip 至少要留一段）。
- * - 能不能剪的規則和自動剪空白相同（疊了背景音樂、有動畫、轉場不完整的不剪），不能剪的句子列出原因，不默默略過。
+ * - 能不能剪的規則和自動剪空白相同（軌道鎖定、有動畫、轉場不完整的不剪），不能剪的句子列出原因，不默默略過；
+ *   疊在上面的旁白、音效、字卡也一樣跟著內容走（cutShift.ts）。
  */
 
 export interface Line {
@@ -210,15 +211,6 @@ export interface DirectorCut {
   command: EditCommand | null;
 }
 
-/** 能不能剪：和自動剪空白同一套規則。靜音的片段一樣可以照字幕剪（剪空白要聽聲音才跳過它）。 */
-function cutTargets(view: ProjectView): SilenceTarget[] {
-  return silenceTargets(view).map((target) => (target.skip === "muted" ? { ...target, skip: null } : target));
-}
-
-function defaultId(): string {
-  return globalThis.crypto.randomUUID();
-}
-
 /** 一段連續要剪的句子，往前後的停頓多剪一點（各留 PAUSE_SECONDS），但不碰到留下的句子。 */
 function cutRange(lines: readonly Line[], first: number, last: number, duration: number): TimeRange {
   const a = lines[first]!;
@@ -281,8 +273,7 @@ export function planDirectorCuts(view: ProjectView, lines: readonly Line[], remo
     removedRanges.push(range);
   }
 
-  const commands: EditCommand[] = [];
-  const cuts: TimeRange[] = [];
+  const cuts: Cut[] = [];
   const deletedCaptions = new Set<string>();
   let removedSeconds = 0;
   for (const { clip } of targets) {
@@ -291,11 +282,10 @@ export function planDirectorCuts(view: ProjectView, lines: readonly Line[], remo
     const keepRanges = complement(removals, clip.duration, minimum);
     removedSeconds += clip.duration - keepRanges.reduce((sum, range) => sum + range.end - range.start, 0);
     if (keepRanges.length) {
-      commands.push(...cutCommands(clip, keepRanges, newId));
-      cuts.push(...cutsOf(clip, keepRanges));
+      cuts.push({ clip, removed: cutsOf(clip, keepRanges), commands: cutCommands(clip, keepRanges, newId) });
       continue;
     }
-    cuts.push({ start: clip.start, end: clip.end });
+    const commands: EditCommand[] = [];
     // 整個片段都剪掉：smart_cut_clip 至少要留一段，改成先刪掉片段上要剪的字幕、再波紋刪除（後面的片段與字幕往前補）。
     for (const line of applied) {
       if (line.start < clip.end - EPSILON && clip.start < line.end - EPSILON && !deletedCaptions.has(line.id)) {
@@ -304,8 +294,10 @@ export function planDirectorCuts(view: ProjectView, lines: readonly Line[], remo
       }
     }
     commands.push({ type: "ripple_delete_clip", clipId: clip.id });
+    cuts.push({ clip, removed: [{ start: clip.start, end: clip.end }], commands });
   }
-  commands.push(...graphicShiftCommands(view, cuts));
+  // 字幕可能是旁白講的（自動字幕也聽旁白）：畫面和旁白的那一句要一起剪，不然字幕不見了，聲音還在。
+  const commands = cutBatch(view, cuts, { cutVoices: true, newId });
 
   return {
     lines: applied,

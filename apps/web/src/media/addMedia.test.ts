@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { asObjects, buildView, createPhoneProject, parseEditkinText, serializeEditkin, validateEditable, type JsonObject } from "@cut/project-adapter";
 import { applyEdit } from "@cut/editor-core";
-import { planMusic, planVisual, type PickedMedia } from "./addMedia";
+import { planVisual, type PickedMedia } from "./addMedia";
 import type { MediaInfo } from "./library";
 
 /** 兩支影片接在主軌：0～3 秒、3～5 秒（30 fps）。 */
@@ -107,37 +107,5 @@ describe("planVisual：插在播放頭的位置", () => {
     const plan = planVisual(buildView(phone()), photo, { photoSeconds: 2, at: 5, newId: ids() });
     expect(plan.insertedAt).toBeNull();
     expect(clipsOn(applyEdit(phone(), plan.command!).doc, "video-main").at(-1)!.slice(1, 3)).toEqual([5, 2]);
-  });
-});
-
-describe("planMusic（加背景音樂）", () => {
-  it("從開頭放到影片結尾，比影片長的部分切掉；音量照選的", () => {
-    const doc = phone();
-    const plan = planMusic(buildView(doc), { name: "song.m4a", info: info("audio", 60) }, { start: 0, volume: 0.3, newId: ids() });
-    expect(plan).toMatchObject({ ok: true, start: 0, duration: 5, trimmed: true, silentTail: 0 });
-    if (!plan.ok) throw new Error(plan.error);
-    const next = applyEdit(doc, plan.command).doc;
-    expect(clipsOn(next, "audio-main")).toEqual([["asset-t1", 0, 5, 0.3]]);
-    // 標成 Editkin 的背景音樂：輸出時（手機、電腦版都一樣）頭尾淡入淡出、有人講話時壓低。
-    expect(buildView(next).assetById.get("asset-t1")?.role).toBe("background-music");
-  });
-
-  it("從播放頭開始、音樂比影片短：放完為止，並算出後面幾秒沒有音樂", () => {
-    const plan = planMusic(buildView(phone()), { name: "short.mp3", info: info("audio", 2.01) }, { start: 1.01, volume: 0.5, newId: ids() });
-    expect(plan).toMatchObject({ ok: true, start: 1, duration: 2, trimmed: false, silentTail: 2 });
-  });
-
-  it("後面已經有一段音樂時放到它之前；起點落在音樂上、在影片最後、選到照片或沒聲音的影片時說明原因", () => {
-    const doc = phone();
-    const first = planMusic(buildView(doc), { name: "a.m4a", info: info("audio", 60) }, { start: 3, volume: 0.3, newId: ids() });
-    if (!first.ok) throw new Error(first.error);
-    const withMusic = applyEdit(doc, first.command).doc;
-    const view = buildView(withMusic);
-    const before = planMusic(view, { name: "b.m4a", info: info("audio", 60) }, { start: 0, volume: 0.3, newId: ids() });
-    expect(before).toMatchObject({ ok: true, duration: 3, silentTail: 0 });
-    expect(planMusic(view, { name: "c.m4a", info: info("audio", 60) }, { start: 4, volume: 0.3 })).toMatchObject({ ok: false, error: expect.stringContaining("已經有音樂") });
-    expect(planMusic(buildView(doc), { name: "c.m4a", info: info("audio", 60) }, { start: 5, volume: 0.3 })).toMatchObject({ ok: false, error: expect.stringContaining("最後面") });
-    expect(planMusic(view, { name: "p.JPG", info: info("image", 5) }, { start: 0, volume: 0.3 })).toMatchObject({ ok: false, error: expect.stringContaining("沒有聲音") });
-    expect(planMusic(view, { name: "mute.MOV", info: info("video", 5, { audioCodec: null }) }, { start: 0, volume: 0.3 })).toMatchObject({ ok: false });
   });
 });

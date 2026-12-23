@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  backdropOf, buildView, captionLookOf, captionOwnProblem, clipOwnProblem, createPhoneProject, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, maxZoom, motionOf,
+  backdropOf, buildView, captionLookOf, captionOwnProblem, clipOwnProblem, createPhoneProject, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, loopOf, maxZoom, motionOf,
   newGraphic, projectOwnProblem, shapeOf, sliceMotion, timingOf, validateEditable, withOwn, zoomAt, type JsonObject, type JsonValue, type NewGraphicFields,
 } from "./index";
 
@@ -88,6 +88,16 @@ describe("掌鏡自己的欄位（cut）", () => {
     expect(validateEditable(doc).filter((issue) => issue.level === "error")).toEqual([]);
     const broken = { ...doc, captions: [{ id: "c1", text: "一", start: 0, duration: 1, cut: { style: { bold: "yes" } } }] };
     expect(validateEditable(broken).map((issue) => issue.key)).toContain("caption-own|c1");
+  });
+
+  it("音樂自動接到片尾：讀得到是哪一首的第幾段；壞掉的值當作沒開，檢查時列出來", () => {
+    expect([loopOf({ cut: { loop: { song: "k", part: 2 } } }), clipOwnProblem({ cut: { loop: { song: "k", part: 2 } } })]).toEqual([{ song: "k", part: 2 }, null]);
+    const broken: JsonValue[] = ["k", {}, { song: "", part: 1 }, { song: "k" }, { song: "k", part: 0 }, { song: "k", part: 1.5 }, { song: "k".repeat(65), part: 1 }];
+    for (const loop of broken) {
+      expect(loopOf({ cut: { loop } })).toBeNull();
+      expect(clipOwnProblem({ cut: { loop } })).toMatch(/片尾/);
+    }
+    expect([loopOf({}), clipOwnProblem({})]).toEqual([null, null]);
   });
 
   it("改一個欄位不動到別的（變速和推近存在一起）；全部拿掉連 cut 都不留", () => {

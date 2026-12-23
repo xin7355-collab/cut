@@ -86,13 +86,17 @@
   - `apps/web/src/media/mediaServer.ts`（頁面）＋`src/sw.ts`（背景程式，vite-plugin-pwa injectManifest）＋`mediaRange.ts`（規則，Node 可測）：iPhone 上 16 MiB 以上的影音預覽走 `/cut/__media/<亂數>` 網址，一次回 8 MiB。
     E2E 的 iPhone 瀏覽器名稱會走這條路（要 `serviceWorkers: "allow"`）；`__CUT_E2E_MEDIA_ROUTE__ = "served"` 強制使用。
   - `apps/web/src/media/silence.ts`（判斷規則，Node 可測）＋`silenceLevels.ts`（量聲音）：自動剪掉空白，剪的動作是 `smart_cut_clip`（和 Editkin 對照過）。
-  - `apps/web/src/media/addMedia.ts`（規則，Node 可測）＋`components/AddMedia.tsx`：建好後再加影片、照片、背景音樂（`import_asset`＋`add_clip`，接在最後面）。
-    照片輸出走 `image.ts`（一段只畫一次、用完釋放）；預覽音樂走 `previewMusic.ts`（iOS 不能設 `volume`，音量經 Web Audio）。
+  - `apps/web/src/media/addMedia.ts`（規則，Node 可測）＋`components/AddMedia.tsx`：建好後再加影片、照片（`import_asset`＋`add_clip`）。照片輸出走 `image.ts`（一段只畫一次、用完釋放）。
+  - 聲音（0.16.0，時間軸的「聲音」組）：背景音樂 `addMusic.ts`（比影片短就接到片尾：`cut.loop`，每次修改後由 `editor-core/src/music.ts` 重新鋪）、
+    內建音效 `sounds.ts`（清單＋打在點上的時間）＋`public/sounds/`（CC0，用到才下載：`bundledSounds.ts`）＋`addSound.ts`、
+    旁白 `narration.ts`（對時間，Node 可測）＋`recorder.ts`＋`recordingFile.ts`＋`components/RecordVoice.tsx`、
+    卡點 `beats.ts`（找拍子，Node 可測）＋`beatMeter.ts`＋`beatCuts.ts`（算剪哪裡）。
+    預覽的聲音都走 `previewSounds.ts`＋`audioOut.ts`（iOS 不能設 `volume`，音量經 Web Audio）；自動剪之後疊在上面的聲音跟著移：`cutShift.ts` 的 `cutBatch()`。
   - `apps/web/src/media/stage.ts`：畫一格（位置 → 濾鏡 → 轉場），輸出（`render.ts`＋`frames.ts`）和預覽（`previewStage.ts`）共用：新的畫面效果加在這裡，不要兩邊各寫一次。
     平常預覽走 `<video>`＋CSS，`needsStage()` 說需要時才用畫布。
   - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
   - 疊加（0.14.0）：字卡與貼圖是 `motionGraphics`，圖片與子母畫面在另一條影片軌。規則 `media/titleStyles.ts`（樣式、範本）、`titles.ts`（排版、動畫）、
-    `overlayPlace.ts`（九宮格、拖動）、`addOverlay.ts`、`slowZoom.ts`、`autoColor.ts`、`cutShift.ts`（自動剪後字卡往前移）都 Node 可測；單元測試的假專案在 `media/testing.ts`。
+    `overlayPlace.ts`（九宮格、拖動）、`addOverlay.ts`、`slowZoom.ts`、`autoColor.ts` 都 Node 可測；單元測試的假專案在 `media/testing.ts`。
     「整支都顯示」（`cut.whole`）由 `editor-core/src/overlays.ts` 在每次修改後重新對齊；預覽在 `previewOverlays.ts`＋`components/PreviewHandle.tsx`。
   - 換順序、插入、複製：`packages/editor-core/src/arrange.ts`；`media/takenAt.ts`（拍攝時間，不用檔案修改時間）、`punch.ts`（剪開的地方一大一小）、`myStyle.ts`（我的風格）、
     `cover.ts`（封面，`renderFrame` 畫任何一格）、`renderAudio.ts`（只輸出聲音）；三種輸出共用 `exportFile.ts`。風格與版本存 IndexedDB（`state/storage.ts`），不進專案檔。

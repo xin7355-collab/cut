@@ -131,13 +131,13 @@ export function FilePickButton({ accept, multiple = true, disabled, onFiles, chi
   );
 }
 
-/** 專案裡實際用到的素材（片段有用到的影片、聲音、照片），連結時只配這些。 */
+/** 專案裡實際用到、要使用者選檔的素材（片段有用到的影片、聲音、照片），連結時只配這些；內建的聲音會自己下載。 */
 export function usedAssetIds(view: ProjectView): Set<string> {
   const ids = new Set<string>();
   for (const track of view.tracks) {
     for (const clip of track.clips) {
       const asset = view.assetById.get(clip.assetId);
-      if (asset && (asset.kind === "video" || asset.kind === "audio" || asset.kind === "image") && !asset.isComposition) ids.add(asset.id);
+      if (asset && (asset.kind === "video" || asset.kind === "audio" || asset.kind === "image") && !asset.isComposition && !asset.bundled) ids.add(asset.id);
     }
   }
   return ids;

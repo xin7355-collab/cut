@@ -60,6 +60,10 @@ export interface ClipOwnPatch {
   shape?: ClipShape | null;
   /** 整支都顯示：開頭與長度跟著主畫面走（只有照片、圖片可以）。 */
   whole?: true | null;
+  /** 背景音樂自動接到片尾：自己取一個不重複的代號（同一首的每一段都記這個）；null = 播完就停，只留第一段。 */
+  loop?: string | null;
+  /** 旁白：這段播的時候，影片本身的聲音剩幾倍（0～1，0 = 關掉）；null = 照原樣。 */
+  duck?: number | null;
 }
 
 /** 掌鏡自己的專案設定（存在專案的 cut）；null = 拿掉，沒寫 = 不動。 */
@@ -164,7 +168,7 @@ export type EditCommand =
   | { type: "insert_gap"; at: number; seconds: number }
   /** 掌鏡自己的：複製一段接在後面；不給 newClipId 就自動產生。 */
   | { type: "duplicate_clip"; clipId: string; newClipId?: string }
-  /** 掌鏡自己的：片段、整個專案的畫面設定（慢慢推近、形狀、背景…）。 */
+  /** 掌鏡自己的：片段、整個專案的設定（慢慢推近、形狀、音樂自動接到片尾、講話時影片變小聲、背景…）。 */
   | { type: "set_clip_own"; clipId: string; patch: ClipOwnPatch }
   | { type: "set_project_own"; patch: ProjectOwnPatch }
   /** 掌鏡自己的：這一句字幕用不同的樣式。 */
@@ -201,7 +205,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   reorder_clips: "換順序",
   insert_gap: "空出位置",
   duplicate_clip: "複製片段",
-  set_clip_own: "畫面效果",
+  set_clip_own: "片段設定",
   set_project_own: "背景",
   set_caption_own: "這句的樣式",
   rename_project: "改名稱",

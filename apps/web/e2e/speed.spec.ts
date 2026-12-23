@@ -165,7 +165,6 @@ test("照片可以改停留多久，後面的片段跟著移", async ({ page, me
   await page.getByTestId("video-input").setInputFiles([media.red]);
   await expect(clipButtons(page)).toHaveCount(1);
   const panel = page.getByTestId("add-media");
-  await panel.getByText("加入影片、照片、背景音樂").click();
   await panel.getByTestId("add-photo-input").setInputFiles([makePhoto(media.dir, "still.jpg", "green", 640, 360)]);
   await expect(clipButtons(page)).toHaveCount(2);
   await selectClip(page, 1);

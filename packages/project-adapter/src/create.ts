@@ -30,8 +30,10 @@ export interface NewAssetFields {
   name: string;
   kind: MediaAssetKind;
   duration: number;
-  /** 素材的用途（背景音樂用 BACKGROUND_MUSIC_ROLE）；一般影片、照片不給。 */
+  /** 素材的用途（BACKGROUND_MUSIC_ROLE 等）；一般影片、照片不給。 */
   role?: string;
+  /** 檔案在哪裡；不給就用檔名（手機拿不到完整路徑）。 */
+  uri?: string;
   width?: number | null;
   height?: number | null;
 }
@@ -41,13 +43,29 @@ export interface NewAssetFields {
  * 電腦版自動配樂、MCP 加的音樂都標這個；沒標的聲音一律當成人聲那一路。
  */
 export const BACKGROUND_MUSIC_ROLE = "background-music";
+/**
+ * 掌鏡自己的用途：音效、旁白。Editkin 不認得這兩個值，照規則當成人聲那一路（音樂會被它們壓低）；
+ * 手機多知道一點：音效不降噪、不拿去辨識字幕，有旁白的地方不當成空白剪掉。
+ */
+export const SOUND_EFFECT_ROLE = "sound-effect";
+export const NARRATION_ROLE = "narration";
+
+/** 掌鏡內建的聲音（音效、配樂）：檔案在網站上，不是使用者選的。uri 記成這樣，打開專案時就知道要自己抓回來。 */
+const BUNDLED_PREFIX = "cut-sounds/";
+const BUNDLED_SUFFIX = ".mp3";
+export function bundledSoundUri(id: string): string {
+  return `${BUNDLED_PREFIX}${id}${BUNDLED_SUFFIX}`;
+}
+export function bundledSoundId(uri: string): string | null {
+  return uri.startsWith(BUNDLED_PREFIX) && uri.endsWith(BUNDLED_SUFFIX) ? uri.slice(BUNDLED_PREFIX.length, -BUNDLED_SUFFIX.length) : null;
+}
 
 /**
  * 一個素材（Editkin MediaAsset 的必要欄位）。uri 只放檔名：手機拿不到完整路徑，之後在電腦上用 Editkin 開時再重新連結。
  * 建立專案和之後再加素材都用這一份，兩邊的欄位與順序才不會漸漸不一樣。
  */
 export function newMediaAsset(fields: NewAssetFields): JsonObject {
-  const asset: JsonObject = { id: fields.id, name: fields.name, kind: fields.kind, uri: fields.name, duration: fields.duration };
+  const asset: JsonObject = { id: fields.id, name: fields.name, kind: fields.kind, uri: fields.uri ?? fields.name, duration: fields.duration };
   if (fields.role) asset.role = fields.role;
   if (fields.width && fields.height) {
     asset.width = fields.width;

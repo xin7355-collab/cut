@@ -1,9 +1,10 @@
 import { asObjects, isFiniteNumber, isObject, num, str, type JsonObject } from "./json";
 import { analyzeClip, externalReferences, type ClipAnalysis } from "./analysis";
 import { captionLookOf, type CaptionLook, type CaptionStyleView } from "./captionLook";
+import { bundledSoundId } from "./create";
 import { schemaStatusOf, type SchemaStatus } from "./format";
 import { graphicsOf, type GraphicView } from "./graphics";
-import { backdropOf, isWhole, karaokeOf, motionOf, shapeOf, type Backdrop, type ClipShape, type Karaoke, type SlowZoom } from "./own";
+import { backdropOf, duckOf, isWhole, karaokeOf, loopOf, motionOf, shapeOf, type Backdrop, type ClipShape, type Karaoke, type LoopPart, type SlowZoom } from "./own";
 import { timingOf, type ClipTiming } from "./timing";
 
 export type AssetKind = "video" | "audio" | "image" | "other";
@@ -20,6 +21,8 @@ export interface AssetView {
   isComposition: boolean;
   /** 素材的用途（Editkin MediaAsset.role），例如背景音樂的 "background-music"；沒有是 null。 */
   role: string | null;
+  /** 掌鏡內建的音效、配樂是哪一個；使用者自己的檔案是 null。 */
+  bundled: string | null;
 }
 
 /** 轉場（Editkin 的 CreativeTransition）：樣式 id 與秒數。樣式手機不一定認得，輸出時由 transitions.ts 判斷。 */
@@ -66,6 +69,10 @@ export interface ClipView {
   shape: ClipShape | null;
   /** 整支都顯示（圖片、浮水印）：時間跟著主畫面走。 */
   whole: boolean;
+  /** 自動接到片尾的背景音樂：哪一首的第幾段；其他片段是 null。 */
+  loop: LoopPart | null;
+  /** 這段播的時候，影片本身的聲音剩幾倍（旁白用）；null = 照原樣。 */
+  duck: number | null;
   /** 在電腦上關掉的圖層，或只用來控制別的圖層的（調整、控制圖層）：Editkin 不畫它本身、也不出聲。 */
   hidden: boolean;
   analysis: ClipAnalysis;
@@ -211,6 +218,7 @@ export function buildView(doc: JsonObject): ProjectView {
       height: num(asset.height) ?? null,
       isComposition: typeof asset.compositionId === "string",
       role: str(asset.role) ?? null,
+      bundled: bundledSoundId(uri),
     };
   });
   const assetById = new Map(assets.map((asset) => [asset.id, asset]));
@@ -245,6 +253,8 @@ export function buildView(doc: JsonObject): ProjectView {
         motion: motionOf(clip),
         shape: shapeOf(clip),
         whole: isWhole(clip),
+        loop: loopOf(clip),
+        duck: duckOf(clip),
         hidden: isHidden(clip.layer),
         analysis: analyzeClip(doc, trackIndex, clipIndex),
       };

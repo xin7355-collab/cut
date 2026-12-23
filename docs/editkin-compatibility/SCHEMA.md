@@ -231,19 +231,29 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊�
 { "timelineStart": 0, "sourceStart": 1, "duration": 2, "cut": { "time": { "source": 4, "rate": 2, "sound": "tape" } } }
 ```
 
-片段、專案、字卡、字幕的其他設定（0.14.0；字幕的兩項是 0.15.0）：
+片段、專案、字卡、字幕的其他設定（0.14.0；字幕的兩項是 0.15.0，聲音的兩項是 0.16.0）：
 
 | 位置 | 欄位 | 說明 |
 |---|---|---|
 | 片段 | `cut.motion` | `{ "from": 1, "to": 1.15 }`：鏡頭慢慢推近、拉遠，乘在片段原本的大小上（1～3 倍、等比變化） |
 | 片段 | `cut.shape` | 疊加的畫面剪成 `rounded`（圓角）或 `circle`（中間的圓）；長方形不存 |
 | 片段、字卡 | `cut.whole` | `true` = 整支都顯示：每次修改後開頭和長度都跟著主畫面對齊（Logo、浮水印） |
+| 聲音軌的片段 | `cut.loop` | `{ "song": "song-…", "part": 1 }`：這首音樂比影片短就從頭再放、一路接到片尾。同一首的每一段 `song` 相同、`part` 是第幾段；只有第一段是使用者放的，後面幾段每次修改後由剪輯核心重新鋪好（接的地方重疊、交叉淡化）。`song` 不能和片段 `id` 相同 |
+| 聲音軌的片段 | `cut.duck` | 0～1：這段（旁白）講話時，影片本身的聲音剩多少；沒有就是照舊 |
 | 專案（最上層） | `cut.backdrop` | 黑邊換成 `blur`（同一個畫面放大弄模糊）或 `#RRGGBB`；沒有就是黑色 |
 | 字卡 | `cut.align` | 多行字對齊：`left`、`center`、`right`；也用來分辨「手機加的」和「電腦加的」（電腦的照 Editkin 的排法） |
 | 字卡 | `cut.panel` | `true` = `backgroundColor` 是文字後面的底色；沒有就是描邊的顏色（Editkin 的意思） |
 | 字卡 | `cut.rotation`、`cut.still` | 順時針幾度；`true` = 不要進場、退場動畫 |
 | 專案（最上層） | `cut.karaoke` | `{ "mode": "word", "color": "#FFE14D" }`：講到哪個字，哪個字變色。`word` 唸到的字變色、`fill` 唸過的字都變色、`box` 唸到的字加底色（`color` 是底色）、`reveal` 唸到才出現 |
 | 字幕 | `cut.style` | 這一句和整部片不一樣的地方：`color`、`outlineColor`、`outlineWidth`、`backgroundColor`、`fontFamily`、`alignment`、`marginV`、`bold`、`italic`（意思和 `captionStyle` 一樣），加上 `scale`（字是整部片的幾倍大，0.3～4） |
+
+素材（`assets[]`）多用到的值（0.16.0，都是 Editkin 本來就有的欄位）：
+
+| 欄位 | 值 | 說明 |
+|---|---|---|
+| `role` | `narration` | 手機錄的旁白：輸出時當成人聲（背景音樂會讓它） |
+| `role` | `sound-effect` | 內建音效：不當成人聲，音樂不會因為它變小聲 |
+| `uri` | `cut-sounds/<代號>.mp3` | 掌鏡內建的音效，檔案在 `https://xin7355-collab.github.io/cut/sounds/<代號>.mp3`（CC0）。打開專案時自動抓回來，不存進影片副本 |
 
 - 字卡、疊加的圖片、子母畫面本身都是 Editkin 0.15 的格式（`motionGraphics[]`、另一條 `video` 軌上的片段）：電腦打開看得到，只是少了 `cut` 裡的效果。
 - 字幕的 `cut.style` 只寫不一樣的欄位；大小存倍數、不存字級：整部片之後改大、改小，重點那幾句才會一直比較大。

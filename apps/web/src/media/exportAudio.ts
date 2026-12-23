@@ -1,14 +1,15 @@
 /**
  * 輸出影片的聲音：時間軸上的片段分成人聲、背景音樂兩路，照 Editkin 0.15 的做法混好並後製（audioChain.ts）。
+ * 音效算在人聲那一路（和 Editkin 一樣會壓低音樂），只是不經過降噪：人聲降噪會把「咻」「叮」當成噪音濾掉。
  * 拉平要先知道整支的響度：先把整條鏈跑一遍只量不輸出（第一遍），再開一條一模一樣的新鏈正式輸出（第二遍）。
  * 兩遍的輸入與處理完全相同，結果一模一樣；代價是多解碼（與降噪）一次，記憶體不會變多（都是一秒一秒處理）。
  */
 import { AudioMixer, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
 import { clipPlacement, clipSound, type OpenedAsset } from "./decode";
-import { masterReader, measureProgram, mixReader, premixReader, type AudioReader } from "./audioChain";
+import { masterReader, measureProgram, mixReader, premixReader, sumReader, type AudioReader } from "./audioChain";
 import { Denoiser, denoisedReader, type DenoiseProcessor } from "./denoise";
 import { Ducker, EDITKIN_LOUDNESS, GainCurve, levelingGains, musicFadeSeconds, PLAIN_TRUE_PEAK, programFade, TruePeakLimiter } from "./mastering";
-import type { AudioSegment } from "./plan";
+import type { AudioSegment, SoundRole } from "./plan";
 
 /**
  * level：拉平到 −18 LUFS（和電腦版 Editkin 輸出一樣）；level-denoise：先把人聲降噪再拉平；
@@ -49,14 +50,15 @@ const DENOISE_FAILED = "人聲降噪的模組載入失敗（可能是網路斷�
 export async function prepareExportAudio(options: ExportAudioOptions): Promise<ExportAudio> {
   const totalSamples = Math.round(options.duration * OUTPUT_SAMPLE_RATE);
   const toPlacement = (segment: AudioSegment): AudioPlacement =>
-    clipPlacement(segment, options.assetOf(segment).startTime, segment.volume, segment.music ? musicFadeSeconds(segment.end - segment.start) : 0);
-  const voice = options.segments.filter((segment) => !segment.music);
-  const music = options.segments.filter((segment) => segment.music);
-  const voicePlacements = voice.map(toPlacement);
-  const musicPlacements = music.map(toPlacement);
+    clipPlacement(segment, options.assetOf(segment).startTime, segment.volume, segment.role === "music" ? musicFadeSeconds(segment.end - segment.start) : 0);
+  const partOf = (role: SoundRole) => {
+    const segments = options.segments.filter((segment) => segment.role === role);
+    return { segments, placements: segments.map(toPlacement) };
+  };
+  const [voice, music, effects] = [partOf("voice"), partOf("music"), partOf("effect")];
 
   let denoiser: Denoiser | null = null;
-  if (options.sound === "level-denoise" && voice.length) {
+  if (options.sound === "level-denoise" && voice.segments.length) {
     try {
       denoiser = await Denoiser.create();
     } catch {
@@ -67,23 +69,24 @@ export async function prepareExportAudio(options: ExportAudioOptions): Promise<E
   const buildChain = (): Chain => {
     const mixers: AudioMixer[] = [];
     const processors: DenoiseProcessor[] = [];
-    const mixerFor = (segments: AudioSegment[], placements: AudioPlacement[]): AudioReader | null => {
+    const mixerFor = ({ segments, placements }: ReturnType<typeof partOf>): AudioReader | null => {
       if (!segments.length) return null;
       const mixer = new AudioMixer(placements, async (_, index) => clipSound(options.assetOf(segments[index]!), segments[index]!));
       mixers.push(mixer);
       return mixReader(mixer);
     };
-    let voiceReader = mixerFor(voice, voicePlacements);
+    let voiceReader = mixerFor(voice);
     if (voiceReader && denoiser) {
       const processor = denoiser.createProcessor();
       processors.push(processor);
       voiceReader = denoisedReader(voiceReader, processor, totalSamples);
     }
-    const musicReader = mixerFor(music, musicPlacements);
+    const front = sumReader(voiceReader, mixerFor(effects));
+    const musicReader = mixerFor(music);
     // Editkin：有人聲又有背景音樂才壓低音樂（只有音樂時照原樣）。
-    const ducker = voiceReader && musicReader ? new Ducker() : null;
+    const ducker = front && musicReader ? new Ducker() : null;
     return {
-      premix: premixReader(voiceReader, musicReader, ducker),
+      premix: premixReader(front, musicReader, ducker),
       async close() {
         for (const processor of processors) processor.close();
         for (const mixer of mixers) await mixer.close().catch(() => undefined);

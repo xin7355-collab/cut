@@ -33,6 +33,18 @@ export interface Karaoke {
   readonly color: `#${string}`;
 }
 
+/**
+ * 自動接到片尾的背景音樂切成好幾段：song 是這一首的代號（每一段都一樣），part 是第幾段（從 1 開始）。
+ * 要記第幾段：中間的影片刪掉後，後面幾段先往前補，光看時間會認錯哪一段才是開頭。
+ */
+export interface LoopPart {
+  readonly song: string;
+  readonly part: number;
+}
+
+/** 代號只是用來認出同一首，不會很長。 */
+const MAX_LOOP_KEY = 64;
+
 const KARAOKE_MODES: ReadonlySet<unknown> = new Set<KaraokeMode>(["word", "fill", "box", "reveal"]);
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -49,10 +61,12 @@ export function ownOf(target: JsonObject): JsonObject {
 
 /** 片段的畫面設定哪裡不合法（null = 沒有設定，或合法）。 */
 export function clipOwnProblem(clip: JsonObject): string | null {
-  const { motion, shape, whole } = ownOf(clip);
+  const { motion, shape, whole, loop, duck } = ownOf(clip);
   if (motion !== undefined && (!isObject(motion) || !zoomOk(motion.from) || !zoomOk(motion.to))) return `推近、拉遠的倍數要在 ${ZOOM_RANGE.min}～${ZOOM_RANGE.max} 之間`;
   if (shape !== undefined && !SHAPES.has(shape)) return "畫面的形狀不對";
   if (whole !== undefined && typeof whole !== "boolean") return "「整支都顯示」的設定不對";
+  if (loop !== undefined && !isLoopPart(loop)) return "「自動接到片尾」的設定不對";
+  if (duck !== undefined && !duckOk(duck)) return "「講話時影片原聲多大聲」要在 0～1 之間";
   return null;
 }
 
@@ -69,6 +83,27 @@ export function shapeOf(clip: JsonObject): ClipShape | null {
 /** 整支都顯示：開頭和長度跟著主畫面走（浮水印、頻道名稱）。片段和字卡共用。 */
 export function isWhole(target: JsonObject): boolean {
   return ownOf(target).whole === true;
+}
+
+function isLoopPart(value: unknown): value is { song: string; part: number } {
+  return isObject(value) && typeof value.song === "string" && value.song.length > 0 && value.song.length <= MAX_LOOP_KEY
+    && Number.isInteger(value.part) && (value.part as number) >= 1;
+}
+
+/** 自動接到片尾的背景音樂：這是哪一首的第幾段（剪輯核心每次修改後照它重新鋪到片尾）；沒開是 null。 */
+export function loopOf(clip: JsonObject): LoopPart | null {
+  const { loop } = ownOf(clip);
+  return isLoopPart(loop) ? { song: loop.song, part: loop.part } : null;
+}
+
+function duckOk(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0 && value <= 1;
+}
+
+/** 旁白：這段播的時候，影片本身的聲音剩幾倍（0 = 關掉）；沒設定是 null，照原樣。 */
+export function duckOf(clip: JsonObject): number | null {
+  const { duck } = ownOf(clip);
+  return duckOk(duck) ? duck : null;
 }
 
 /** 專案的背景設定哪裡不合法。 */

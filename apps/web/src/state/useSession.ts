@@ -156,9 +156,15 @@ export function useSessionController(): SessionController {
     activate(null);
   }, [activate, flush]);
 
+  const key = session?.key;
   const edit = useCallback((command: EditCommand) => {
     const current = latest.current;
     if (!current) return null;
+    // 讀影片、錄音、辨識要等：等到好了，使用者可能已經打開別的專案，不能把東西加到那一個去。
+    if (current.key !== key) {
+      toast("這中間換了專案，剛剛的動作沒有套用：回到原本的專案再做一次。", "error");
+      return null;
+    }
     try {
       const next = applyToSession(current, command);
       commit(next);
@@ -167,7 +173,7 @@ export function useSessionController(): SessionController {
       toast(describeError(error), "error");
       return null;
     }
-  }, [commit]);
+  }, [commit, key]);
 
   const undo = useCallback(() => {
     if (!latest.current) return;

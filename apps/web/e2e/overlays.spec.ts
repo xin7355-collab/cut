@@ -202,7 +202,6 @@ test("黑邊換成模糊的同一個畫面、照片慢慢推近：直式輸出�
   await start(page, [video]);
   await openProjectTool(page, "加入");
   const adding = page.getByTestId("add-media");
-  await adding.getByText("加入影片、照片、背景音樂").click();
   await adding.getByLabel("每張照片顯示").selectOption("2");
   await adding.getByTestId("add-photo-input").setInputFiles([photo]);
   await expect(clipButtons(page)).toHaveCount(2);

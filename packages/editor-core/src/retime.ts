@@ -1,10 +1,10 @@
 import {
-  alignTime, asObjects, curveProblem, isFiniteNumber, isFrozen, isObject, motionOf, OWN_KEY, roundTime, sliceMotion, sliceTiming, sourceOffsetAt, SPEED_RANGE,
+  alignTime, asObjects, curveProblem, isFiniteNumber, isFrozen, isObject, loopOf, motionOf, OWN_KEY, roundTime, sliceMotion, sliceTiming, sourceOffsetAt, SPEED_RANGE,
   timedDuration, timelineOffsetAt, timingJson, timingOf, withOwn, type ClipTiming, type JsonObject, type JsonValue, type SlowZoom,
 } from "@cut/project-adapter";
 import { EditError, type ClipSpeedInput } from "./commands";
 import {
-  clean, clipIdExists, endOf, EPSILON, hasUnknownTimedContainers, locate, mapIfChanged, num, requireAllowed, sortByStart, sortCaptions, startOf,
+  clean, clipIdExists, endOf, EPSILON, hasUnknownTimedContainers, locate, MAIN_TRACK, mapIfChanged, num, requireAllowed, sortByStart, sortCaptions, startOf,
   withoutKeys, type Located,
 } from "./support";
 
@@ -52,7 +52,7 @@ function replaceAndRipple(doc: JsonObject, at: Located, parts: readonly JsonObje
   const newEnd = endOf(parts.at(-1)!);
   const sourceTracks = asObjects(doc.tracks);
 
-  if (track.id !== "video-main") {
+  if (track.id !== MAIN_TRACK) {
     const others = asObjects(track.clips).filter((item) => item !== clip);
     const tracks = [...sourceTracks];
     tracks[trackIndex] = { ...track, clips: pushApart(sortByStart([...others, ...parts]), (item) => item, fps) };
@@ -154,6 +154,7 @@ export function setClipSpeed(doc: JsonObject, clipId: string, speed: ClipSpeedIn
   if (asset?.kind !== "video" && asset?.kind !== "audio") throw new EditError("照片是靜止的，沒有速度可以調：要停久一點請改「停留」秒數。", "BLOCKED", "still");
   const current = timingOf(clip);
   if (current && isFrozen(current)) throw new EditError("定格是靜止的畫面，沒有速度可以調：請改「停留」秒數。", "BLOCKED", "still");
+  if (loopOf(clip) !== null) throw new EditError("這首音樂會自動接到片尾，不能變速：先改成「播完就停」。", "BLOCKED", "loop");
   if (speed?.reverse && (asset.kind === "audio" || at.track.kind === "audio")) throw new EditError("只有聲音的片段不能倒轉。", "BLOCKED", "audio-reverse");
 
   const rate = speed?.rate ?? 1;

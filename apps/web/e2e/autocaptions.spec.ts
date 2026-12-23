@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { REAL_MODEL_HINT, openAutoCaptions, realModelAvailable, recognizeRealSpeech } from "./autocaptions-steps";
-import { clipButtons, expect, expectNoHorizontalOverflow, nav, openCaptionTool } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, nav, openCaptionTool, openSoundTool } from "./helpers";
 import { makeMusic, test } from "./media";
 
 const PENDING_KEY = "cut.autoCaptions.pending";
@@ -90,8 +90,7 @@ test("自動字幕：加了背景音樂時預設只聽影片本身的聲音，�
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([media.red]);
   await expect(clipButtons(page)).toHaveCount(1);
-  const add = page.getByTestId("add-media");
-  await add.getByText("加入影片、照片、背景音樂").click();
+  const add = await openSoundTool(page, "add-music");
   // 音樂和影片一樣大聲：混在一起時送去辨識的聲音明顯比較大，量得出有沒有混進去。
   await add.getByLabel("音樂音量").selectOption("1");
   await add.getByTestId("add-music-input").setInputFiles([music]);

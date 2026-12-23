@@ -3,7 +3,7 @@
  * 一次只處理一小段（例如 1 秒），每個片段只留住「這一段需要的」原始取樣，長影片也不會把整段聲音放進記憶體。
  * 混完不削峰：輸出影片時交給最後的拉平與限幅（audioChain.ts），先削掉會留下破音，後面再怎麼調小都救不回來。
  */
-import { edgeFade } from "./mastering";
+import { duckGain, edgeFade, type DuckWindow } from "./mastering";
 
 export const OUTPUT_SAMPLE_RATE = 48_000;
 export const OUTPUT_CHANNELS = 2;
@@ -29,6 +29,8 @@ export interface AudioPlacement {
   volume: number;
   /** 頭尾各淡入、淡出幾秒（背景音樂用，照 Editkin 0.15；沒有或 0 = 不淡）。 */
   fade?: number;
+  /** 旁白講話的時間：這段聲音要讓開（變小聲）。 */
+  ducks?: readonly DuckWindow[];
 }
 
 /** 容許的時間戳誤差（取樣數）：容器時間戳四捨五入造成的 1～2 個取樣差，不當成空隙或重疊。 */
@@ -141,8 +143,7 @@ export class ClipAudio {
     const lastPosition = this.position(to - 1);
     await buffer.fill(Math.floor(lastPosition) + 1);
 
-    const { volume, start, end } = this.placement;
-    const fade = this.placement.fade ?? 0;
+    const { volume, start, end, fade = 0, ducks = [] } = this.placement;
     const [left, right] = buffer.channels;
     const outLeft = out[0]!;
     const outRight = out[1] ?? out[0]!;
@@ -153,7 +154,9 @@ export class ClipAudio {
       const fraction = position - index;
       const next = index + 1 < buffer.length ? index + 1 : index;
       const target = frame - windowStart;
-      const gain = fade > 0 ? volume * edgeFade(frame / OUTPUT_SAMPLE_RATE - start, end - start, fade, fade) : volume;
+      const time = frame / OUTPUT_SAMPLE_RATE;
+      let gain = fade > 0 ? volume * edgeFade(time - start, end - start, fade, fade) : volume;
+      if (ducks.length) gain *= duckGain(ducks, time);
       outLeft[target]! += (left[index]! + (left[next]! - left[index]!) * fraction) * gain;
       if (outRight !== outLeft) outRight[target]! += (right[index]! + (right[next]! - right[index]!) * fraction) * gain;
     }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { applyEdit, NEUTRAL_COLOR } from "@cut/editor-core";
-import { asObjects, buildView, createPhoneProject, parseEditkinText, type JsonObject } from "@cut/project-adapter";
+import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, createPhoneProject, NARRATION_ROLE, parseEditkinText, SOUND_EFFECT_ROLE, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { buildRenderPlan, estimateBytes, mainTrackSpeech, mainVideoTrack, musicSegments, outputSize, segmentIndexAt, sourceTimeAt, videoBitrate, visualSegments, type Segment } from "./plan";
+import { buildRenderPlan, estimateBytes, mainVideoTrack, outputSize, segmentIndexAt, sourceTimeAt, speechOf, trackSounds, videoBitrate, visualSegments, type Segment } from "./plan";
+import { edit, movie, soundCommands } from "./testing";
 
 function fixture(name: string): JsonObject {
   const parsed = parseEditkinText(fixtureText(name));
@@ -290,7 +291,7 @@ describe("segmentIndexAt／sourceTimeAt", () => {
     expect(visualSegments(view).map((segment) => [segment.clipId, segment.kind, segment.start, segment.end])).toEqual([
       [expect.any(String), "video", 0, 3], [expect.any(String), "video", 3, 5], ["clip-photo", "image", 5, 8],
     ]);
-    expect(musicSegments(view).map((segment) => [segment.clipId, segment.volume])).toEqual([["clip-song", 0.3]]);
+    expect(trackSounds(view).map((segment) => [segment.clipId, segment.volume])).toEqual([["clip-song", 0.3]]);
     const videos = view.assets.filter((asset) => asset.kind === "video").map((asset) => asset.id);
     const plan = buildRenderPlan(doc, view, new Set(videos));
     expect(plan.audio.map((segment) => segment.clipId)).toEqual([expect.any(String), "clip-song", expect.any(String)]);
@@ -299,11 +300,29 @@ describe("segmentIndexAt／sourceTimeAt", () => {
     expect(plan.warnings).toEqual([]);
 
     // 自動字幕預設只聽影片本身的聲音：背景音樂（含沒連結的提醒）都不算。
-    const speech = mainTrackSpeech(plan, view);
+    const speech = speechOf(plan, view, false);
     expect(speech.audio.map((segment) => segment.clipId)).toEqual(plan.audio.filter((segment) => segment.clipId !== "clip-song").map((segment) => segment.clipId));
     expect(speech.audio).toHaveLength(2);
     expect(speech.missingAudio).toEqual([]);
     expect(speech.duration).toBe(plan.duration);
+    expect(speech.extra).toEqual({ kind: "other", count: 1 });
+    expect(speechOf(plan, view, true).audio).toHaveLength(3);
+  });
+
+  it("聲音分三種：背景音樂、音效、其他（人聲）；自動字幕有旁白就多聽旁白，不聽音效與音樂", () => {
+    const base = movie([10]);
+    const doc = edit(base,
+      ...soundCommands(base, "song", 0, 10, { role: BACKGROUND_MUSIC_ROLE }),
+      ...soundCommands(base, "pop", 2, 1, { role: SOUND_EFFECT_ROLE, track: "audio-sfx" }),
+      ...soundCommands(base, "voice", 4, 3, { role: NARRATION_ROLE, track: "audio-voice" }));
+    const view = buildView(doc);
+    const plan = buildRenderPlan(doc, view, new Set());
+    expect(plan.audio.map((segment) => [segment.clipId, segment.role])).toEqual([["clip-1", "voice"], ["song", "music"], ["pop", "effect"], ["voice", "voice"]]);
+    expect(speechOf(plan, view, false)).toMatchObject({ extra: { kind: "narration", count: 1 }, audio: [{ clipId: "clip-1" }] });
+    expect(speechOf(plan, view, true).audio.map((segment) => segment.clipId)).toEqual(["clip-1", "voice"]);
+    // 只有音效時沒有別的可以聽。
+    const popOnly = edit(base, ...soundCommands(base, "pop", 2, 1, { role: SOUND_EFFECT_ROLE }));
+    expect(speechOf(buildRenderPlan(popOnly, buildView(popOnly), new Set()), buildView(popOnly), true)).toMatchObject({ extra: null, audio: [{ clipId: "clip-1" }] });
   });
 });
 

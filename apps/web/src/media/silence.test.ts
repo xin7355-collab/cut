@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { asObjects, buildView, createPhoneProject, type JsonObject } from "@cut/project-adapter";
+import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, createPhoneProject, NARRATION_ROLE, SOUND_EFFECT_ROLE, type JsonObject } from "@cut/project-adapter";
 import { applyEdit } from "@cut/editor-core";
 import {
   DEFAULT_SILENCE_SETTINGS, accumulatePeaks, hasDirectorMarkers, keepRangesOf, loadSilenceSettings, planSilenceCuts, saveSilenceSettings, silenceTargets, type SilenceLevels,
 } from "./silence";
-import { titleCommand } from "./testing";
+import { edit, soundCommands, titleCommand } from "./testing";
 
 const FPS = 30;
 const QUIET = 0.005;
@@ -134,11 +134,11 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
     expect(loose.removed).toBeCloseTo(0.6 + 1.2, 6);
   });
 
-  it("背景音樂疊在上面、靜音、轉場資料不完整、在電腦上加了動畫的片段不剪；全部都不能剪時沒有指令", () => {
+  it("同一段時間有鎖定的軌道、靜音、轉場資料不完整、在電腦上加了動畫的片段不剪；全部都不能剪時沒有指令", () => {
     const { doc, clipIds } = phoneProject();
     const tracks = asObjects(doc.tracks);
     const videoClips = asObjects(tracks[0]!.clips);
-    // a 上面疊一段背景音樂；b 靜音；c 的轉場沒有樣式（剪完放不回去）；d 有關鍵影格。
+    // a 同一段時間有鎖定的聲音軌（剪了那段聲音沒辦法跟著移）；b 靜音；c 的轉場沒有樣式（剪完放不回去）；d 有關鍵影格。
     const music = { ...videoClips[0]!, id: "clip-music", trackId: "audio-main", timelineStart: 1, duration: 2 };
     const edited: JsonObject = {
       ...doc,
@@ -152,7 +152,7 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
             { ...videoClips[3]!, keyframes: [{ id: "k1", property: "opacity", time: 0, value: 1 }] },
           ],
         },
-        { ...tracks[1]!, clips: [music] },
+        { ...tracks[1]!, locked: true, clips: [music] },
         tracks[2]!,
       ],
     };
@@ -164,6 +164,35 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
     const plan = planSilenceCuts(view, targets, { fps: FPS, peaks: new Float32Array(16 * FPS + 1), unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS);
     expect(plan.command).toBeNull();
     expect(plan.skipped.map((item) => item.reason)).toEqual(["overlap", "transitions", "blocked", "muted"]);
+  });
+});
+
+describe("疊了旁白、音效、音樂也能剪", () => {
+  /** 只有 b（4～11 秒）有空白：前 1 秒安靜＋中間停 2 秒，一般會剪掉 4～4.8 與 7.2～8.8。 */
+  const quiet = () => Float32Array.from([...levels([4, true]), ...levels([1, false], [2, true], [2, false], [2, true]), ...levels([3, true]), ...levels([2, true]), 0]);
+  const plan = (doc: JsonObject) => planSilenceCuts(buildView(doc), silenceTargets(buildView(doc)), { fps: FPS, peaks: quiet(), unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS);
+  const sounds = (doc: JsonObject) => buildView(doc).tracks.filter((track) => track.kind === "audio").flatMap((track) => track.clips.map((clip) => [clip.id, Number(clip.start.toFixed(3)), Number(clip.end.toFixed(3))]));
+
+  it("音效跟著它底下的畫面往前移，音樂縮到新的片尾", () => {
+    let { doc } = phoneProject();
+    doc = edit(doc, ...soundCommands(doc, "ding", 9, 0.5, { role: SOUND_EFFECT_ROLE }), ...soundCommands(doc, "song", 0, 16, { track: "music", role: BACKGROUND_MUSIC_ROLE }));
+    const cut = plan(doc);
+    expect(cut.removed).toBeCloseTo(2.4, 6);
+    expect(cut.skipped).toEqual([]);
+    expect(sounds(applyEdit(doc, cut.command!).doc)).toEqual([["ding", 6.6, 7.1], ["song", 0, 13.6]]);
+  });
+
+  it("有旁白的地方留著：影片本身沒聲音，但旁白正在講；整段都安靜的片段照樣保留沒動", () => {
+    let { doc } = phoneProject();
+    // 旁白 7.5～8 秒：中間那段空白只剩前後兩小塊（7.2～7.5 剛好 0.3 秒、8～8.8）。
+    doc = edit(doc, ...soundCommands(doc, "talk", 7.5, 0.5, { role: NARRATION_ROLE }));
+    const cut = plan(doc);
+    expect(cut.cuts[0]!.removedRanges.map((range) => [Number(range.start.toFixed(3)), Number(range.end.toFixed(3))])).toEqual([[4, 4.8], [7.2, 7.5], [8, 8.8]]);
+    expect(sounds(applyEdit(doc, cut.command!).doc)).toEqual([["talk", 6.4, 6.9]]);
+
+    const silent = planSilenceCuts(buildView(doc), silenceTargets(buildView(doc)), { fps: FPS, peaks: new Float32Array(16 * FPS + 1), unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS);
+    expect(silent.command).toBeNull();
+    expect(silent.skipped).toEqual([{ reason: "silent", count: 4 }]);
   });
 });
 

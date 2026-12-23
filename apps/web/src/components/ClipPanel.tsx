@@ -1,13 +1,13 @@
-import { useLayoutEffect, useState } from "react";
 import { formatClock, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { mainVideoTrack, overlayTracks } from "../media/plan";
 import { ColorPicker } from "./ColorPicker";
 import { ClipFramePicker } from "./FramePicker";
 import { OverlayFramePicker } from "./OverlayFramePicker";
+import { MusicPanel, SoundOptions, VolumeSlider } from "./SoundTools";
 import { SpeedPicker } from "./SpeedPicker";
 import { TransitionPicker } from "./TransitionPicker";
-import { Button, Help, ToolTabs, useNativeChange } from "./ui";
+import { Button, Help, ToolTabs } from "./ui";
 
 const EPSILON = 1e-6;
 
@@ -30,15 +30,17 @@ export function placeOfClip(view: ProjectView, clipId: string): ClipPlace {
   return overlayTracks(view).some(has) ? "overlay" : "sound";
 }
 
-export function ClipPanel({ controller, view, clip, playhead, tool, setTool, onClose }: {
+export function ClipPanel({ controller, view, clip, playhead, tool, setTool, onSelect, onClose }: {
   controller: SessionController;
   view: ProjectView;
   clip: ClipView;
   playhead: number;
   tool: ClipTool;
   setTool: (tool: ClipTool) => void;
+  onSelect: (clipId: string) => void;
   onClose: () => void;
 }) {
+  if (clip.loop) return <MusicPanel controller={controller} view={view} clip={clip} playhead={playhead} onSelect={onSelect} onClose={onClose} />;
   const { fps } = view;
   const { analysis } = clip;
   const place = placeOfClip(view, clip.id);
@@ -82,12 +84,6 @@ function CutTools({ controller, view, clip, place, playhead, onDeleted }: { cont
   const { analysis } = clip;
   const frameOf = (seconds: number) => Math.round(seconds * fps);
   const inside = playhead > clip.start + EPSILON && playhead < clip.end - EPSILON;
-  const [volume, setVolume] = useState(Math.round(clip.volume * 100));
-  const volumeRef = useNativeChange<HTMLInputElement>((value) => {
-    const next = Number(value) / 100;
-    if (Math.abs(next - clip.volume) > EPSILON) controller.edit({ type: "set_clip_volume", clipId: clip.id, volume: next });
-  });
-  useLayoutEffect(() => setVolume(Math.round(clip.volume * 100)), [clip.volume]);
   const outside = "把播放頭移到片段中間";
   // 換順序只有主畫面軌：其他軌道（音樂、音效、子母畫面）沒有「前一段、後一段」的意思。
   const order = [...(mainVideoTrack(view)?.clips ?? [])].sort((a, b) => a.start - b.start).map((item) => item.id);
@@ -130,12 +126,8 @@ function CutTools({ controller, view, clip, place, playhead, onDeleted }: { cont
         {/* 其他軌道不補位：後面的音樂、音效、子母畫面是對著畫面放的，往前移就對不上了。 */}
         <Button tone="danger" className="col-span-2" disabled={!analysis.canDelete} onClick={() => remove(place === "main")}>{place === "main" ? "刪除並補位" : "刪除"}</Button>
       </div>
-      {photo ? null : (
-        <label className="block text-sm">
-          <span className="flex justify-between text-slate-300"><span>音量</span><span className="tabular-nums">{volume}%</span></span>
-          <input ref={volumeRef} type="range" min={0} max={200} step={5} value={volume} disabled={!analysis.canMove} onChange={(event) => setVolume(Number(event.target.value))} className="w-full accent-amber-400" aria-label="音量" />
-        </label>
-      )}
+      {photo ? null : <VolumeSlider controller={controller} clip={clip} />}
+      {place === "sound" ? <SoundOptions controller={controller} view={view} clip={clip} /> : null}
       {place === "overlay" && !photo ? <p className="text-xs text-slate-400">子母畫面加進來時是靜音的。調大之後，這裡的預覽還是聽不到它，輸出的影片才會有聲音。</p> : null}
       <Help summary={place === "main" ? "一格一格移、刪掉但留空隙" : "一格一格移"}>
         <div className="grid grid-cols-2 gap-2">

@@ -1,13 +1,13 @@
-import { alignTime, analyzeClip, asObjects, isFiniteNumber, isObject, isWhole, type ClipAnalysis, type JsonObject, type JsonValue } from "@cut/project-adapter";
+import { alignTime, analyzeClip, asObjects, isFiniteNumber, isObject, isWhole, loopOf, type ClipAnalysis, type JsonObject, type JsonValue } from "@cut/project-adapter";
 import { EditError } from "./commands";
+import { pinnedToStart } from "./music";
 import {
-  clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
+  clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, MAIN_TRACK, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
   sortByStart, sortCaptions, startOf, withoutKeys,
 } from "./support";
 
 /** 換順序、空出位置、複製：Editkin 沒有對應的指令，是掌鏡自己加的（結果是一般的片段，存出去電腦版照樣能用）。 */
 
-const MAIN = "video-main";
 /** 其他軌道的東西至少有這麼多疊在同一段上，換順序時才跟著那段走；橫跨好幾段的（背景音樂、整支的浮水印）留在原位。 */
 const BELONGS_SHARE = 0.5;
 
@@ -15,7 +15,7 @@ const BELONGS_SHARE = 0.5;
 function mainTrack(doc: JsonObject): { index: number; clips: JsonObject[] } {
   requireTimeline(doc);
   const tracks = asObjects(doc.tracks);
-  const index = tracks.findIndex((track) => track.id === MAIN);
+  const index = tracks.findIndex((track) => track.id === MAIN_TRACK);
   const track = tracks[index];
   if (!track) throw new EditError("這份專案沒有主畫面軌", "NOT_FOUND");
   if (track.locked === true) throw new EditError("軌道已鎖定（在 Editkin 解鎖後才能改）。", "BLOCKED", "locked-track");
@@ -157,7 +157,7 @@ export function insertGap(doc: JsonObject, at: number, seconds: number): JsonObj
     requireAllowed(analysis, analysis.canMove);
   }
   const later = (time: number) => time > at - tolerance;
-  const shiftClip = (clip: JsonObject): JsonObject => (later(startOf(clip)) ? { ...clip, timelineStart: alignTime(startOf(clip) + length, fps) } : clip);
+  const shiftClip = (clip: JsonObject): JsonObject => (later(startOf(clip)) && !pinnedToStart(clip) ? { ...clip, timelineStart: alignTime(startOf(clip) + length, fps) } : clip);
   const tracks = asObjects(doc.tracks).map((item, position) => {
     // 鎖定的軌道不動（和波紋刪除一樣）：使用者鎖起來就是不想被改到。
     if (position !== index && (item.locked === true || item.kind === "caption")) return item;
@@ -195,9 +195,10 @@ export function duplicateClip(doc: JsonObject, clipId: string, newClipId: string
   requireAllowed(analysis, analysis.canRetime);
   if (!newClipId.trim() || clipIdExists(doc, newClipId)) throw new EditError("新片段 id 重複或已經存在");
   if (isWhole(clip)) throw new EditError("這張圖整支都顯示，後面沒有地方放複製的：先改成只顯示一段時間。", "BLOCKED", "whole");
+  if (loopOf(clip) !== null) throw new EditError("這首音樂會自動接到片尾，不用複製。", "BLOCKED", "loop");
   const end = endOf(clip);
   const duration = num(clip.duration);
-  const onMain = track.id === MAIN;
+  const onMain = track.id === MAIN_TRACK;
   const room = onMain ? insertGap(doc, end, duration) : doc;
   const current = asObjects(asObjects(room.tracks)[trackIndex]!.clips);
   if (!onMain && current.some((other) => other !== clip && startOf(other) < end + duration - EPSILON && endOf(other) > end + EPSILON)) {

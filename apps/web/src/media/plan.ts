@@ -1,10 +1,11 @@
 import type { ColorValues } from "@cut/editor-core";
 import {
-  asObjects, BACKGROUND_MUSIC_ROLE, formatClock, isFrozen, isObject, sourceOffsetAt, type AssetView, type Backdrop, type CaptionView, type ClipShape, type ClipTiming,
+  asObjects, BACKGROUND_MUSIC_ROLE, formatClock, isFrozen, isObject, NARRATION_ROLE, SOUND_EFFECT_ROLE, sourceOffsetAt, type AssetView, type Backdrop, type CaptionView, type ClipShape, type ClipTiming,
   type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SlowZoom, type TrackView, type TransformView,
 } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
+import type { DuckWindow } from "./mastering";
 import { isNeutralTransform } from "./placement";
 import { segmentTransitions, transitionKind, type SegmentTransitions } from "./transitions";
 
@@ -34,10 +35,19 @@ export interface VisualSegment extends Segment {
   shape?: ClipShape;
 }
 
+/**
+ * 這段聲音輸出時怎麼處理：
+ * - music：背景音樂（素材標了 Editkin 的 background-music）。頭尾淡入淡出、有人講話時壓低。
+ * - effect：音效。不降噪（人聲降噪會把它當成噪音濾掉）、不拿去辨識字幕，其他和人聲一樣。
+ * - voice：其他全部（影片本身的聲音、旁白、電腦版放的聲音），和 Editkin 一樣當成人聲那一路。
+ */
+export type SoundRole = "voice" | "music" | "effect";
+
 export interface AudioSegment extends Segment {
   volume: number;
-  /** 背景音樂（素材標了 Editkin 的 background-music）：輸出時頭尾淡入淡出、有人講話時壓低；其他聲音都算人聲那一路。 */
-  music: boolean;
+  role: SoundRole;
+  /** 影片本身的聲音：旁白講話的這幾段要變小聲。 */
+  ducks?: readonly DuckWindow[];
 }
 
 export interface RenderPlan {
@@ -145,31 +155,63 @@ function audibleSegments(view: ProjectView, track: TrackView): AudioSegment[] {
   return track.clips.flatMap((clip): AudioSegment[] => {
     const asset = view.assetById.get(clip.assetId);
     if (!asset || clip.duration <= EPSILON || clip.hidden || clip.volume <= 0 || isSilentTiming(clip.timing) || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) return [];
-    return [{ ...segmentOf(clip), volume: clip.volume, music: asset.role === BACKGROUND_MUSIC_ROLE }];
+    return [{ ...segmentOf(clip), volume: clip.volume, role: soundRole(asset) }];
   });
 }
 
-/** 聲音軌（背景音樂、旁白）上要出聲的片段，依時間排序。預覽另外用一個播放器播它們，輸出時和主畫面的聲音混在一起。 */
-export function musicSegments(view: ProjectView): AudioSegment[] {
+export function soundRole(asset: AssetView | undefined): SoundRole {
+  return asset?.role === BACKGROUND_MUSIC_ROLE ? "music" : asset?.role === SOUND_EFFECT_ROLE ? "effect" : "voice";
+}
+
+/** 聲音軌（背景音樂、音效、旁白）上要出聲的片段，依時間排序。預覽另外播它們，輸出時和主畫面的聲音混在一起。 */
+export function trackSounds(view: ProjectView): AudioSegment[] {
   return view.tracks.filter((track) => track.kind === "audio").flatMap((track) => audibleSegments(view, track)).sort((a, b) => a.start - b.start);
+}
+
+/** 主畫面每一段影片本身的音量（片段 id → 倍數；0 是沒有聲音）。預覽用。 */
+export function mainVolumes(view: ProjectView): Map<string, number> {
+  const main = mainVideoTrack(view);
+  return new Map(main?.clips.map((clip) => [clip.id, main.muted ? 0 : Math.max(0, clip.volume)]));
+}
+
+/** 旁白講話、影片本身的聲音要讓開的時間（聲音軌上有設定的片段）。旁白自己沒有聲音（靜音、音量 0）就不用讓。 */
+export function duckWindows(view: ProjectView): DuckWindow[] {
+  return view.tracks.filter((track) => track.kind === "audio").flatMap((track) => {
+    const audible = new Set(audibleSegments(view, track).map((segment) => segment.clipId));
+    return track.clips.flatMap((clip) => (clip.duck !== null && clip.duck < 1 && audible.has(clip.id) ? [{ start: clip.start, end: clip.end, level: clip.duck }] : []));
+  });
 }
 
 /** 整支會出聲的片段（主畫面、疊加的畫面、聲音軌），依時間排序。 */
 export function soundSegments(view: ProjectView): AudioSegment[] {
   const main = mainVideoTrack(view);
-  return [...(main ? audibleSegments(view, main) : []), ...overlayTracks(view).flatMap((track) => audibleSegments(view, track)), ...musicSegments(view)]
-    .sort((a, b) => a.start - b.start);
+  const ducks = duckWindows(view);
+  const own = [...(main ? audibleSegments(view, main) : []), ...overlayTracks(view).flatMap((track) => audibleSegments(view, track))]
+    .map((segment) => (ducks.length ? { ...segment, ducks } : segment));
+  return [...own, ...trackSounds(view)].sort((a, b) => a.start - b.start);
+}
+
+/** 自動字幕另外聽聲音軌的哪些：旁白（一定是講話，預設就聽）；沒有旁白時是其他聲音（可能是音樂，要自己勾）。 */
+export interface ExtraSpeech {
+  kind: "narration" | "other";
+  count: number;
 }
 
 /**
  * 自動字幕只聽主畫面軌（影片本身的聲音）：背景音樂混進去，Whisper 會把旋律聽成字，
- * 或在只有音樂的段落編出「謝謝觀看」之類的句子。旁白放在聲音軌的專案，由使用者勾選改用完整的 plan。
+ * 或在只有音樂的段落編出「謝謝觀看」之類的句子。旁白、電腦版放在聲音軌的錄音，用 withExtra 一起聽。
  */
-export function mainTrackSpeech(plan: Pick<RenderPlan, "audio" | "duration" | "missingAudio">, view: ProjectView): Pick<RenderPlan, "audio" | "duration" | "missingAudio"> {
-  const ids = new Set(mainVideoTrack(view)?.clips.map((clip) => clip.id));
-  const audio = plan.audio.filter((segment) => ids.has(segment.clipId));
+export function speechOf(plan: Pick<RenderPlan, "audio" | "duration" | "missingAudio">, view: ProjectView, withExtra: boolean): Pick<RenderPlan, "audio" | "duration" | "missingAudio"> & { extra: ExtraSpeech | null } {
+  const main = new Set(mainVideoTrack(view)?.clips.map((clip) => clip.id));
+  const others = plan.audio.filter((segment) => !main.has(segment.clipId) && segment.role !== "effect");
+  const narration = others.filter((segment) => view.assetById.get(segment.assetId)?.role === NARRATION_ROLE);
+  const extra = narration.length ? narration : others;
+  const audio = plan.audio.filter((segment) => main.has(segment.clipId) || (withExtra && extra.includes(segment)));
   const used = new Set(audio.map((segment) => segment.assetId));
-  return { audio, duration: plan.duration, missingAudio: plan.missingAudio.filter((asset) => used.has(asset.id)) };
+  return {
+    audio, duration: plan.duration, missingAudio: plan.missingAudio.filter((asset) => used.has(asset.id)),
+    extra: extra.length ? { kind: narration.length ? "narration" : "other", count: extra.length } : null,
+  };
 }
 
 /**

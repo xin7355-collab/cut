@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes } from "./format";
+import { formatBytes, formatLength } from "./format";
 
 describe("formatBytes", () => {
   it("依大小換單位：小檔不會變成 0.0 MB，大檔用 GB", () => {
@@ -19,5 +19,21 @@ describe("formatBytes", () => {
     expect(formatBytes(-5)).toBe("0 B");
     expect(formatBytes(Number.NaN)).toBe("0 B");
     expect(formatBytes(Number.POSITIVE_INFINITY)).toBe("0 B");
+  });
+});
+
+describe("formatLength", () => {
+  it("一分鐘以內留一位小數，以上寫幾分幾秒", () => {
+    expect(formatLength(0)).toBe("0.0 秒");
+    expect(formatLength(8.34)).toBe("8.3 秒");
+    expect(formatLength(60)).toBe("1 分 0 秒");
+    expect(formatLength(65.4)).toBe("1 分 5 秒");
+    expect(formatLength(3599.7)).toBe("60 分 0 秒");
+  });
+
+  it("差一點滿一分鐘時不會寫成「60.0 秒」「1 分 60 秒」", () => {
+    expect(formatLength(59.9)).toBe("59.9 秒");
+    expect(formatLength(59.96)).toBe("1 分 0 秒");
+    expect(formatLength(119.7)).toBe("2 分 0 秒");
   });
 });

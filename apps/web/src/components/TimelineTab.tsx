@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { alignTime, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
+import { songOf } from "../media/addMusic";
+import type { TimelineBeat } from "../media/beatCuts";
 import { useMedia } from "../media/library";
 import { clipCentrePatch } from "../media/overlayPlace";
 import { mainVideoTrack, visualSegments } from "../media/plan";
@@ -12,13 +14,17 @@ import { playheadToShow, type Selection, type Span } from "../state/selection";
 import { CopyProgress, MediaNotice } from "./media";
 import { AIDirector } from "./AIDirector";
 import { AddMedia } from "./AddMedia";
+import { AddMusic } from "./AddMusic";
+import { AddSound } from "./AddSound";
+import { BeatCut } from "./BeatCut";
 import { ClipOrder } from "./ClipOrder";
 import { ClipPanel, placeOfClip, type ClipTool } from "./ClipPanel";
 import { CoverPhoto } from "./CoverPhoto";
 import { CanvasPicker } from "./FramePicker";
 import { MyStyles } from "./MyStyles";
 import { OverlayTools } from "./OverlayTools";
-import { PreviewPlayer } from "./PreviewPlayer";
+import { PreviewPlayer, type PreviewControls } from "./PreviewPlayer";
+import { recordingBar, RecordingCountdown, RecordVoice, useNarration } from "./RecordVoice";
 import { SilenceCut } from "./SilenceCut";
 import { SlowZoomAll } from "./SlowZoom";
 import { Timeline } from "./Timeline";
@@ -30,7 +36,7 @@ const ZOOM_LEVELS = [2, 4, 8, 16, 32, 64, 128, 256, 512];
 const EPSILON = 1e-6;
 
 /** 沒有選東西時的工具：對整支影片做的事。 */
-export type ProjectTool = "add" | "overlay" | "order" | "whole" | "auto";
+export type ProjectTool = "add" | "sound" | "overlay" | "order" | "whole" | "auto";
 
 interface TimelineProps {
   controller: SessionController;
@@ -82,13 +88,18 @@ export function TimelineTab(props: TimelineProps) {
   const segments = useMemo(() => visualSegments(view), [view]);
   const linkedAny = segments.some((segment) => media.has(segment.assetId));
   /**
-   * 自動剪空白、AI 剪輯導演算出來、還沒套用的「會被剪掉的地方」：畫在主畫面軌上讓使用者先看。
-   * 兩個工具各一格：一個收掉預覽時不會把另一個的也清掉。
+   * 自動剪空白、AI 剪輯導演、卡點算出來、還沒套用的「會被剪掉的地方」：畫在主畫面軌上讓使用者先看。
+   * 每個工具各一格：一個收掉預覽時不會把別的也清掉。
    */
-  const [previews, setPreviews] = useState<{ silence: TimeRange[] | null; director: TimeRange[] | null }>({ silence: null, director: null });
+  const [previews, setPreviews] = useState<Partial<Record<"silence" | "director" | "beat", TimeRange[] | null>>>({});
   const previewSilence = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, silence: ranges })), []);
   const previewDirector = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, director: ranges })), []);
-  const cutPreview = useMemo(() => [...(previews.director ?? []), ...(previews.silence ?? [])], [previews]);
+  const previewBeat = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, beat: ranges })), []);
+  const cutPreview = useMemo(() => Object.values(previews).flatMap((ranges) => ranges ?? []), [previews]);
+  const [beats, setBeats] = useState<TimelineBeat[] | null>(null);
+
+  const player = useRef<PreviewControls>(null);
+  const narration = useNarration(controller, view, aligned, setPlayhead, player);
 
   /** 選了東西時停在畫面上方的預覽，和它下面的編輯面板。 */
   const preview = useRef<HTMLDivElement>(null);
@@ -111,7 +122,9 @@ export function TimelineTab(props: TimelineProps) {
     if (next.kind === "clip") props.setClipTool("frame");
     show(next, span);
   };
-  const toggleClip = (picked: ClipView) => {
+  const toggleClip = (tapped: ClipView) => {
+    // 自動接到片尾的音樂，點哪一段都是選整首；後面幾段會隨影片長度增減，選第一段才不會突然不見。
+    const picked = songOf(view, tapped)[0]!;
     if (picked.id === clip?.id) setSelection(null);
     else if (placeOfClip(view, picked.id) === "overlay") show({ kind: "clip", id: picked.id }, picked);
     else setSelection({ kind: "clip", id: picked.id });
@@ -134,6 +147,7 @@ export function TimelineTab(props: TimelineProps) {
   // 電腦專案沒連結影片時不能加素材（加進來也沒有檔案可以帶回電腦），整組不顯示。
   const groups: Array<{ id: ProjectTool; label: string }> = [
     ...(linkedAny ? [{ id: "add" as const, label: "加入" }] : []),
+    ...(hasClips && linkedAny ? [{ id: "sound" as const, label: "聲音" }] : []),
     ...(hasClips ? [{ id: "overlay" as const, label: "疊加" }] : []),
     { id: "order", label: "順序" },
     { id: "whole", label: "整支" },
@@ -147,7 +161,19 @@ export function TimelineTab(props: TimelineProps) {
       {linkedAny ? (
         <>
           <div ref={preview} className={selected ? STICKY_PREVIEW : ""}>
-            <PreviewPlayer sessionKey={session.key} view={view} doc={session.history.present} playhead={playhead} setPlayhead={setPlayhead} selection={selection} onSelect={setSelection} onMove={move} />
+            <PreviewPlayer
+              sessionKey={session.key}
+              view={view}
+              doc={session.history.present}
+              playhead={playhead}
+              setPlayhead={setPlayhead}
+              selection={selection}
+              onSelect={setSelection}
+              onMove={move}
+              controls={player}
+              overlay={<RecordingCountdown phase={narration.phase} />}
+              bar={recordingBar(narration)}
+            />
           </div>
           <CopyProgress sessionKey={session.key} />
         </>
@@ -179,6 +205,7 @@ export function TimelineTab(props: TimelineProps) {
         onSelectTitle={(picked) => (picked.id === title?.id ? setSelection(null) : show({ kind: "graphic", id: picked.id }, picked))}
         openCaption={props.openCaption}
         cutPreview={cutPreview}
+        beats={beats}
       />
       <div className="flex items-center justify-between gap-2 px-4">
         <Button tone="ghost" aria-label="縮小時間軸" disabled={zoomIndex <= 0} onClick={() => setZoom(ZOOM_LEVELS[zoomIndex - 1] ?? zoom)}>－</Button>
@@ -188,7 +215,7 @@ export function TimelineTab(props: TimelineProps) {
       {selected ? (
         <div ref={panel} className="px-4">
           {clip ? (
-            <ClipPanel key={clip.id} controller={controller} view={view} clip={clip} playhead={aligned} tool={props.clipTool} setTool={props.setClipTool} onClose={() => setSelection(null)} />
+            <ClipPanel key={clip.id} controller={controller} view={view} clip={clip} playhead={aligned} tool={props.clipTool} setTool={props.setClipTool} onSelect={(id) => setSelection({ kind: "clip", id })} onClose={() => setSelection(null)} />
           ) : title ? (
             <TitlePanel key={title.id} controller={controller} view={view} title={title} playhead={aligned} onAdded={added} onClose={() => setSelection(null)} />
           ) : null}
@@ -199,6 +226,14 @@ export function TimelineTab(props: TimelineProps) {
         <p className="text-sm text-slate-400">點時間軸上的片段，可以分割、變速、加轉場和濾鏡；點紫色方塊改字幕。</p>
         <ToolTabs label="整支影片的工具" tools={groups} value={group} onChange={props.setProjectTool} />
         {linkedAny ? <div hidden={group !== "add"}><AddMedia controller={controller} view={view} playhead={aligned} /></div> : null}
+        {hasClips && linkedAny ? (
+          <div className="space-y-2" hidden={group !== "sound"}>
+            <AddMusic controller={controller} view={view} playhead={aligned} />
+            <BeatCut controller={controller} view={view} active={group === "sound" && !selected} onPreview={previewBeat} onBeats={setBeats} />
+            <AddSound controller={controller} view={view} playhead={aligned} />
+            <RecordVoice narration={narration} view={view} playhead={aligned} />
+          </div>
+        ) : null}
         {hasClips ? <div hidden={group !== "overlay"}><OverlayTools controller={controller} view={view} playhead={aligned} linked={linkedAny} onAdded={added} /></div> : null}
         <div hidden={group !== "order"}>
           <ClipOrder

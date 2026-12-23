@@ -1,16 +1,17 @@
 import {
   alignTime, asObjects, captionOwnProblem, CAPTION_STYLE_RULES, editabilityOf, EDITKIN_DEFAULT_LAYER, externalReferences, isFiniteNumber, isObject, isWhole,
-  newErrors, validateEditable, withOwn, type Issue, type JsonObject, type JsonValue,
+  loopOf, newErrors, validateEditable, withOwn, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import { duplicateClip, insertGap, renameProject, reorderClips } from "./arrange";
 import {
   COLOR_KEYS, EditError, TRANSFORM_KEYS, type AssetInput, type CaptionInput, type CaptionOwnPatch, type CaptionPatch, type CaptionStylePatch, type ClipInput,
   type ColorKey, type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
 } from "./commands";
+import { editLoop, releaseLoop, settleLoops } from "./music";
 import { addMotionGraphic, addTrack, deleteMotionGraphic, releaseWhole, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
 import { freezeFrame, setClipSpeed, setStillDuration, sliceFields } from "./retime";
 import {
-  clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
+  clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, MAIN_TRACK, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
   sortByStart, sortCaptions, startOf, withoutKeys,
 } from "./support";
 
@@ -69,7 +70,7 @@ export function applyEdit(doc: JsonObject, command: EditCommand, options: ApplyO
     resolved = result.command;
     next = settleTransitions(doc, result.doc, SETTLE_MODE[command.type]);
   }
-  next = settleWhole(next);
+  next = settleLoops(settleWhole(next));
   const problems = newErrors(issuesOf(doc), issuesOf(next));
   if (problems.length) throw new EditError(`這樣改 Editkin 會打不開：${problems[0]!.message}`, "WOULD_BREAK_EDITKIN");
   return { doc: next, command: resolved };
@@ -279,7 +280,8 @@ function clearBrokenTransitions(clips: JsonObject[]): JsonObject[] {
 
 // ───────────── 片段 ─────────────
 
-function splitClip(doc: JsonObject, clipId: string, at: number, newClipId: string): JsonObject {
+function splitClip(before: JsonObject, clipId: string, at: number, newClipId: string): JsonObject {
+  const doc = releaseLoop(before, clipId);
   const { trackIndex, clipIndex, track, clip, fps, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canRetime);
   if (!newClipId.trim()) throw new EditError("新片段 id 不可空白");
@@ -318,9 +320,12 @@ function splitClip(doc: JsonObject, clipId: string, at: number, newClipId: strin
 function deleteClip(doc: JsonObject, clipId: string, ripple: boolean): JsonObject {
   const { trackIndex, track, clip, fps, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canDelete);
+  // 自動接到片尾的音樂是一整首：只刪其中一段，下一步又會被補回來。
+  const song = editLoop(doc, clipId, "delete");
+  if (song) return song;
   const rippleStart = alignTime(num(clip.timelineStart) + num(clip.duration), fps);
   const rippleDuration = num(clip.duration);
-  const isMainVideo = track.id === "video-main";
+  const isMainVideo = track.id === MAIN_TRACK;
   if (ripple && isMainVideo && hasUnknownTimedContainers(doc)) {
     throw new EditError("這份新版專案有手機不認識的時間元素（例如第二條字幕軌），波紋刪除可能讓它們錯位。請改用一般刪除，或在電腦上做。", "UNKNOWN_TIMED_CONTENT");
   }
@@ -377,6 +382,8 @@ function rippleProjectLevel(doc: JsonObject, rippleStart: number, shift: (value:
 function moveClip(doc: JsonObject, clipId: string, timelineStart: number): JsonObject {
   const { trackIndex, track, clip, fps, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canMove);
+  const song = editLoop(doc, clipId, { moveTo: timelineStart });
+  if (song) return song;
   const aligned = alignTime(timelineStart, fps);
   if (!Number.isFinite(aligned)) throw new EditError("移動位置不合法", "OUT_OF_RANGE");
   if (aligned < 0) throw new EditError("片段不能移到 0 秒以前", "OUT_OF_RANGE");
@@ -384,7 +391,11 @@ function moveClip(doc: JsonObject, clipId: string, timelineStart: number): JsonO
   return replaceTrackClips(doc, trackIndex, sortByStart(clips));
 }
 
-function trimClip(doc: JsonObject, clipId: string, rawSeconds: number, edge: "start" | "end"): JsonObject {
+function trimClip(before: JsonObject, clipId: string, rawSeconds: number, edge: "start" | "end"): JsonObject {
+  // 剪開頭是跳過前奏，整首照樣自動接；剪結尾是要它早點停，就不再自動接了。
+  const song = edge === "start" ? editLoop(before, clipId, { skip: rawSeconds }) : null;
+  if (song) return song;
+  const doc = releaseLoop(before, clipId);
   const { trackIndex, track, clip, fps, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canRetime);
   const duration = num(clip.duration);
@@ -416,6 +427,8 @@ function setVolume(doc: JsonObject, clipId: string, volume: number): JsonObject 
   const { trackIndex, track, clip, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canMove);
   if (!Number.isFinite(volume) || volume < 0 || volume > 2) throw new EditError("音量必須介於 0% 與 200%", "OUT_OF_RANGE");
+  const song = editLoop(doc, clipId, { volume });
+  if (song) return song;
   const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? { ...clip, volume } : candidate));
   return replaceTrackClips(doc, trackIndex, clips);
 }
@@ -454,8 +467,8 @@ function smartCutClip(doc: JsonObject, clipId: string, keepRanges: readonly Keep
   const clipStart = num(clip.timelineStart);
   const clipEnd = clipStart + duration;
   for (const other of asObjects(doc.tracks).flatMap((track) => asObjects(track.clips))) {
-    // 「整支都顯示」的圖片剪完會自己對齊新的長度，不會對不上。
-    if (other.id !== clipId && !isWhole(other) && startOf(other) < clipEnd - EPSILON && clipStart < endOf(other) - EPSILON) {
+    // 「整支都顯示」的圖片、自動接到片尾的音樂剪完會自己對齊新的長度，不會對不上。
+    if (other.id !== clipId && !isWhole(other) && loopOf(other) === null && startOf(other) < clipEnd - EPSILON && clipStart < endOf(other) - EPSILON) {
       throw new EditError("同一段時間還有其他片段（例如背景音樂）：先移開它再自動剪，不然剪完會對不上畫面。", "OVERLAPPING_CLIPS");
     }
   }
@@ -477,25 +490,28 @@ function smartCutClip(doc: JsonObject, clipId: string, keepRanges: readonly Keep
     return segment;
   });
   const removed = alignTime(duration - (cursor - clipStart), fps);
-  const kept = new Set(segmentIds);
-  const tracks = asObjects(doc.tracks).map((track, index) => {
-    const original = asObjects(track.clips);
-    let clips = index === trackIndex ? sortByStart([...original.filter((item) => item.id !== clipId), ...segments]) : original;
-    // Editkin 這裡用半格的容差、而且所有軌道都移（鎖定的也是），跟波紋刪除不同。
-    if (removed > 0) {
-      clips = mapIfChanged(clips, (item) => (!kept.has(item.id as string) && isFiniteNumber(item.timelineStart) && item.timelineStart >= clipEnd - tolerance
-        ? { ...item, timelineStart: alignTime(item.timelineStart - removed, fps) }
-        : item));
-    }
-    return clips === original ? track : { ...track, clips };
-  });
-
   const keptBefore = (relative: number) => ranges.reduce((sum, range) => sum + Math.max(0, Math.min(relative, range.end) - range.start), 0);
   const mapTime = (time: number) => {
     if (time <= clipStart) return time;
     if (time >= clipEnd) return alignTime(time - removed, fps);
     return alignTime(clipStart + keptBefore(time - clipStart), fps);
   };
+  const kept = new Set(segmentIds);
+  const tracks = asObjects(doc.tracks).map((track, index) => {
+    const original = asObjects(track.clips);
+    let clips = index === trackIndex ? sortByStart([...original.filter((item) => item.id !== clipId), ...segments]) : original;
+    // Editkin 這裡用半格的容差、而且所有軌道都移（鎖定的也是），跟波紋刪除不同。
+    if (removed > 0) {
+      clips = mapIfChanged(clips, (item) => {
+        if (kept.has(item.id as string) || !isFiniteNumber(item.timelineStart)) return item;
+        if (item.timelineStart >= clipEnd - tolerance) return { ...item, timelineStart: alignTime(item.timelineStart - removed, fps) };
+        // 自動接的音樂可以從片段中間開始放：起點換算成剪完的時間，後面幾段會重新鋪。
+        return loopOf(item) !== null && item.timelineStart > clipStart ? { ...item, timelineStart: mapTime(item.timelineStart) } : item;
+      });
+    }
+    return clips === original ? track : { ...track, clips };
+  });
+
   const captions = sortCaptions(asObjects(doc.captions).flatMap((caption) => {
     const start = mapTime(num(caption.start));
     const end = mapTime(num(caption.start) + num(caption.duration));
@@ -762,7 +778,8 @@ function addClip(doc: JsonObject, input: ClipInput): JsonObject {
     throw new EditError(track.kind === "video" ? "畫面軌只能放影片或照片" : "聲音軌只能放聲音或影片", "TRACK_KIND");
   }
   const end = start + length;
-  if (asObjects(track.clips).some((other) => startOf(other) < end - EPSILON && start < endOf(other) - EPSILON)) {
+  // 自動接到片尾的音樂會讓出位置（settleLoops）；讓不開的（壓到它的開頭）最後檢查時擋下。
+  if (asObjects(track.clips).some((other) => loopOf(other) === null && startOf(other) < end - EPSILON && start < endOf(other) - EPSILON)) {
     throw new EditError("這個時間已經有片段了：換個時間點，或先把那段移開。", "OVERLAP");
   }
   const clip: JsonObject = {

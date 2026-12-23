@@ -47,12 +47,20 @@ export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" 
 }
 
 /** 對整支影片的工具一次只看一組，而且沒選片段時才看得到：先放開選著的片段，再切過去。 */
-export async function openProjectTool(page: Page, name: "加入" | "疊加" | "順序" | "整支" | "自動") {
-  const done = page.getByTestId("clip-panel").getByRole("button", { name: "完成", exact: true });
+export async function openProjectTool(page: Page, name: "加入" | "聲音" | "疊加" | "順序" | "整支" | "自動") {
+  const done = page.getByTestId("clip-panel").or(page.getByTestId("music-panel")).getByRole("button", { name: "完成", exact: true });
   if (await done.isVisible()) await done.click();
   const tab = page.getByRole("tablist", { name: "整支影片的工具" }).getByRole("tab", { name, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
+/** 「聲音」那組裡的一個工具：展開來（已經展開的不收起來）。 */
+export async function openSoundTool(page: Page, testId: "add-music" | "beat-cut" | "add-sound" | "record-voice"): Promise<Locator> {
+  await openProjectTool(page, "聲音");
+  const tool = page.getByTestId(testId);
+  if (!(await tool.evaluate((element: HTMLDetailsElement) => element.open))) await tool.locator("summary").first().click();
+  return tool;
 }
 
 /** 到「字幕」分頁、切到某個工具。 */

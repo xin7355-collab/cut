@@ -7,6 +7,7 @@ import { localVerdicts, mergeVerdicts, planDirectorCuts, planParts, transcriptOf
 import { askDirector } from "../media/directorService";
 import { loadPunchIn, savePunchIn, withPunchIn } from "../media/punch";
 import type { TimeRange } from "../media/silence";
+import { formatLength } from "../lib/format";
 import { toast } from "../lib/toast";
 import { holdScreen } from "../lib/wakeLock";
 import { AiError, AiFailures, aiErrorText, aiNotReady, AiPrivacy, AiProgress, AiServiceSettings } from "./AiService";
@@ -65,10 +66,6 @@ type Status =
   /** doc：產生建議時的專案。之後又改過，句子的位置就對不上了，要重新產生。 */
   | { kind: "done"; doc: JsonObject; method: Method; lines: Line[]; verdicts: Map<string, Verdict>; summaries: string[]; failures: PartFailure[]; used: DayMonth | null; limits: DayMonth | null }
   | { kind: "error"; message: string };
-
-function seconds(value: number): string {
-  return value >= 60 ? `${Math.floor(value / 60)} 分 ${Math.round(value % 60)} 秒` : `${value.toFixed(1)} 秒`;
-}
 
 /**
  * AI 剪輯導演：看字幕（逐字稿）挑出可以剪掉的句子——語助詞、重講的、（用 AI 時）離題或太長的。
@@ -154,7 +151,7 @@ export function AIDirector({ controller, view, onPreview }: { controller: Sessio
     // 失敗時 controller 會顯示原因（例如這份專案的字幕只能檢視）；畫面保留，讓使用者看完再決定。
     if (!controller.edit(punch ? withPunchIn(doc, view, cut.command) : cut.command)) return;
     setStatus({ kind: "idle" });
-    toast(`已剪掉 ${cut.lines.length} 句，共 ${seconds(cut.removedSeconds)}。不滿意可以按上方的「復原」。`, "success");
+    toast(`已剪掉 ${cut.lines.length} 句，共 ${formatLength(cut.removedSeconds)}。不滿意可以按上方的「復原」。`, "success");
   };
 
   const running = status.kind === "running";
@@ -190,7 +187,7 @@ export function AIDirector({ controller, view, onPreview }: { controller: Sessio
             <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="ai-director-result">
               {suggestions.length ? (
                 <p className="text-slate-100" data-testid="ai-director-summary">
-                  建議剪掉 {suggestions.length} 句；勾選的 {cut.lines.length} 句共 {seconds(cut.removedSeconds)}（時間軸上紅色的地方）。影片約 {seconds(view.duration)} → {seconds(Math.max(0, view.duration - cut.removedSeconds))}。
+                  建議剪掉 {suggestions.length} 句；勾選的 {cut.lines.length} 句共 {formatLength(cut.removedSeconds)}（時間軸上紅色的地方）。影片約 {formatLength(view.duration)} → {formatLength(Math.max(0, view.duration - cut.removedSeconds))}。
                 </p>
               ) : (
                 <p className="text-slate-100" data-testid="ai-director-summary">沒有找到要剪的句子。{status.method === "local" ? "本機整理只找語助詞和重講的句子；想剪離題的部分可以改用 AI。" : ""}</p>
@@ -244,7 +241,7 @@ export function AIDirector({ controller, view, onPreview }: { controller: Sessio
       <Help summary="怎麼決定剪哪裡？">
         <p>本機整理：整句只有「嗯、呃、那個、然後」這類語助詞的剪掉；8 秒內把同一句重講一次的，剪掉前面那次。</p>
         <p>AI：只回答「第幾句到第幾句可以剪、為什麼」，不會改字幕文字；有指定長度時會挑到大約那個長度。</p>
-        <p>剪的時候連同這幾句前後的停頓一起剪，但會留 0.25 秒，接起來比較自然；疊了背景音樂、或片段太短的地方不剪，並說明原因。</p>
+        <p>剪的時候連同這幾句前後的停頓一起剪，但會留 0.25 秒，接起來比較自然。旁白講的句子，旁白也剪在同一個地方；音效、子母畫面、字卡會跟著畫面往前移。不能剪的句子會列出原因。</p>
       </Help>
     </Section>
   );
