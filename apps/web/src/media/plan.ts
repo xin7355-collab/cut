@@ -1,7 +1,7 @@
 import type { ColorValues } from "@cut/editor-core";
 import {
   asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyOf, formatClock, isFrozen, isObject, NARRATION_ROLE, SOUND_EFFECT_ROLE, sourceOffsetAt, type AssetView, type Backdrop, type Behind, type CaptionView, type ChromaKey, type ClipShape,
-  type ClipTiming, type FollowPath, type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SlowZoom, type TrackView, type TransformView,
+  type ClipTiming, type FollowPath, type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SlowZoom, type SteadyPath, type TrackView, type TransformView,
 } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
@@ -42,6 +42,8 @@ export interface VisualSegment extends Segment {
   behind?: Behind;
   /** 畫面跟著人走的路徑（主畫面才有）。 */
   follow?: FollowPath;
+  /** 防手震：每一格往回移多少。 */
+  steady?: SteadyPath;
 }
 
 /**
@@ -164,6 +166,8 @@ function drawableSegments(view: ProjectView, track: TrackView, main: boolean): V
       ...(clip.shape ? { shape: clip.shape } : {}),
       ...cutoutOf(clip),
       ...(clip.follow && main && !animated ? { follow: clip.follow } : {}),
+      // 防手震是把素材自己的晃動移掉，和位置動畫不衝突。
+      ...(clip.steady && asset.kind === "video" ? { steady: clip.steady } : {}),
     }];
   }).sort((a, b) => a.start - b.start);
 }

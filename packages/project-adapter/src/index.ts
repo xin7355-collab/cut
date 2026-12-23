@@ -2,6 +2,7 @@ export * from "./json";
 export * from "./time";
 export * from "./timing";
 export * from "./cutout";
+export * from "./steady";
 export * from "./own";
 export * from "./captionLook";
 export * from "./graphics";

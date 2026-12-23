@@ -1,5 +1,6 @@
 import { isBehind, isFollowPath, type Behind, type FollowPath } from "./cutout";
 import { isFiniteNumber, isObject, type JsonObject, type JsonValue } from "./json";
+import { steadyPathOf, type SteadyPath } from "./steady";
 import { OWN_KEY } from "./timing";
 
 /**
@@ -62,7 +63,7 @@ export function ownOf(target: JsonObject): JsonObject {
 
 /** 片段的畫面設定哪裡不合法（null = 沒有設定，或合法）。 */
 export function clipOwnProblem(clip: JsonObject): string | null {
-  const { motion, shape, whole, loop, duck, cutout, behind, follow } = ownOf(clip);
+  const { motion, shape, whole, loop, duck, cutout, behind, follow, steady } = ownOf(clip);
   if (motion !== undefined && (!isObject(motion) || !zoomOk(motion.from) || !zoomOk(motion.to))) return `推近、拉遠的倍數要在 ${ZOOM_RANGE.min}～${ZOOM_RANGE.max} 之間`;
   if (shape !== undefined && !SHAPES.has(shape)) return "畫面的形狀不對";
   if (whole !== undefined && typeof whole !== "boolean") return "「整支都顯示」的設定不對";
@@ -71,6 +72,7 @@ export function clipOwnProblem(clip: JsonObject): string | null {
   if (cutout !== undefined && cutout !== "person") return "去背的設定不對";
   if (behind !== undefined && !isBehind(behind)) return "去背之後「後面放什麼」的設定不對";
   if (follow !== undefined && !(isObject(follow) && isFollowPath(follow.path))) return "「畫面跟著人」的資料不對";
+  if (steady !== undefined && !steadyPathOf(steady)) return "防手震的資料不對";
   return null;
 }
 
@@ -125,6 +127,11 @@ export function behindOf(clip: JsonObject): Behind | null {
 export function followOf(clip: JsonObject): FollowPath | null {
   const { follow } = ownOf(clip);
   return isObject(follow) && isFollowPath(follow.path) ? follow.path : null;
+}
+
+/** 防手震：每一格往回移多少；沒開是 null。 */
+export function steadyOf(clip: JsonObject): SteadyPath | null {
+  return steadyPathOf(ownOf(clip).steady);
 }
 
 /** 專案的背景設定哪裡不合法。 */

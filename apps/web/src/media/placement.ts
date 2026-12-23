@@ -175,6 +175,7 @@ export function hasRoom(transform: Pick<TransformView, "scale" | "rotation">, so
 }
 
 export type FitMode = "fit" | "fill" | "custom";
+type Mode = Exclude<FitMode, "custom">;
 
 /**
  * 片段目前符合哪種擺法（置中、倍數剛好是那種擺法的倍數；不透明度另外調，不影響擺法）。兩種可以同時成立：
@@ -219,7 +220,7 @@ export interface FramedClip {
 }
 
 /** 讓片段變成某種擺法的位置修改（旋轉、不透明度不動）；算不出倍數（不知道畫面大小）是 null。 */
-export function framingPatch(clip: FramedClip, project: Size, mode: Exclude<FitMode, "custom">): { x: number; y: number; scale: number } | null {
+export function framingPatch(clip: FramedClip, project: Size, mode: Mode): { x: number; y: number; scale: number } | null {
   const scale = mode === "fill" ? fillScale(clip.source, project, clip.transform.rotation) : fitScale(clip.source, project, clip.transform.rotation);
   // 不轉的時候完整顯示一定是 1（Editkin 的預設擺法），不知道畫面大小也一樣。
   if (scale === null) return mode === "fit" && clip.transform.rotation === 0 ? { x: 0, y: 0, scale: 1 } : null;
@@ -227,7 +228,7 @@ export function framingPatch(clip: FramedClip, project: Size, mode: Exclude<FitM
 }
 
 /** 一組片段整體的擺法：全部填滿（或比例剛好一樣）是 fill，全部完整顯示是 fit，有不一樣的是 mixed。沒有片段是 fit。 */
-export function overallFitMode(clips: readonly FramedClip[], project: Size): Exclude<FitMode, "custom"> | "mixed" {
+export function overallFitMode(clips: readonly FramedClip[], project: Size): Mode | "mixed" {
   const matches = clips.map((clip) => fitMatches(clip.transform, clip.source, project));
   if (matches.every((match) => match.fit)) return "fit";
   if (matches.every((match) => match.fill)) return "fill";
@@ -235,17 +236,46 @@ export function overallFitMode(clips: readonly FramedClip[], project: Size): Exc
 }
 
 /**
- * 換畫面比例時，原本是完整顯示或填滿畫面的片段照新畫布重算倍數、維持同一種擺法（填滿的換了比例還是填滿）；
- * 自訂過位置的片段不動（使用者自己擺的，不幫他改）。回傳 [片段 id, 位置修改]。
+ * 自己調過大小、位置的片段（包括「一大一小」自動放大的），換了比例要多大、放哪裡：
+ * 比填滿更大的，照樣比填滿大那麼多倍；故意縮小的照樣縮小；介於完整顯示和填滿之間的，照比例落在中間。
+ * 畫布中間原本看到的那一點還是在中間，但不會移到露出黑邊；本來就有黑邊的方向，照畫布的比例移。
  */
-export function reframe(clips: readonly FramedClip[], from: Size, to: Size): [string, { x: number; y: number; scale: number }][] {
-  const result: [string, { x: number; y: number; scale: number }][] = [];
-  for (const clip of clips) {
-    if (!clip.editable) continue;
-    const mode = fitModeOf(clip.transform, clip.source, from);
-    if (mode === "custom") continue;
-    const patch = framingPatch(clip, to, mode);
-    if (patch && Math.abs(patch.scale - clip.transform.scale) > 1e-9) result.push([clip.id, patch]);
-  }
-  return result;
+function carried({ x, y, scale, rotation }: TransformView, source: Size, from: Size, to: Size, wanted?: Mode): { x: number; y: number; scale: number } {
+  const [whole, covered] = [fitScale(source, from, rotation)!, fillScale(source, from, rotation)!];
+  const [nextWhole, nextCovered] = [fitScale(source, to, rotation)!, fillScale(source, to, rotation)!];
+  // 影片和原本的畫布比例一樣：完整顯示就是填滿，換了比例照預設擺法完整顯示（和沒調過的片段一樣）。
+  const alike = covered - whole < 1e-3;
+  const base = (wanted ?? (alike ? "fit" : "fill")) === "fill" ? nextCovered : nextWhole;
+  const exact = scale >= covered ? base * (scale / covered)
+    : scale < whole - 1e-3 ? nextWhole * (scale / whole)
+      : wanted ? base : nextWhole + (alike ? 0 : (scale - whole) / (covered - whole)) * (nextCovered - nextWhole);
+  const next = Math.ceil(exact * 10_000 - 1e-6) / 10_000;
+
+  const before = spare({ scale, rotation }, source, from);
+  const after = spare({ scale: next, rotation }, source, to);
+  const { cos, sin } = before;
+  const [wide, high] = [(x / from.width) * to.width, (y / from.height) * to.height];
+  const move = (moved: number, relative: number, [half, room]: [number, number], [nextHalf, nextRoom]: [number, number]) => {
+    if (nextRoom <= 0) return room <= 0 ? relative : 0;
+    return Math.max(-nextRoom, Math.min(nextRoom, (moved / (half * scale)) * nextHalf * next));
+  };
+  const across = move(x * cos + y * sin, wide * cos + high * sin, [before.a, before.across], [after.a, after.across]);
+  const down = move(y * cos - x * sin, high * cos - wide * sin, [before.b, before.down], [after.b, after.down]);
+  const round = (value: number) => Math.round(value * 100) / 100 || 0;
+  return { x: round(across * cos - down * sin), y: round(across * sin + down * cos), scale: next };
+}
+
+/**
+ * 換畫面比例時每一段怎麼擺：完整顯示的還是完整顯示、填滿的還是填滿，自己調過的照比例換（carried）。
+ * wanted：全部改成這種擺法。回傳要改的 [片段 id, 位置修改]。
+ */
+export function reframe(clips: readonly FramedClip[], from: Size, to: Size, wanted?: Mode): [string, { x: number; y: number; scale: number }][] {
+  return clips.flatMap((clip): [string, { x: number; y: number; scale: number }][] => {
+    if (!clip.editable) return [];
+    const { source, transform } = clip;
+    const mode = fitModeOf(transform, source, from);
+    const patch = mode !== "custom" ? framingPatch(clip, to, wanted ?? mode) : usable(source) ? carried(transform, source, from, to, wanted) : null;
+    const same = !patch || (patch.x === transform.x && patch.y === transform.y && Math.abs(patch.scale - transform.scale) < 1e-9);
+    return same ? [] : [[clip.id, patch]];
+  });
 }

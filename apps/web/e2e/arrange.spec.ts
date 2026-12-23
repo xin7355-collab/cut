@@ -99,7 +99,7 @@ test("封面照片：播放頭這一格（可以連字幕）存成照片，檔�
   await nav(page, "時間軸").click();
   await openProjectTool(page, "整支");
   const cover = page.getByTestId("cover-photo");
-  await cover.locator("summary").click();
+  await cover.locator("summary").first().click();
   const make = async () => {
     await cover.getByRole("button", { name: "把 0:04.0 這一格做成照片" }).click();
     await expect(page.getByTestId("cover-result").getByRole("img")).toBeVisible();

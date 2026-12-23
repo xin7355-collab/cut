@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import type { EditCommand } from "@cut/editor-core";
+import { newTimelineClip, type JsonObject } from "@cut/project-adapter";
+import type { Sighting } from "./follow";
+import { clipsToFollow, formatCommands, formatName, versionIn, type CanvasFormat, type FormatOptions } from "./formats";
+import type { LinkedMedia } from "./library";
+import { CANVAS_FORMATS } from "./placement";
+import { edit, measure, movie, soundCommands, titleCommand, viewOf } from "./testing";
+
+const WIDE = { width: 1920, height: 1080 };
+const format = (id: string): CanvasFormat => CANVAS_FORMATS.find((item) => item.id === id)!;
+const none: ReadonlyMap<string, LinkedMedia> = new Map();
+const wide = (seconds: number[] = [4, 6]) => movie(seconds, WIDE);
+const place = (clipId: string, patch: { x?: number; y?: number; scale?: number }): EditCommand => ({ type: "update_clip_transform", clipId, patch });
+const version = (doc: JsonObject, id: string, more: Partial<FormatOptions> = {}) => versionIn(format(id), { doc, view: viewOf(doc), media: none, measure, placing: "fill", ...more });
+const person = (x: number): Sighting[] => [0, 1, 2, 3].map((time) => ({ time, found: [{ kind: "person", score: 0.9, left: x - 0.1, right: x + 0.1, top: 0.2, bottom: 0.9 }] }));
+
+describe("換畫面比例要改什麼", () => {
+  it("主畫面、疊加的畫面、字卡一起換", () => {
+    const doc = edit(
+      wide(), place("clip-2", { scale: 1.3, x: 100 }), titleCommand("title", 0, 3),
+      { type: "add_track", track: { id: "logo-track", name: "疊加", kind: "video", locked: false, muted: false, clips: [] } },
+      { type: "add_clip", clip: newTimelineClip({ id: "logo", assetId: "asset-1", trackId: "logo-track", timelineStart: 0, sourceStart: 0, duration: 2, volume: 0 }) as never },
+      place("logo", { scale: 0.2, x: 700, y: -400 }),
+    );
+    const commands = formatCommands(viewOf(doc), none, format("9:16"), measure);
+    expect(commands[0]).toEqual({ type: "set_project_resolution", width: 1080, height: 1920 });
+    // 第一段完整顯示，換了還是完整顯示：不用改。第二段放大又移過：左右照新的寬度移。
+    expect(commands.slice(1).map((command) => ("clipId" in command ? command.clipId : "graphicId" in command ? command.graphicId : command.type))).toEqual(["clip-2", "logo", "title"]);
+    expect(commands[1]).toMatchObject({ patch: { scale: 1.3, x: 56.25, y: 0 } });
+    // 指定填滿：每一段都改，放大過的比別段大。
+    const [first, second] = [1, 2].map((index) => (formatCommands(viewOf(doc), none, format("9:16"), measure, "fill")[index] as { patch: { scale: number } }).patch.scale);
+    expect(first).toBeCloseTo(3.1605, 4);
+    expect(second).toBeCloseTo(3.1605 * 1.3, 3);
+  });
+
+  it("名稱去掉括號裡的用途", () => {
+    expect(CANVAS_FORMATS.map(formatName)).toEqual(["16:9 橫式", "9:16 直式", "1:1 正方形", "4:5 直式貼文", "4:3 傳統橫式"]);
+  });
+});
+
+describe("做成別的比例", () => {
+  it("專案完全不動；規劃是新的大小，聲音、長度、字幕一樣", () => {
+    const doc = edit(wide(), ...soundCommands(wide(), "song", 0, 10, { role: "background-music" }), { type: "add_caption", caption: { id: "cap", text: "你好", start: 1, duration: 2 } });
+    const before = JSON.stringify(doc);
+    const { plan, notes } = version(doc, "9:16");
+    expect(JSON.stringify(doc)).toBe(before);
+    expect([plan.width, plan.height, plan.duration, plan.captions.length, plan.audio.length]).toEqual([1080, 1920, 10, 1, version(doc, "16:9").plan.audio.length]);
+    expect(notes).toEqual([]);
+  });
+
+  it("裁掉中間：每一段都填滿，原本完整顯示的也是", () => {
+    const { plan } = version(wide(), "9:16");
+    expect(plan.video.map((segment) => segment.transform?.scale)).toEqual([3.1605, 3.1605]);
+    expect(plan.backdrop).toBeNull();
+  });
+
+  it("整個畫面都留著：空的地方放模糊背景；自己選過背景顏色的照樣用自己的", () => {
+    const { plan } = version(wide(), "9:16", { placing: "blur" });
+    expect(plan.backdrop).toBe("blur");
+    expect(plan.video.map((segment) => segment.transform?.scale ?? 1)).toEqual([1, 1]);
+    const white = edit(wide(), { type: "set_project_own", patch: { backdrop: "#FFFFFF" } });
+    expect(version(white, "9:16", { placing: "blur" }).plan.backdrop).toBe("#FFFFFF");
+  });
+
+  it("對著人：找到人的跟著走，沒看到人的對著中間並說幾段", () => {
+    const sightings = new Map([["clip-1", person(0.8)], ["clip-2", [{ time: 0, found: [] }]]]);
+    const { plan, notes } = version(wide(), "9:16", { placing: "follow", sightings });
+    expect(plan.video.map((segment) => segment.follow?.[0]?.[1] ?? null)).toEqual([expect.closeTo(0.8, 2), null]);
+    expect(plan.video.map((segment) => segment.transform?.scale)).toEqual([3.1605, 3.1605]);
+    expect(notes).toEqual(["1 段沒看到人，畫面對著中間。"]);
+    // 同樣看過的結果，拿去做不會裁掉東西的比例：不用跟，也不用講。
+    expect(version(wide(), "16:9", { placing: "follow", sightings })).toMatchObject({ notes: [], plan: { width: 1920 } });
+  });
+
+  it("鎖住的片段照原樣放，並且說出來", () => {
+    const locked = { ...wide(), tracks: (wide().tracks as JsonObject[]).map((track) => ({ ...track, locked: true })) };
+    const { plan, notes } = version(locked, "9:16");
+    expect(plan.video.map((segment) => segment.transform?.scale ?? 1)).toEqual([1, 1]);
+    expect(notes).toEqual(["2 段鎖住了或有動畫，照原本的大小放，可能會有黑邊。"]);
+  });
+});
+
+describe("哪幾段要找人", () => {
+  const targets = (doc: JsonObject, ...ids: string[]) => clipsToFollow(viewOf(doc), none, ids.map(format)).map(({ id }) => id);
+
+  it("換了比例真的會裁掉東西的才找；已經設過跟著人的不重找", () => {
+    expect(targets(wide(), "9:16")).toEqual(["clip-1", "clip-2"]);
+    expect(targets(wide(), "4:3", "1:1")).toEqual(["clip-1", "clip-2"]);
+    expect(targets(wide())).toEqual([]);
+    expect(targets(movie([4], { width: 1080, height: 1920 }), "9:16")).toEqual([]);
+    const chosen = edit(wide(), { type: "set_clip_own", clipId: "clip-1", patch: { follow: { path: [[0, 0.3, 0.5]] } } });
+    expect(targets(chosen, "9:16")).toEqual(["clip-2"]);
+  });
+});

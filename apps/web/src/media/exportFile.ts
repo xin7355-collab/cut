@@ -4,7 +4,7 @@ import {
 import type { AudioReader } from "./audioChain";
 import { OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE } from "./audio";
 import { openAsset, type OpenedAsset } from "./decode";
-import type { SoundMode } from "./exportAudio";
+import type { MeasuredLoudness, SoundMode } from "./exportAudio";
 import { ImageError } from "./image";
 import type { LinkedMedia } from "./library";
 import type { Size } from "./placement";
@@ -42,6 +42,18 @@ export interface ExportOptions {
   sound?: SoundMode;
   /** 整支影片開頭結尾淡入淡出（畫面從黑、聲音從無）的秒數；0 或不給 = 不淡。 */
   fade?: number;
+  /** 一次輸出好幾支的其中一支。 */
+  batch?: ExportBatch;
+}
+
+/** 一次輸出好幾支（同一支影片的好幾種比例）時，每一支之間要知道的事。 */
+export interface ExportBatch {
+  /** 第幾支（從 0 算）：暫存檔各用各的名字，全部做完才讓使用者一支一支存。 */
+  slot: number;
+  /** 前面做好、還放在記憶體裡的位元組（舊版 iOS 不能寫暫存檔）：和這一支加起來不能超過上限。 */
+  held: number;
+  /** 每一支的聲音都一樣：第一支量好響度之後，後面的直接用，不用每支都把整部聽一遍。 */
+  loudness: MeasuredLoudness;
 }
 
 export interface RenderResult {
@@ -61,28 +73,32 @@ export interface RenderResult {
  * 200 MB 讓 2 GB 記憶體的舊 iPhone 也留得住；以 estimateBytes 估（舊版 iOS 沒有聲音），1080p 約 2.7 分鐘、720p 約 6 分鐘。
  */
 export const MEMORY_LIMIT_BYTES = 200 * 1024 * 1024;
-const DISK_FILE = "cut-export.mp4";
+const DISK_PREFIX = "cut-export";
+const diskName = (slot: number) => (slot ? `${DISK_PREFIX}-${slot + 1}.mp4` : `${DISK_PREFIX}.mp4`);
 
 export const NO_AUDIO_SUPPORT = "這支手機的瀏覽器還不能在網頁裡處理聲音（iOS 26 起的 Safari 才支援）";
 
-/**
- * 支援就邊做邊寫進手機的暫存空間（OPFS，iOS 26 起的 Safari 可以），輸出多長都不吃記憶體；
- * 只保留最近一次的輸出，下一次輸出會覆蓋。
- */
-async function openDisk(): Promise<{ root: FileSystemDirectoryHandle; handle: FileSystemFileHandle } | null> {
+/** 支援就邊做邊寫進手機的暫存空間（OPFS，iOS 26 起的 Safari 可以），輸出多長都不吃記憶體。 */
+async function openDisk(name: string): Promise<{ root: FileSystemDirectoryHandle; handle: FileSystemFileHandle } | null> {
   try {
     if (!navigator.storage?.getDirectory || typeof FileSystemFileHandle === "undefined" || !("createWritable" in FileSystemFileHandle.prototype)) return null;
     const root = await navigator.storage.getDirectory();
-    return { root, handle: await root.getFileHandle(DISK_FILE, { create: true }) };
+    return { root, handle: await root.getFileHandle(name, { create: true }) };
   } catch {
     return null;
   }
 }
 
-/** 下一次輸出前、或使用者按「清除」時，把上一次的暫存檔刪掉，不佔手機空間。 */
+/** 只保留最近一次的輸出：開始輸出前、按「重新輸出」時，把上一次的暫存檔（可能有好幾支）都刪掉，不佔手機空間。 */
 export async function clearExportCache(): Promise<void> {
-  const disk = await openDisk();
-  await disk?.root.removeEntry(DISK_FILE).catch(() => undefined);
+  try {
+    const root = await navigator.storage.getDirectory();
+    const names: string[] = [];
+    for await (const name of root.keys()) if (name.startsWith(DISK_PREFIX)) names.push(name);
+    for (const name of names) await root.removeEntry(name).catch(() => undefined);
+  } catch {
+    // 沒有這種暫存空間的瀏覽器：本來就沒有東西要清。
+  }
 }
 
 export interface OutputFile {
@@ -94,9 +110,10 @@ export interface OutputFile {
   discard(): Promise<void>;
 }
 
-/** 開始寫檔。只能放記憶體時先呼叫 checkMemory（太長就在那裡丟出說明）。 */
-export async function openOutputFile(format: (toDisk: boolean) => OutputFormat, checkMemory: () => void): Promise<OutputFile> {
-  const disk = await openDisk();
+/** 開始寫檔。只能放記憶體時先呼叫 checkMemory（太長就在那裡丟出說明）。slot：一次輸出好幾支時的第幾支。 */
+export async function openOutputFile(format: (toDisk: boolean) => OutputFormat, checkMemory: () => void, slot = 0): Promise<OutputFile> {
+  const name = diskName(slot);
+  const disk = await openDisk(name);
   if (!disk) checkMemory();
   const writable = disk ? await disk.handle.createWritable() : null;
   const target = writable ? new StreamTarget(writable, { chunked: true, chunkSize: 4 * 1024 * 1024 }) : new BufferTarget();
@@ -104,15 +121,15 @@ export async function openOutputFile(format: (toDisk: boolean) => OutputFormat, 
   return {
     output,
     storage: disk ? "disk" : "memory",
-    async finish(name, type) {
+    async finish(fileName, type) {
       await output.finalize();
       const data: Blob = disk ? await disk.handle.getFile() : new Blob([(target as BufferTarget).buffer!], { type });
       // 用 File 包一層換成好認的檔名；不會複製內容（同一塊資料）。
-      return new File([data], name, { type });
+      return new File([data], fileName, { type });
     },
     async discard() {
       if (output.state !== "finalized" && output.state !== "canceled") await output.cancel().catch(() => undefined);
-      if (disk) await disk.root.removeEntry(DISK_FILE).catch(() => undefined);
+      if (disk) await disk.root.removeEntry(name).catch(() => undefined);
     },
   };
 }

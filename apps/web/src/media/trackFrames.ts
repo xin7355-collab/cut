@@ -8,7 +8,7 @@ import { gradeRaster, rasterizeImage, releaseCanvas, type Raster } from "./image
 import type { LinkedMedia } from "./library";
 import { isCutOut, segmentIndexAt, sourceTimeAt, type Segment, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
-import { stillZoom, type FrameSource } from "./stage";
+import { steadied, stillZoom, type FrameSource } from "./stage";
 
 /** 取格時往後偏一點點：避免 2.9999999 秒這種浮點誤差拿到上一格。比 240 fps 的一格（4 毫秒）小很多。 */
 const SAMPLE_NUDGE = 1e-4;
@@ -69,7 +69,7 @@ export class TrackFrames {
       }
     }
     const source = this.reader ? await this.reader.next() : null;
-    return segment && { segment, source: source && (await this.cutouts.dress(segment, source)) };
+    return segment && { segment, source: source && (await this.cutouts.dress(segment, steadied(segment, source, this.context.media))) };
   }
 
   /** 第 frame 格要換到的下一段；同一段、空隙是 null。 */

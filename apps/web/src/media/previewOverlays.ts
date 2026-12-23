@@ -13,7 +13,7 @@ import { PreviewCutout, zoomStep } from "./previewCutout";
 import { setPlaybackSpeed } from "./previewSounds";
 import { elementSource, PREVIEW_PIXELS, previewPixels } from "./previewStage";
 import { RasterCache } from "./rasterCache";
-import { Stage, stillZoom, type FrameSource, type StageProject } from "./stage";
+import { Stage, steadied, stillZoom, type FrameSource, type StageProject } from "./stage";
 import { TitlePainter } from "./titles";
 
 /** 播放時和播放頭差多少秒以上才重新對時間（和背景音樂一樣）：太小會一直跳針。 */
@@ -81,7 +81,8 @@ export class PreviewOverlays {
         this.videos.get(level)?.element.pause();
         return null;
       }
-      const picture = segment.kind === "image" ? this.picture(segment, linked, level, pixels) : this.movie(segment, linked, level, frame);
+      const shown = segment.kind === "image" ? this.picture(segment, linked, level, pixels) : this.movie(segment, linked, level, frame);
+      const picture = shown && shown !== "waiting" ? steadied(segment, shown, frame.media) : shown;
       const source = picture && picture !== "waiting" && isCutOut(segment)
         ? this.cutoutOf(level).dress(segment, picture, { media: frame.media, box: pixels, use: `overlay-${level}`, playing: frame.playing })
         : picture;

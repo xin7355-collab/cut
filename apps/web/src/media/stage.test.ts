@@ -1,8 +1,9 @@
-import { DEFAULT_KEYS } from "@cut/project-adapter";
+import { DEFAULT_KEYS, type SteadyPath } from "@cut/project-adapter";
 import { describe, expect, it } from "vitest";
+import type { LinkedMedia } from "./library";
 import type { VisualSegment } from "./plan";
 import { fillScale, placementOf } from "./placement";
-import { framingAt, needsStage, segmentEffectAt, stillZoom, visibleBounds } from "./stage";
+import { framingAt, needsStage, segmentEffectAt, steadied, stillZoom, visibleBounds, type FrameSource } from "./stage";
 import { containRect, NO_EFFECT, type TransitionKind } from "./transitions";
 
 const segment = (into: TransitionKind | null, out: TransitionKind | null = null): VisualSegment => ({
@@ -34,6 +35,40 @@ describe("換背景、慢慢推近", () => {
     expect(segmentEffectAt(segment(null), 1).scale).toBe(1);
     expect(stillZoom({ ...moving, transform: { x: 0, y: 0, scale: 2, rotation: 0, opacity: 1 } })).toBeCloseTo(2.88, 6);
     expect(stillZoom(segment(null))).toBe(1);
+  });
+});
+
+describe("防手震", () => {
+  const PROJECT = { width: 1080, height: 1920, fps: 30 };
+  const WIDE = { width: 1920, height: 1080 };
+  const steady: SteadyPath = { zoom: 1.2, times: Float64Array.of(0, 0.5), x: Float32Array.of(0, 0.03), y: Float32Array.of(0, -0.01), angle: Float32Array.of(0, 0.02) };
+
+  it("每一格移的都不一樣：整個用畫布畫；定格的畫面照放大後的大小解", () => {
+    expect(needsStage([segment(null), { ...segment(null), steady }], null)).toBe(true);
+    expect(stillZoom({ ...segment(null), steady })).toBeCloseTo(1.2, 9);
+  });
+
+  it("畫的時候從中心放大、照這一格移動，超出原本範圍的裁掉", () => {
+    const calls: Array<[string, ...number[]]> = [];
+    const ctx = new Proxy({}, { get: (_, name: string) => (...values: number[]) => calls.push([name, ...values]) }) as CanvasRenderingContext2D;
+    const media = new Map([["x", { info: { startTime: 10 } } as LinkedMedia]]);
+    const source: FrameSource = { width: 1920, height: 1080, moment: 10.6, draw: (_, rect) => calls.push(["draw", rect.x, rect.y, rect.width, rect.height]) };
+    steadied({ ...segment(null), steady }, source, media).draw(ctx, { x: 100, y: 50, width: 400, height: 200 });
+    expect(calls.map(([name, ...values]) => [name, ...values.map((value) => Math.round(value * 1000) / 1000)])).toEqual([
+      ["save"], ["beginPath"], ["rect", 100, 50, 400, 200], ["clip"], ["translate", 300, 150], ["scale", 1.2, 1.2], ["translate", 12, -4], ["rotate", 0.02], ["draw", -200, -100, 400, 200], ["restore"],
+    ]);
+    // 沒開防手震、不知道是哪一格的（照片）：原封不動。
+    expect(steadied(segment(null), source, media)).toBe(source);
+    const photo = { ...source, moment: undefined };
+    expect(steadied({ ...segment(null), steady }, photo, media)).toBe(photo);
+  });
+
+  it("同時跟著人走：對準放大之後的位置，每一格的小移動不影響鏡頭", () => {
+    const transform = { x: 0, y: 0, scale: fillScale(WIDE, PROJECT)!, rotation: 0, opacity: 1 };
+    const walking: VisualSegment = { ...segment(null), transform, follow: [[0, 0.4, 0.5]] };
+    const x = (one: VisualSegment, time: number) => framingAt(one, WIDE, PROJECT, time, 1)!.x;
+    expect(x({ ...walking, steady }, 0)).toBeCloseTo(1.2 * x(walking, 0), 6);
+    expect(x({ ...walking, steady }, 1)).toBe(x({ ...walking, steady }, 0));
   });
 });
 

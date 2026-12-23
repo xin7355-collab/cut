@@ -1,18 +1,18 @@
 import { NEUTRAL_TRANSFORM, type TransformPatch } from "@cut/editor-core";
 import type { Backdrop, ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
-import { reframeOverlays, type OverlayClip } from "../media/addOverlay";
-import { useMedia, type LinkedMedia } from "../media/library";
-import { framable, isAnimated, mainVideoTrack, overlayTracks, sourceSizeOf } from "../media/plan";
+import { formatCommands, formatName, framedClip } from "../media/formats";
+import { useMedia } from "../media/library";
+import { isAnimated, mainVideoTrack } from "../media/plan";
 import {
-  CANVAS_FORMATS, fillScale, fitMatches, framingPatch, isNeutralTransform, normalizeDegrees, overallFitMode, reframe,
+  CANVAS_FORMATS, fillScale, fitMatches, framingPatch, isNeutralTransform, normalizeDegrees, overallFitMode,
   type FitMode, type FramedClip,
 } from "../media/placement";
-import { reframeTitles } from "../media/titleStyles";
 import { measureText } from "../media/titles";
 import { toast } from "../lib/toast";
 import { FollowClip } from "./FollowPeople";
 import { SlowZoomChoice } from "./SlowZoom";
+import { SteadyChoice } from "./Steady";
 import { Button, Choice, ColorField, FoldArrow, Help, panelSelectClass, RangeSlider, Section } from "./ui";
 
 type Mode = Exclude<FitMode, "custom">;
@@ -30,11 +30,6 @@ const BACKDROPS = [
 /** 選「自己選顏色」時的第一個顏色：深藍灰，不搶主畫面。 */
 const FIRST_COLOR: Backdrop = "#1E293B";
 
-function framedClip(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>, clip: ClipView): FramedClip {
-  return { id: clip.id, transform: clip.transform, source: sourceSizeOf(view, media, clip.assetId), editable: framable(clip) };
-}
-
-const shortName = (label: string) => label.replace(/（.*）/, "");
 const samePlace = (patch: { x: number; y: number; scale: number }, clip: FramedClip) =>
   patch.x === clip.transform.x && patch.y === clip.transform.y && Math.abs(patch.scale - clip.transform.scale) < 1e-9;
 
@@ -49,7 +44,6 @@ export function CanvasPicker({ controller, view }: { controller: SessionControll
 
   const project = { width: view.width, height: view.height };
   const clips = main.clips.map((clip) => framedClip(view, media, clip));
-  const overlays = overlayTracks(view).flatMap((track) => track.clips).map((clip): OverlayClip => ({ ...framedClip(view, media, clip), shape: clip.shape }));
   const format = CANVAS_FORMATS.find((item) => item.width === view.width && item.height === view.height);
   const overall = overallFitMode(clips, project);
   const locked = !view.editable.timeline;
@@ -57,18 +51,7 @@ export function CanvasPicker({ controller, view }: { controller: SessionControll
   const changeFormat = (id: string) => {
     const next = CANVAS_FORMATS.find((item) => item.id === id);
     if (!next || (next.width === view.width && next.height === view.height)) return;
-    // 原本完整顯示或填滿的片段照新比例重算（填滿的換了比例還是填滿）；自己微調過的不動。
-    const moves = reframe(clips, project, next);
-    controller.edit({
-      type: "batch",
-      label: `畫面比例：${shortName(next.label)}`,
-      commands: [
-        { type: "set_project_resolution", width: next.width, height: next.height },
-        ...moves.map(([clipId, patch]) => ({ type: "update_clip_transform" as const, clipId, patch })),
-        ...reframeOverlays(overlays, project, next),
-        ...reframeTitles(view, next, measureText),
-      ],
-    });
+    controller.edit({ type: "batch", label: `畫面比例：${formatName(next)}`, commands: formatCommands(view, media, next, measureText) });
   };
 
   const backdrop = view.backdrop === null ? "black" : view.backdrop === "blur" ? "blur" : view.backdrop.toUpperCase() === "#FFFFFF" ? "white" : "color";
@@ -100,8 +83,8 @@ export function CanvasPicker({ controller, view }: { controller: SessionControll
   };
 
   return (
-    <Section title={`畫面比例（直式、方形）：${format ? shortName(format.label) : `${view.width}×${view.height}`}`} testId="canvas-picker">
-      <p>直式適合 Reels、Shorts、限時動態。換比例時，原本完整顯示或填滿的片段會照新比例重算；自己微調過位置的片段不動。</p>
+    <Section title={`畫面比例（直式、方形）：${format ? formatName(format) : `${view.width}×${view.height}`}`} testId="canvas-picker">
+      <p>直式適合 Reels、Shorts、限時動態。換比例時每一段都照新比例重算：填滿的還是填滿，自己放大過的照樣放大、對著同一個地方。想同時要直式和橫式的檔案，到「匯出」一次做好幾種。</p>
       <div className="grid gap-2">
         <label className="block">
           <span className="mb-1 block text-xs text-slate-400">畫面比例</span>
@@ -206,6 +189,7 @@ export function ClipFramePicker({ controller, view, clip }: { controller: Sessio
         <p className="text-xs text-slate-400">還沒連結這段的影片，不知道畫面大小：「填滿畫面」要先連結影片。</p>
       ) : null}
       <FollowClip controller={controller} view={view} clip={clip} />
+      <SteadyChoice controller={controller} view={view} clip={clip} />
       <SlowZoomChoice controller={controller} clip={clip} />
       <details className="rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="frame-adjust">
         <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">

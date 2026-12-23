@@ -6,6 +6,7 @@ import { anchorClipPatch, releaseWholeCommands, reshapeClipPatch, resizeClipPatc
 import { ANCHORS, anchorOf, clipBox } from "../media/overlayPlace";
 import { framable, sourceSizeOf } from "../media/plan";
 import { offsetText } from "./FramePicker";
+import { SteadyChoice } from "./Steady";
 import { CheckField, Choice, FoldArrow, RangeSlider } from "./ui";
 
 /** 淡入淡出用 Editkin 的「淡化」轉場，電腦版打開也看得到。 */
@@ -73,6 +74,7 @@ export function OverlayFramePicker({ controller, view, clip, playhead }: { contr
         options={[{ value: "cut", label: "直接出現、直接消失" }, { value: "fade", label: "淡入、淡出" }]}
         onChange={(next) => run("疊加的出現方式", { type: "set_clip_creative", clipId: clip.id, patch: { transitionIn: next === "fade" ? FADE : null, transitionOut: next === "fade" ? FADE : null } })}
       />
+      <SteadyChoice controller={controller} view={view} clip={clip} />
       {photo ? (
         <>
           <CheckField

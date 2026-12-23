@@ -1,60 +1,28 @@
-import { useEffect, useRef, useState } from "react";
 import type { EditCommand } from "@cut/editor-core";
 import type { ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import type { Sighting } from "../media/follow";
 import { followCommands, nextPerson, worthFollowing } from "../media/followEdit";
 import { scanPeople } from "../media/followScan";
-import { useMedia } from "../media/library";
+import type { useMedia } from "../media/library";
 import { framable, mainVideoTrack, sourceSizeOf } from "../media/plan";
-import { useVisionStatus, VisionError } from "../media/vision";
-import { startStep } from "../lib/stepGuard";
+import { useVisionStatus } from "../media/vision";
 import { toast } from "../lib/toast";
-import { holdReload } from "../lib/updateGate";
-import { holdScreen } from "../lib/wakeLock";
+import { ScanProgress, useScan } from "./Scan";
 import { Button, Help, Section } from "./ui";
 
 type Sightings = ReadonlyMap<string, readonly Sighting[]>;
 
-/** 看這些片段裡人在哪裡。整支和單一片段共用：進度、取消、錯誤訊息。 */
-function useScan(controller: SessionController, view: ProjectView) {
-  const media = useMedia(controller.session?.key);
-  const [percent, setPercent] = useState<number | null>(null);
-  const abort = useRef<AbortController | null>(null);
-  // 要看一陣子，期間專案可能又被改過：看完要用最新的片段算。
-  const latest = useRef({ view, media });
-  latest.current = { view, media };
-  useEffect(() => () => abort.current?.abort(), []);
-
-  const scan = async (clips: readonly ClipView[], use: (seen: Sightings) => void) => {
-    const task = new AbortController();
-    abort.current = task;
-    let shown = 0;
-    setPercent(0);
-    const releases = [holdScreen(), holdReload()];
-    const step = startStep("vision", 0, { detail: () => `找人，${clips.length} 段，做到 ${shown}%` });
-    try {
-      const seen = await scanPeople(clips, media, {
-        fps: view.fps,
-        signal: task.signal,
-        onProgress: (fraction) => {
-          const next = Math.floor(fraction * 100);
-          if (next !== shown) setPercent((shown = next));
-        },
-      });
-      if (!task.signal.aborted) use(seen);
-    } catch (error) {
-      if (!task.signal.aborted) {
-        toast(error instanceof VisionError ? error.message : `找人時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`, "error");
-      }
-    } finally {
-      step.end();
-      releases.forEach((release) => release());
-      setPercent(null);
-    }
+/** 看這些片段裡人在哪裡。整支和單一片段共用。 */
+function usePeopleScan(controller: SessionController, view: ProjectView) {
+  const { scan, ...rest } = useScan(controller, view);
+  return {
+    ...rest,
+    scan: (clips: readonly ClipView[], use: (seen: Sightings) => void) => scan({
+      kind: "vision", what: "找人", amount: `${clips.length} 段`, use,
+      work: ({ media, signal, onProgress }) => scanPeople(clips, media, { fps: view.fps, signal, onProgress }),
+    }),
   };
-
-  return { media, latest, scan, cancel: () => abort.current?.abort(), percent };
 }
 
 /** 這一段填滿後會不會裁掉東西；還不知道畫面大小（沒連結影片）是 null。 */
@@ -63,18 +31,18 @@ function sizedClip(view: ProjectView, media: ReturnType<typeof useMedia>, clip: 
   return source && { clip, source, worth: worthFollowing(clip, source, view) };
 }
 
-function ScanProgress({ percent, onCancel }: { percent: number; onCancel: () => void }) {
+function PeopleProgress({ percent, onCancel }: { percent: number; onCancel: () => void }) {
   const status = useVisionStatus("detect");
   const loading = status.state === "loading";
   const shown = loading ? Math.floor(status.fraction * 100) : percent;
   return (
-    <div className="space-y-2 rounded-xl bg-slate-900/70 p-3 text-sm" data-testid="follow-progress">
-      <p>{loading ? `下載找人的程式 ${shown}%（第一次約 16 MB，之後不用）` : `看每一段的人在哪裡 ${shown}%`}</p>
-      <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="找人的進度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown}>
-        <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${shown}%` }} />
-      </div>
-      <Button tone="ghost" className="w-full" onClick={onCancel}>取消</Button>
-    </div>
+    <ScanProgress
+      label={loading ? `下載找人的程式 ${shown}%（第一次約 16 MB，之後不用）` : `看每一段的人在哪裡 ${shown}%`}
+      name="找人的進度"
+      percent={shown}
+      testId="follow-progress"
+      onCancel={onCancel}
+    />
   );
 }
 
@@ -82,7 +50,7 @@ const unfollow = (clips: readonly ClipView[]): EditCommand[] => clips.map((clip)
 
 /** 整支：主畫面每一段都跟著人。 */
 export function FollowAll({ controller, view }: { controller: SessionController; view: ProjectView }) {
-  const { media, latest, scan, cancel, percent } = useScan(controller, view);
+  const { media, latest, scan, cancel, percent } = usePeopleScan(controller, view);
   const clips = mainVideoTrack(view)?.clips ?? [];
   const following = clips.filter((clip) => clip.follow);
   const disabled = !view.editable.timeline;
@@ -127,7 +95,7 @@ export function FollowAll({ controller, view }: { controller: SessionController;
   return (
     <Section title={`畫面自動跟著人${following.length ? `：${following.length} 段` : ""}`} testId="follow-all" busy={percent !== null}>
       <p>橫的影片剪成直式，人走到旁邊就被裁掉了。手機會看每一段的人在哪裡，把那一段放大到填滿、讓畫面一直對著人；沒看到人的片段不動。</p>
-      {percent === null ? <Button tone="primary" className="w-full" disabled={disabled} onClick={start}>{following.length ? "重新找一次" : "讓畫面跟著人"}</Button> : <ScanProgress percent={percent} onCancel={cancel} />}
+      {percent === null ? <Button tone="primary" className="w-full" disabled={disabled} onClick={start}>{following.length ? "重新找一次" : "讓畫面跟著人"}</Button> : <PeopleProgress percent={percent} onCancel={cancel} />}
       {following.length && percent === null ? <Button className="w-full" disabled={disabled} onClick={() => controller.edit({ type: "batch", label: "畫面不要跟著人", commands: unfollow(following) })}>都不要跟了（畫面對著中間）</Button> : null}
       <Help summary="怎麼決定跟誰、怎麼移？">
         <p>跟最大、最靠中間、出現最久的人；沒有人就跟貓、狗。站著講話時畫面不動，走開了才平順地跟過去；影片裡本來就換鏡頭的地方會直接跳過去。</p>
@@ -140,7 +108,7 @@ export function FollowAll({ controller, view }: { controller: SessionController;
 
 /** 單一片段（主畫面）：跟著人、換一個人、不要跟了。 */
 export function FollowClip({ controller, view, clip }: { controller: SessionController; view: ProjectView; clip: ClipView }) {
-  const { media, latest, scan, cancel, percent } = useScan(controller, view);
+  const { media, latest, scan, cancel, percent } = usePeopleScan(controller, view);
   const sized = sizedClip(view, media, clip);
   const disabled = !framable(clip) || !media.has(clip.assetId) || !sized?.worth;
 
@@ -164,7 +132,7 @@ export function FollowClip({ controller, view, clip }: { controller: SessionCont
       else controller.edit({ type: "batch", label, commands });
     });
 
-  if (percent !== null) return <ScanProgress percent={percent} onCancel={cancel} />;
+  if (percent !== null) return <PeopleProgress percent={percent} onCancel={cancel} />;
   if (!clip.follow) {
     return (
       <>

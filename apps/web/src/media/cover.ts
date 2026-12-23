@@ -8,7 +8,7 @@ import type { LinkedMedia } from "./library";
 import { isCutOut, outputSize, segmentIndexAt, type RenderPlan, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { grabStill } from "./previewStage";
-import { Stage } from "./stage";
+import { Stage, steadied } from "./stage";
 import { TitlePainter } from "./titles";
 import { heldTransitionAt } from "./transitions";
 import { voiceOf } from "./voiceMeter";
@@ -50,7 +50,7 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
     if (graded) gradeRaster(raster, segment.grade!, graders.get(use));
     const supply = new CutoutSupply(media, size, use);
     cutouts.push(supply);
-    return supply.dress(segment, rasterSource(raster, graded));
+    return supply.dress(segment, steadied(segment, rasterSource(raster, graded), media));
   };
   try {
     const index = segmentIndexAt(plan.video, time);

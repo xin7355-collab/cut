@@ -13,6 +13,8 @@ export interface Raster {
   /** 原本（轉正後）的大小：決定等比放進畫面的範圍，用縮放後的整數大小算會差一點點。 */
   width: number;
   height: number;
+  /** 影片的哪一格（檔案裡的時間）；照片沒有。 */
+  moment?: number;
 }
 
 /** 一張靜止畫面最多幾個像素、多寬：4K 就夠任何輸出用；舊 iPhone 的顯示晶片一張材質最寬 4096。 */

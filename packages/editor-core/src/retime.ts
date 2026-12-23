@@ -1,6 +1,6 @@
 import {
-  alignTime, asObjects, curveProblem, followOf, isFiniteNumber, isFrozen, isObject, loopOf, motionOf, OWN_KEY, roundTime, sliceFollow, sliceMotion, sliceTiming, sourceOffsetAt,
-  SPEED_RANGE, timedDuration, timelineOffsetAt, timingJson, timingOf, withOwn, type ClipTiming, type JsonObject, type JsonValue, type SlowZoom,
+  alignTime, asObjects, curveProblem, followOf, isFiniteNumber, isFrozen, isObject, loopOf, motionOf, OWN_KEY, roundTime, sliceFollow, sliceMotion, sliceSteady, sliceTiming, sourceOffsetAt,
+  SPEED_RANGE, steadyJson, steadyOf, timedDuration, timelineOffsetAt, timingJson, timingOf, withOwn, type ClipTiming, type JsonObject, type JsonValue, type SlowZoom,
 } from "@cut/project-adapter";
 import { EditError, type ClipSpeedInput } from "./commands";
 import {
@@ -38,18 +38,30 @@ export function sliceFields(clip: JsonObject, from: number, to: number, fps: num
   return { sourceStart: roundTime(sourceStart + slice.offset), duration, ...ownFields(clip, { time: slice.timing, ...motion }) };
 }
 
-/** 切開的每一段，「跟著人」的路徑前後多留幾秒：之後把這一段拉長一點也還跟得到。 */
+/** 切開的每一段，「跟著人」的路徑前後多留幾秒：之後把這一段拉長一點也還跟得到。防手震一格一筆，留少一點。 */
 const FOLLOW_MARGIN = 5;
+const STEADY_MARGIN = 1;
 
-/** 切成好幾段時，其中一段的欄位。「跟著人」的路徑只留這一段用得到的：很長的路徑每段都整條帶著，自動剪成一百多段後專案檔會多好幾 MB。 */
+/**
+ * 「跟著人」「防手震」的路徑只留這一段用得到的；沒有這兩種設定的原封不動。
+ * 很長的影片整條路徑有一兩百 KB：每段都整條帶著，自動剪成一百多段後專案檔會多好幾 MB。
+ */
+function nearbyPaths(piece: JsonObject): JsonObject {
+  const follow = followOf(piece);
+  const steady = steadyOf(piece);
+  if (!follow && !steady) return piece;
+  const start = num(piece.sourceStart);
+  const end = start + (timingOf(piece)?.source ?? num(piece.duration));
+  return withOwn(piece, {
+    ...(follow ? { follow: { path: sliceFollow(follow, start - FOLLOW_MARGIN, end + FOLLOW_MARGIN).map((point) => [...point]) } } : {}),
+    ...(steady ? { steady: { ...steadyJson(sliceSteady(steady, start - STEADY_MARGIN, end + STEADY_MARGIN)) } } : {}),
+  });
+}
+
+/** 切成好幾段時，其中一段的欄位。 */
 export function pieceFields(clip: JsonObject, from: number, to: number, fps: number): ReturnType<typeof sliceFields> {
   const fields = sliceFields(clip, from, to, fps);
-  const path = followOf(clip);
-  if (!path) return fields;
-  const piece: JsonObject = { ...clip, ...(fields as JsonObject) };
-  const end = fields.sourceStart + (timingOf(piece)?.source ?? fields.duration);
-  const kept = sliceFollow(path, fields.sourceStart - FOLLOW_MARGIN, end + FOLLOW_MARGIN);
-  return { ...fields, [OWN_KEY]: withOwn(piece, { follow: { path: kept.map((point) => [...point]) } })[OWN_KEY] };
+  return { ...fields, [OWN_KEY]: nearbyPaths({ ...clip, ...(fields as JsonObject) })[OWN_KEY] };
 }
 
 /**
@@ -225,10 +237,8 @@ export function freezeFrame(doc: JsonObject, clipId: string, at: number, seconds
   const zoom = sliceMotion(motionOf(clip), split / duration, split / duration);
   const pieces: Array<{ id: string; fields: Record<string, JsonValue | undefined> }> = [];
   if (split >= EPSILON) pieces.push({ id: clipId, fields: atEdge ? {} : pieceFields(clip, 0, split, fps) });
-  pieces.push({
-    id: freezeId,
-    fields: { sourceStart: roundTime(num(clip.sourceStart) + sourceOffsetAt(timing, duration, shown, 1 / fps)), duration: hold, ...ownFields(clip, { time: frozen, motion: zoom }) },
-  });
+  const held = { sourceStart: roundTime(num(clip.sourceStart) + sourceOffsetAt(timing, duration, shown, 1 / fps)), duration: hold };
+  pieces.push({ id: freezeId, fields: { ...held, [OWN_KEY]: nearbyPaths(clean({ ...clip, ...held, ...ownFields(clip, { time: frozen, motion: zoom }) }))[OWN_KEY] } });
   if (split <= duration - EPSILON) pieces.push({ id: atEdge ? clipId : rightId, fields: atEdge ? {} : pieceFields(clip, split, duration, fps) });
 
   let cursor = start;

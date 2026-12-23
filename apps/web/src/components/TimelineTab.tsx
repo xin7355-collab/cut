@@ -16,6 +16,7 @@ import { AIDirector } from "./AIDirector";
 import { AddMedia } from "./AddMedia";
 import { AddMusic } from "./AddMusic";
 import { AddSound } from "./AddSound";
+import { BadTakes } from "./BadTakes";
 import { BeatCut } from "./BeatCut";
 import { ClipOrder } from "./ClipOrder";
 import { ClipPanel, placeOfClip, type ClipTool } from "./ClipPanel";
@@ -28,6 +29,7 @@ import { PreviewPlayer, type PreviewControls } from "./PreviewPlayer";
 import { recordingBar, RecordingCountdown, RecordVoice, useNarration } from "./RecordVoice";
 import { SilenceCut } from "./SilenceCut";
 import { SlowZoomAll } from "./SlowZoom";
+import { SteadyAll } from "./Steady";
 import { Timeline } from "./Timeline";
 import { TitlePanel } from "./TitlePanel";
 import { Button, Card, STICKY_PREVIEW, ToolTabs } from "./ui";
@@ -89,15 +91,18 @@ export function TimelineTab(props: TimelineProps) {
   const segments = useMemo(() => visualSegments(view), [view]);
   const linkedAny = segments.some((segment) => media.has(segment.assetId));
   /**
-   * 自動剪空白、AI 剪輯導演、卡點算出來、還沒套用的「會被剪掉的地方」：畫在主畫面軌上讓使用者先看。
+   * 自動剪空白、AI 剪輯導演、卡點、找拍壞的算出來、還沒套用的「會被剪掉的地方」：畫在主畫面軌上讓使用者先看。
    * 每個工具各一格：一個收掉預覽時不會把別的也清掉。
    */
-  const [previews, setPreviews] = useState<Partial<Record<"silence" | "director" | "beat", TimeRange[] | null>>>({});
+  const [previews, setPreviews] = useState<Partial<Record<"silence" | "director" | "beat" | "bad", TimeRange[] | null>>>({});
   const previewSilence = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, silence: ranges })), []);
   const previewDirector = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, director: ranges })), []);
   const previewBeat = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, beat: ranges })), []);
+  const previewBad = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, bad: ranges })), []);
   const cutPreview = useMemo(() => Object.values(previews).flatMap((ranges) => ranges ?? []), [previews]);
   const [beats, setBeats] = useState<TimelineBeat[] | null>(null);
+  /** 正在看找到的拍壞畫面：預覽要停在上方，按「看」才看得到。 */
+  const [reviewing, setReviewing] = useState(false);
 
   const player = useRef<PreviewControls>(null);
   const narration = useNarration(controller, view, aligned, setPlayhead, player);
@@ -112,6 +117,19 @@ export function TimelineTab(props: TimelineProps) {
     reveal.current = false;
     revealBelow(panel.current, preview.current);
   }, [selection]);
+
+  /** 列出找到的東西時預覽停在上方：把清單捲到預覽下面，才不會被蓋住。 */
+  const review = useCallback((list: HTMLElement | null) => {
+    setReviewing(list !== null);
+    if (list) requestAnimationFrame(() => revealBelow(list, preview.current));
+  }, []);
+
+  /** 按「看」：播放頭移過去。小螢幕的預覽不會停在上方，捲回去才看得到。 */
+  const lookAt = (time: number) => {
+    setPlayhead(alignTime(time, fps));
+    const box = preview.current;
+    if (box && getComputedStyle(box).position !== "sticky") revealBelow(box, null);
+  };
 
   /** 字卡、疊加的畫面：選起來，順便把播放頭移到看得到它的地方。 */
   const show = (next: Selection, span: Span) => {
@@ -161,7 +179,7 @@ export function TimelineTab(props: TimelineProps) {
       {/* 有連結影片才顯示預覽；電腦專案沒有影片時不佔版面。手機專案重新整理後提示重新選影片。 */}
       {linkedAny ? (
         <>
-          <div ref={preview} className={selected ? STICKY_PREVIEW : ""}>
+          <div ref={preview} className={selected || (reviewing && group === "auto") ? STICKY_PREVIEW : ""}>
             <PreviewPlayer
               sessionKey={session.key}
               view={view}
@@ -249,9 +267,10 @@ export function TimelineTab(props: TimelineProps) {
         <div className="space-y-2" hidden={group !== "whole"}>
           {hasClips ? <CanvasPicker controller={controller} view={view} /> : null}
           {hasClips && linkedAny ? <FollowAll controller={controller} view={view} /> : null}
+          {hasClips && linkedAny ? <SteadyAll controller={controller} view={view} /> : null}
           {hasClips ? <SlowZoomAll controller={controller} view={view} /> : null}
           <MyStyles controller={controller} view={view} />
-          {linkedAny ? <CoverPhoto sessionKey={session.key} view={view} doc={session.history.present} playhead={aligned} /> : null}
+          {linkedAny ? <CoverPhoto controller={controller} view={view} playhead={aligned} setPlayhead={setPlayhead} /> : null}
           <Versions controller={controller} view={view} />
         </div>
         <div className="space-y-2" hidden={group !== "auto"}>
@@ -259,6 +278,7 @@ export function TimelineTab(props: TimelineProps) {
           {hasClips ? <AIDirector controller={controller} view={view} onPreview={previewDirector} /> : null}
           {/* 要有連結的影片才量得到聲音。 */}
           {linkedAny ? <SilenceCut controller={controller} view={view} onPreview={previewSilence} /> : null}
+          {linkedAny ? <BadTakes controller={controller} view={view} onPreview={previewBad} onReview={review} onShow={lookAt} /> : null}
         </div>
       </div>
       {!view.editable.timeline ? <p className="px-4 text-sm text-amber-300">⛔ {view.editable.reasons[0]}</p> : null}

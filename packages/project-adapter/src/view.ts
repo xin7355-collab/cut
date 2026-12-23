@@ -6,8 +6,9 @@ import { chromaKeyOf, type Behind, type ChromaKey, type FollowPath } from "./cut
 import { schemaStatusOf, type SchemaStatus } from "./format";
 import { graphicsOf, type GraphicView } from "./graphics";
 import {
-  backdropOf, behindOf, duckOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, motionOf, shapeOf, type Backdrop, type ClipShape, type Karaoke, type LoopPart, type SlowZoom,
+  backdropOf, behindOf, duckOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, motionOf, shapeOf, steadyOf, type Backdrop, type ClipShape, type Karaoke, type LoopPart, type SlowZoom,
 } from "./own";
+import type { SteadyPath } from "./steady";
 import { timingOf, type ClipTiming } from "./timing";
 
 export type AssetKind = "video" | "audio" | "image" | "other";
@@ -78,6 +79,8 @@ export interface ClipView {
   behind: Behind | null;
   /** 畫面跟著人走；沒開是 null。 */
   follow: FollowPath | null;
+  /** 防手震；沒開是 null。 */
+  steady: SteadyPath | null;
   /** 整支都顯示（圖片、浮水印）：時間跟著主畫面走。 */
   whole: boolean;
   /** 自動接到片尾的背景音樂：哪一首的第幾段；其他片段是 null。 */
@@ -267,6 +270,7 @@ export function buildView(doc: JsonObject): ProjectView {
         person: isPersonOnly(clip),
         behind: behindOf(clip),
         follow: followOf(clip),
+        steady: steadyOf(clip),
         whole: isWhole(clip),
         loop: loopOf(clip),
         duck: duckOf(clip),

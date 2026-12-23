@@ -17,6 +17,11 @@ import type { AudioSegment, SoundRole } from "./plan";
  */
 export type SoundMode = "level" | "level-denoise" | "original";
 
+/** 量好的響度換成的增益（null：整支都沒有聲音，不用拉平）；還沒量過就沒有。 */
+export interface MeasuredLoudness {
+  gains?: Float32Array | null;
+}
+
 export interface ExportAudioOptions {
   /** 有聲音、解得開的片段（render.ts 先篩過）。 */
   segments: readonly AudioSegment[];
@@ -31,6 +36,8 @@ export interface ExportAudioOptions {
   onMeasure?: (fraction: number) => void;
   /** 給使用者看的說明（例如降噪載入失敗）會加在這裡。 */
   notes: string[];
+  /** 同樣的聲音要輸出好幾次時共用：有量過就跳過第一遍，沒有的話量完記在這裡。 */
+  loudness?: MeasuredLoudness;
 }
 
 export interface ExportAudio {
@@ -94,8 +101,8 @@ export async function prepareExportAudio(options: ExportAudioOptions): Promise<E
     };
   };
 
-  let leveling: GainCurve | null = null;
-  if (options.sound !== "original") {
+  const loudness = options.loudness ?? {};
+  if (options.sound !== "original" && loudness.gains === undefined) {
     const measuring = buildChain();
     try {
       const energies = await measureProgram(measuring.premix, totalSamples, {
@@ -103,13 +110,13 @@ export async function prepareExportAudio(options: ExportAudioOptions): Promise<E
         signal: options.signal,
         ...(options.onMeasure ? { onProgress: options.onMeasure } : {}),
       });
-      const gains = levelingGains(energies);
-      leveling = gains ? new GainCurve(gains) : null;
+      loudness.gains = levelingGains(energies);
     } finally {
       await measuring.close();
     }
   }
 
+  const leveling = options.sound !== "original" && loudness.gains ? new GainCurve(loudness.gains) : null;
   const chain = buildChain();
   const { fadeIn, fadeOut } = programFade(options.duration, options.fade);
   return {

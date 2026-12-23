@@ -110,6 +110,11 @@
     去背 `cutout.ts`（公式、修邊，Node 可測）＋`cutoutGl.ts`（顯示晶片版，兩邊數字要一致）＋`previewCutout.ts`／`cutoutFrames.ts`（預覽／輸出）；綠幕用 Editkin 的 `chromaKey`
     （公式在 `project-adapter/src/cutout.ts`，改了要和 `chroma-reference.json` 比，`npm run chroma:reference` 重產）。跟著人：`follow.ts`（鏡頭怎麼走，Node 可測）＋`followScan.ts`＋`followEdit.ts`。
     LiteRT 的型別用自己的 `litert.d.ts`（它的會把全域的 TypedArray 型別放寬）。E2E 的人是畫出來的（`e2e/person.ts`）：真人照片不進 repo。不用 MediaPipe：會回報使用狀況給 Google。
+  - 看懂畫面（0.18.0，不用下載模型，公式都 Node 可測）：`media/footage.ts`（逐格看）＋`footageScan.ts`（看過的留著）→ `motion.ts`（鏡頭怎麼動）、`looks.ts`（清不清楚）；
+    防手震 `steady.ts`＋`steadyEdit.ts`＋`project-adapter/src/steady.ts`（`cut.steady` 的存法）＋`shownFrame.ts`；拍壞的 `badTakes.ts`＋`alike.ts`；封面建議 `coverPick.ts`。
+    要看影片的介面都用 `components/Scan.tsx` 的 `useScan()`（進度、取消、看到一半換了專案）。
+  - 一次輸出多種比例（0.18.0）：`media/formats.ts`（換比例，「畫面比例」也用它）＋`exportVersions.ts`（一支一支做，失敗、取消都留著做好的）＋`components/ExportFormats.tsx`、`ExportResults.tsx`。
+    分享檔案一律用 `lib/share.ts` 的 `shareFiles()`；好幾支加起來 200 MB 以內才一起給（WebKit 會整個讀進記憶體）。
   - `apps/web/src/media/mastering.ts`（響度量測、拉平、閃避、限幅、淡入淡出的公式，Node 可測）＋`audioChain.ts`（一秒一秒的處理鏈）＋`exportAudio.ts`（先量再輸出）＋`denoise.ts`（RNNoise wasm 人聲降噪）：
     輸出的聲音照 Editkin 0.15（背景音樂靠素材 `role: "background-music"` 判斷）；改了要和 `tests/fixtures/audio-reference.json` 比（`npm run audio:reference` 重產，要 ffmpeg）。
   - 字幕分頁（0.15.0，`components/CaptionsTab.tsx` 四組工具）：逐字變色 `media/captionWords.ts`（拆字、估每個字的時間，Node 可測）＋`voiceMeter.ts`（量人聲找停頓）；

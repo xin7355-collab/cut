@@ -6,7 +6,8 @@ import type { LinkedMedia } from "./library";
 import { isCutOut, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { PreviewCutout } from "./previewCutout";
-import { Stage, stillZoom, type FrameSource, type StageProject } from "./stage";
+import { shownMoment } from "./shownFrame";
+import { Stage, steadied, stillZoom, type FrameSource, type StageProject } from "./stage";
 import { heldTransitionAt, needsPrevious } from "./transitions";
 
 /** 預覽最多畫多少像素：預覽畫面不大，720p 已經比 iPhone 上的預覽框還細。 */
@@ -32,7 +33,7 @@ export function elementSource(element: PictureElement | null): FrameSource | nul
   const height = video ? element.videoHeight : element.naturalHeight;
   const ready = video ? element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !element.seeking : element.complete;
   if (!ready || !width || !height) return null;
-  return { width, height, moment: video ? element.currentTime : 0, draw: (ctx, rect) => ctx.drawImage(element, rect.x, rect.y, rect.width, rect.height) };
+  return { width, height, ...(video ? { moment: shownMoment(element) } : {}), draw: (ctx, rect) => ctx.drawImage(element, rect.x, rect.y, rect.width, rect.height) };
 }
 
 /** 影片或照片某一刻的靜止畫面。影音函式庫用到才下載：不用這種轉場的人不必多等。 */
@@ -103,8 +104,9 @@ export class PreviewStage {
       stage.hold(this.canvas);
       this.held = wanted;
     }
-    const picture = frame.expected ? elementSource(frame.element) : null;
-    if (frame.expected && !picture) return;
+    const shown = frame.expected ? elementSource(frame.element) : null;
+    if (frame.expected && !shown) return;
+    const picture = shown && segment ? steadied(segment, shown, frame.media) : shown;
     const source = picture && segment ? this.cutout.dress(segment, picture, { media: frame.media, box: stage.size, use: "main", playing: frame.playing }) : picture;
     if (source === "waiting") return;
     if (wanted && this.held !== wanted && heldTransitionAt(segment!.transitions, time - segment!.start, 1 / project.fps)) {
@@ -153,7 +155,7 @@ export class PreviewStage {
     let source: FrameSource | null = null;
     try {
       raster = linked ? await grabStill(linked, previous, time, step, this.canvas) : null;
-      const plain = raster && rasterSource(raster);
+      const plain = raster && steadied(previous, rasterSource(raster), frame.media);
       source = plain && (await cutouts.dress(previous, plain).catch(() => plain));
     } catch {
       // 解不出來（例如檔案被系統清掉）：前一段當成黑畫面，不讓預覽整個停住。

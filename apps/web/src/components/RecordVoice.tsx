@@ -5,7 +5,7 @@ import { mainEnd } from "../media/plan";
 import { NARRATION_DUCKS, narrationName, planNarration, recordingOrigin, type SyncSample } from "../media/narration";
 import { rememberMedia } from "../media/pickedFiles";
 import { openMicrophone, RecordError, type Microphone } from "../media/recorder";
-import { shareFile } from "../lib/share";
+import { shareFiles } from "../lib/share";
 import { toast } from "../lib/toast";
 import { holdReload } from "../lib/updateGate";
 import { holdScreen } from "../lib/wakeLock";
@@ -51,7 +51,7 @@ export function useNarration(controller: SessionController, view: ProjectView, p
     const name = narrationName(new Date());
     const { rawRecording, recordingFile } = await import("../media/recordingFile");
     /** 放不上時間軸時，錄好的還是讓使用者存得下來。 */
-    const keep = (reason: string) => toast(reason, "error", { label: "存錄音檔", run: () => void shareFile(rawRecording(blob, name)) });
+    const keep = (reason: string) => toast(reason, "error", { label: "存錄音檔", run: () => void shareFiles([rawRecording(blob, name)]) });
     if (!blob.size) {
       toast("什麼都沒錄到：麥克風沒有送出聲音。重新整理後再錄一次。", "error");
       return;

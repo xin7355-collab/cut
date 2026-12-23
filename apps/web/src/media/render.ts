@@ -114,6 +114,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
         signal,
         onMeasure: (fraction) => options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0, stage: "loudness", fraction }),
         notes,
+        ...(options.batch ? { loudness: options.batch.loudness } : {}),
       });
       options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
     }
@@ -121,10 +122,14 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     // 寫進暫存檔時影像索引放最後（不必整支留在記憶體）；放記憶體時移到最前面，相簿與播放器開得比較快。
     target = await openOutputFile((toDisk) => new Mp4OutputFormat({ fastStart: toDisk ? false : "in-memory" }), () => {
       const estimate = estimateBytes(plan, options.quality, Boolean(audioCodec));
-      if (estimate <= MEMORY_LIMIT_BYTES) return;
+      const held = options.batch?.held ?? 0;
+      if (estimate + held <= MEMORY_LIMIT_BYTES) return;
+      if (estimate <= MEMORY_LIMIT_BYTES) {
+        throw new RenderError("這支手機的瀏覽器要把做好的影片都放在記憶體裡，放不下這麼多支。先把前面做好的存起來，再回來輸出這一支；更新到 iOS 26 就沒有這個限制。");
+      }
       const limit = (MEMORY_LIMIT_BYTES / estimate) * plan.duration;
       throw new RenderError(`影片太長：這支手機的瀏覽器要把整支影片放在記憶體裡輸出，${options.quality} 最多約 ${minutes(limit)}（這支約 ${Math.round(estimate / 1024 / 1024)} MB）。可以改用 720p、把影片剪短，或更新到 iOS 26 再試。`);
-    });
+    }, options.batch?.slot);
     const { output } = target;
 
     const canvas = document.createElement("canvas");

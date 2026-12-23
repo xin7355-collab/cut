@@ -131,9 +131,21 @@
    - 跟著人：一秒看 3 格找出人（`followScan.ts`），連成一個一個人、挑主角、算出平順的鏡頭路徑（`follow.ts`），存成 `cut.follow`；
      畫的時候照素材的時間查「現在對準哪裡」，和片段自己的縮放、轉場合在一起（`placement.ts` 的 `followed()`），不會露出邊緣。
 
+22. 看懂畫面的工具（0.18.0；都在手機上算，畫面不上傳、不用下載東西）：
+   - 看影片：把每一格解開、縮成長邊 320 像素的小圖（`footage.ts`），同時記兩份：鏡頭怎麼動（`motion.ts`＋`cameraLog.ts`）、清不清楚多亮（`looks.ts`）。
+     看過的留在記憶體（`footageScan.ts`）：找過拍壞的再開防手震，不用重看；
+   - 防手震（「整支」與選一段 →「畫面」）：算出每一格要往回移多少（`steady.ts`），存成 `cut.steady`；
+     畫的時候排在「縮放、跟著人」之前，預覽與輸出同一份公式（`stage.ts`、`trackFrames.ts`）；
+   - 找出拍壞的畫面（「自動」組）：`badTakes.ts` 列出太暗、晃得很厲害、模糊、拍重複的地方（`alike.ts` 比像不像），勾選後整批剪掉、一筆復原；
+   - 封面建議（「整支」→「封面照片」）：`coverPick.ts` 平均看最多 30 格、給 6 張，選一張就把播放頭移過去。
+23. 「匯出」→「畫面比例」可以一次勾好幾種（0.18.0）：
+   - `formats.ts` 在專案的副本上換比例（裁掉、對著人、模糊背景三選一），`exportVersions.ts` 一支一支輸出：失敗或取消時，做好的留著；
+   - 找人只做一次、音量只量一次，每一支共用；暫存檔一支一個（`cut-export.mp4`、`cut-export-2.mp4`…），下次輸出前清掉；
+   - `ExportResults.tsx`：一次只播一支。全部加起來 200 MB 以內才能一起交給分享選單（WebKit 分享時會把檔案整個讀進記憶體）。
+
 ### 畫面怎麼畫（0.12.0 起預覽與輸出共用）
 
-- `stage.ts` 的 `Stage`：一格 = 塗黑（或模糊背景）→ 等比放進畫面 → 位置（`placement.ts`）→ 去背（先畫後面放的東西）→ 濾鏡（`colorGl.ts`）→ 轉場；
+- `stage.ts` 的 `Stage`：一格 = 塗黑（或模糊背景）→ 等比放進畫面 → 防手震（`steady.ts`）→ 位置（`placement.ts`）→ 去背（先畫後面放的東西）→ 濾鏡（`colorGl.ts`）→ 轉場；
   再疊上其他影片軌（後面的在上面）→ 字幕 → 字卡（`titles.ts`）。
   輸出時來源是解碼的影格（`frames.ts`），預覽時是 `<video>` 目前的畫面（`previewStage.ts`）。
 - 濾鏡在「擺好位置之後」才套，照輸出的大小算。0.9.0～0.11.4 是先縮到完整顯示的大小、調色、再放大，填滿畫面時會變糊（0.12.0 修）。
@@ -173,7 +185,7 @@
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
 | `packages/director-protocol` | AI 功能（剪輯導演 `plan.ts`、字幕翻譯 `translate.ts`）手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
 | `services/ai-proxy` | AI 服務（Cloudflare Worker）：金鑰只在這裡；Origin 與通關密語檢查、每天／每月次數（Durable Object）、用 ai-model-router 選模型（[README](../services/ai-proxy/README.md)） |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片（addMedia 規則、image 把照片畫成輸出尺寸）、聲音（addMusic 背景音樂、sounds 內建音效清單、bundledSounds 下載、addSound 放音效、narration 旁白對時間、recorder 錄音、recordingFile 整理錄音檔、beats 找拍子、beatMeter 解碼量拍子、beatCuts 算剪哪裡、audioOut 出聲設定、previewSounds 預覽）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、去背（cutout 公式與修邊；cutoutGl 顯示晶片版；cutoutFrames 輸出、previewCutout 預覽；cutoutChoice 選單）、看畫面的 AI（vision 下載與排隊、visionWorker 背景執行緒、people 把模型輸出換成框）、畫面跟著人（follow 鏡頭怎麼走、followScan 看影片、followEdit 存什麼）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，兩個 AI 功能共用）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片（addMedia 規則、image 把照片畫成輸出尺寸）、聲音（addMusic 背景音樂、sounds 內建音效清單、bundledSounds 下載、addSound 放音效、narration 旁白對時間、recorder 錄音、recordingFile 整理錄音檔、beats 找拍子、beatMeter 解碼量拍子、beatCuts 算剪哪裡、audioOut 出聲設定、previewSounds 預覽）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、一次好幾種比例（formats 換比例、exportVersions 一支一支做）、看懂畫面（footage 逐格看、footageScan 看過的留著、samples 看幾個時間點、motion 鏡頭怎麼動、cameraLog、looks 清不清楚、steady 防手震的路徑、steadyEdit 存什麼、alike 像不像、badTakes 拍壞的、badTakesScan、coverPick 封面建議、shownFrame 預覽時畫面上是哪一格）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、去背（cutout 公式與修邊；cutoutGl 顯示晶片版；cutoutFrames 輸出、previewCutout 預覽；cutoutChoice 選單）、看畫面的 AI（vision 下載與排隊、visionWorker 背景執行緒、people 把模型輸出換成框）、畫面跟著人（follow 鏡頭怎麼走、followScan 看影片、followEdit 存什麼）、AI 剪輯導演（director：本機規則、換算剪輯指令；directorService）、AI 翻譯（translate）、AI 服務（aiService：切段、一段一段呼叫、重試、部分失敗，兩個 AI 功能共用）、逐字變色與單句樣式（captionWords 拆字與估時間、voiceMeter 量人聲大小聲、captionPainter 畫這一刻的字幕、captionPresets 選項） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |

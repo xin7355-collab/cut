@@ -1,7 +1,8 @@
+import type { TransformView } from "@cut/project-adapter";
 import { describe, expect, it } from "vitest";
 import {
-  coverScale, cssPlacementOf, fillScale, fitMatches, fitModeOf, fitScale, followed, framingPatch, hasRoom, inverseOf, isNeutralTransform, normalizeDegrees, overallFitMode,
-  pictureMapping, placementOf, reframe, type FramedClip, type Placement,
+  CANVAS_FORMATS, coverScale, cssPlacementOf, fillScale, fitMatches, fitModeOf, fitScale, followed, framingPatch, hasRoom, inverseOf, isNeutralTransform, normalizeDegrees, overallFitMode,
+  pictureMapping, placementOf, reframe, type FramedClip, type Placement, type Size,
 } from "./placement";
 import { NO_EFFECT } from "./transitions";
 
@@ -258,17 +259,69 @@ describe("換擺法、換畫面比例", () => {
     expect(overallFitMode([clipOf("a", { ...neutral, scale: 3.1605 }), clipOf("b")], PORTRAIT)).toBe("mixed");
   });
 
-  it("換畫面比例：填滿的照新畫布重算（還是填滿）、轉過的完整顯示也重算；自訂的、鎖住的不動", () => {
+  it("換畫面比例：填滿的照新畫布重算（還是填滿）、轉過的完整顯示也重算；鎖住的不動", () => {
     const filled = clipOf("filled", { ...neutral, scale: 3.1605 });
     const turned = clipOf("turned", { ...neutral, rotation: 90, scale: 1.7777 });
     const plain = clipOf("plain");
-    const custom = clipOf("custom", { ...neutral, scale: 2, x: 40 });
     const locked = clipOf("locked", { ...neutral, scale: 3.1605 }, landscape, false);
-    expect(reframe([filled, turned, plain, custom, locked], PORTRAIT, { width: 1080, height: 1080 })).toEqual([
+    expect(reframe([filled, turned, plain, locked], PORTRAIT, { width: 1080, height: 1080 })).toEqual([
       ["filled", { x: 0, y: 0, scale: 1.7778 }],
       ["turned", { x: 0, y: 0, scale: 1 }],
     ]);
     // 直式改回橫式：橫的影片填滿就是原大小。
     expect(reframe([filled], PORTRAIT, landscape)).toEqual([["filled", { x: 0, y: 0, scale: 1 }]]);
+  });
+
+  const SQUARE = { width: 1080, height: 1080 };
+  /** 換成 to 之後的擺法（沒有要改就是原樣）。 */
+  const carry = (transform: TransformView, to: Size, { source = landscape, from = PORTRAIT, wanted }: { source?: Size; from?: Size; wanted?: "fit" | "fill" } = {}): TransformView => ({
+    ...transform, ...reframe([clipOf("a", transform, source)], from, to, wanted)[0]?.[1],
+  });
+  /** 畫布上的一點是畫面裡的哪裡（0～1；超出就是黑邊）。 */
+  const seenAt = (transform: TransformView, source: Size, project: Size, x: number, y: number) => {
+    const back = inverseOf(placementOf(NO_EFFECT, transform, project, project) ?? { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })!;
+    const fit = Math.min(project.width / source.width, project.height / source.height);
+    const [px, py] = [back.a * x + back.c * y + back.e, back.b * x + back.d * y + back.f];
+    return [(px - project.width / 2) / (source.width * fit) + 0.5, (py - project.height / 2) / (source.height * fit) + 0.5] as const;
+  };
+
+  it("放大過的（包括「一大一小」）照樣放大一樣多倍，中間看到的還是同一個地方", () => {
+    // 直式填滿再放大 1.15 倍、往右移：換成正方形還是「填滿的 1.15 倍」。
+    const zoomed = { ...neutral, scale: 3.1605 * 1.15, x: 200 };
+    const square = carry(zoomed, SQUARE);
+    expect(square.scale).toBeCloseTo(1.7778 * 1.15, 3);
+    expect(seenAt(square, landscape, SQUARE, 540, 540)[0]).toBeCloseTo(seenAt(zoomed, landscape, PORTRAIT, 540, 960)[0], 3);
+    // 影片和畫布比例一樣：沒調過的會完整顯示，放大過的也跟著，才不會一段滿版、一段有黑邊；指定填滿就都填滿。
+    const punched = { ...neutral, scale: 1.15 };
+    expect(carry(punched, PORTRAIT, { from: landscape }).scale).toBeCloseTo(1.15, 6);
+    expect(carry(punched, PORTRAIT, { from: landscape, wanted: "fill" }).scale).toBeCloseTo(3.1605 * 1.15, 3);
+  });
+
+  it("故意縮小、放在一邊的：大小和位置照畫布的比例；放大到一半的落在中間", () => {
+    expect(carry({ ...neutral, scale: 0.5, x: 200, y: -600 }, SQUARE)).toMatchObject({ scale: 0.5, x: 200, y: -337.5 });
+    expect(carry({ ...neutral, scale: 0.5, x: 200, y: -600 }, SQUARE, { wanted: "fill" }).scale).toBe(0.5);
+    const half = carry({ ...neutral, scale: 2 }, SQUARE).scale;
+    expect(half).toBeGreaterThan(1.3);
+    expect(half).toBeLessThan(1.4);
+    expect(carry({ ...neutral, scale: 2 }, SQUARE, { wanted: "fill" })).toMatchObject({ x: 0, y: 0, scale: 1.7778 });
+  });
+
+  it("原本蓋滿畫布的，換成哪一種比例、轉幾度都不會露出黑邊；換回來還是原來的樣子", () => {
+    let seed = 7;
+    const random = () => ((seed = Math.imul(seed, 1103515245) + 12345), ((seed >>> 8) & 0xffff) / 0x10000);
+    const sizes = CANVAS_FORMATS.map(({ width, height }) => ({ width, height }));
+    for (let round = 0; round < 300; round += 1) {
+      const [from, to, source] = [sizes[Math.floor(random() * 5)]!, sizes[Math.floor(random() * 5)]!, sizes[Math.floor(random() * 5)]!];
+      const rotation = [0, 0, 90, -90, 180, Math.floor(random() * 90) - 45][Math.floor(random() * 6)]!;
+      const scale = fillScale(source, from, rotation)! * (1 + random() * 0.8);
+      // 在不露黑邊的範圍裡隨便移：盯著畫面裡的一點。
+      const placed = followed({ ...neutral, scale, rotation }, { x: random(), y: random() }, source, from);
+      const next = carry(placed, to, { source, from, wanted: "fill" });
+      for (const [x, y] of [[1, 1], [to.width - 1, 1], [1, to.height - 1], [to.width - 1, to.height - 1]] as const) {
+        const [u, v] = seenAt(next, source, to, x, y);
+        expect(Math.min(u, v, 1 - u, 1 - v), `${JSON.stringify({ from, to, source, placed, next })}`).toBeGreaterThan(-1e-6);
+      }
+      if (from === to) expect(next.scale).toBeCloseTo(placed.scale, 3);
+    }
   });
 });

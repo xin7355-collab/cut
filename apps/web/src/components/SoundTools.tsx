@@ -5,7 +5,7 @@ import { songOf } from "../media/addMusic";
 import { useMedia } from "../media/library";
 import { NARRATION_DUCKS } from "../media/narration";
 import { soundRole } from "../media/plan";
-import { shareFile } from "../lib/share";
+import { shareFiles } from "../lib/share";
 import { Button, CheckField, Choice, Help, RangeSlider } from "./ui";
 
 const EPSILON = 1e-6;
@@ -105,7 +105,7 @@ export function SoundOptions({ controller, view, clip }: { controller: SessionCo
         options={[...(known ? [] : [{ value: duck, label: `${Math.round(duck * 100)}%`, disabled: true }]), ...NARRATION_DUCKS]}
         onChange={(value) => controller.edit({ type: "set_clip_own", clipId: clip.id, patch: { duck: value < 1 ? value : null } })}
       />
-      <Button disabled={!linked} onClick={() => linked && void shareFile(linked.file)}>存錄音檔</Button>
+      <Button disabled={!linked} onClick={() => linked && void shareFiles([linked.file])}>存錄音檔</Button>
     </div>
   );
 }

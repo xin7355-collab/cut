@@ -1,6 +1,7 @@
 import { applyEdit, type EditCommand, type GraphicInput } from "@cut/editor-core";
 import { buildView, createPhoneProject, newGraphic, newMediaAsset, newTimelineClip, type JsonObject, type NewGraphicFields, type ProjectView } from "@cut/project-adapter";
 import type { Measure } from "./captions";
+import type { Grey } from "./motion";
 
 /** 單元測試共用的假專案與量字寬（只給 *.test.ts 用）。 */
 
@@ -50,4 +51,56 @@ export function titleCommand(id: string, timelineStart: number, duration: number
     outlineWidth: 6, shadowDepth: 0, cornerRadius: 10, textColor: "#FFFFFF", backgroundColor: "#000000", accentColor: "#000000", animation: "fade", ...fields, own: own ?? { align: "center" },
   });
   return { type: "add_motion_graphic", graphic: (own === null ? graphic : { ...graphic, cut: cut! }) as GraphicInput };
+}
+
+/** 每一格格點固定的亂數（0～1）：同一個地方每次都一樣。 */
+function speck(x: number, y: number, seed: number): number {
+  let value = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1274126177);
+  value = Math.imul(value ^ (value >>> 13), 1103515245);
+  return ((value ^ (value >>> 16)) >>> 0) / 2 ** 32;
+}
+
+/** 假的風景：大大小小的深淺斑塊（0～1），到處都看得出有沒有移動。單位是「小圖的像素」。 */
+function scenery(x: number, y: number): number {
+  let total = 0;
+  for (const [size, weight, seed] of [[34, 0.45, 1], [13, 0.35, 2], [6, 0.2, 3]] as const) {
+    const [left, top] = [Math.floor(x / size), Math.floor(y / size)];
+    const ease = (value: number) => value * value * (3 - 2 * value);
+    const [fx, fy] = [ease(x / size - left), ease(y / size - top)];
+    const mix = (a: number, b: number, share: number) => a + (b - a) * share;
+    total += weight * mix(mix(speck(left, top, seed), speck(left + 1, top, seed), fx), mix(speck(left, top + 1, seed), speck(left + 1, top + 1, seed), fx), fy);
+  }
+  return total;
+}
+
+/** 鏡頭對著哪裡（小圖的像素）、轉了多少、放大幾倍。 */
+export interface FakeShot {
+  x?: number;
+  y?: number;
+  angle?: number;
+  zoom?: number;
+  /** 整體亮度。 */
+  gain?: number;
+  /** 沒有花紋的牆：只剩人看得出移動。 */
+  plain?: boolean;
+  /** 畫面中間有一個人（長方形的花紋），往右移了幾個像素、佔畫面寬度幾成。 */
+  person?: { moved: number; share: number };
+  /** 完全不同的地方（換鏡頭）。 */
+  place?: number;
+}
+
+/** 假的一格畫面（灰階小圖）。 */
+export function fakeShot({ x = 0, y = 0, angle = 0, zoom = 1, gain = 1, plain = false, person, place = 0 }: FakeShot, width = 320, height = 180): Grey {
+  const pixels = new Uint8Array(width * height);
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  for (let row = 0; row < height; row += 1) {
+    for (let column = 0; column < width; column += 1) {
+      const [u, v] = [(column - (width - 1) / 2) / zoom, (row - (height - 1) / 2) / zoom];
+      // 鏡頭轉過去，畫面裡的東西就反方向轉。
+      let light = plain ? 0.5 : scenery(cos * u + sin * v + x + place * 5000, -sin * u + cos * v + y);
+      if (person && Math.abs(column - (width - 1) / 2 - person.moved) < (person.share * width) / 2 && row > height * 0.15) light = scenery(column - person.moved + 9000, row);
+      pixels[row * width + column] = Math.max(0, Math.min(255, Math.round(light * 255 * gain)));
+    }
+  }
+  return { width, height, pixels };
 }

@@ -1,4 +1,4 @@
-import type { Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, FollowPath, JsonObject, Karaoke, SlowZoom, SpeedPoint, TimedSound } from "@cut/project-adapter";
+import type { Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, FollowPath, JsonObject, Karaoke, SlowZoom, SpeedPoint, SteadyData, TimedSound } from "@cut/project-adapter";
 
 export interface CaptionInput {
   id?: string;
@@ -70,6 +70,8 @@ export interface ClipOwnPatch {
   behind?: Behind | null;
   /** 畫面跟著人走。 */
   follow?: { path: FollowPath } | null;
+  /** 防手震（用 project-adapter 的 steadyJson 產生）。 */
+  steady?: SteadyData | null;
 }
 
 /** 掌鏡自己的專案設定（存在專案的 cut）；null = 拿掉，沒寫 = 不動。 */

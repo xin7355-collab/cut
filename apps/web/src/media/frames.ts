@@ -16,7 +16,8 @@ function sampleSource(sample: VideoSample): FrameSource {
 }
 
 export function rasterSource(raster: Raster, graded = false): FrameSource {
-  return { width: raster.width, height: raster.height, graded, draw: (ctx, rect) => ctx.drawImage(raster.canvas, rect.x, rect.y, rect.width, rect.height) };
+  const { width, height, moment } = raster;
+  return { width, height, moment, graded, draw: (ctx, rect) => ctx.drawImage(raster.canvas, rect.x, rect.y, rect.width, rect.height) };
 }
 
 /** 往前播（原速、變速）：同一格要用好幾次時（放慢），函式庫會直接給上一格，不會重解。 */
@@ -72,7 +73,7 @@ export function reverseFrames(sink: VideoSampleSink, timestamps: readonly number
         const canvas = (canvases[index] ??= canvasOf(size).canvas);
         index += 1;
         sample.draw(canvas.getContext("2d")!, 0, 0, size.width, size.height);
-        loaded.push({ ...rasterSource({ canvas, width: sample.displayWidth, height: sample.displayHeight }), moment: sample.timestamp });
+        loaded.push(rasterSource({ canvas, width: sample.displayWidth, height: sample.displayHeight, moment: sample.timestamp }));
       } finally {
         sample.close();
       }
@@ -107,7 +108,7 @@ export async function rasterizeFrame(sink: VideoSampleSink, timestamp: number, b
     const { displayWidth: width, displayHeight: height } = sample;
     const { canvas, ctx } = canvasOf(rasterSize({ width, height }, box, zoom));
     sample.draw(ctx, 0, 0, canvas.width, canvas.height);
-    return { canvas, width, height };
+    return { canvas, width, height, moment: sample.timestamp };
   } finally {
     sample.close();
   }

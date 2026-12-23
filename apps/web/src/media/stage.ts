@@ -1,7 +1,8 @@
-import { followAt, maxZoom, zoomAt, type Backdrop, type ClipShape, type TransformView } from "@cut/project-adapter";
+import { followAt, maxZoom, steadyAt, zoomAt, type Backdrop, type ClipShape, type TransformView } from "@cut/project-adapter";
 import type { GraderPool, GradeUse } from "./colorGl";
 import { eraserPixels, MASK_SIZE, type Cut, type PersonMask } from "./cutout";
 import { canvasOf, releaseCanvas } from "./image";
+import type { LinkedMedia } from "./library";
 import { isCutOut, sourceTimeAt, type VisualSegment } from "./plan";
 import { fillScale, followed, inverseOf, pictureMapping, placementOf, type Placement, type Size } from "./placement";
 import {
@@ -20,7 +21,7 @@ export interface FrameSource {
   height: number;
   /** 已經套過濾鏡（靜止畫面只套一次）。 */
   graded?: boolean;
-  /** 同一段影片裡的第幾秒：放慢時同一格會連續給好幾次，人在哪只要算一次。 */
+  /** 影片的哪一格（檔案裡的時間）：防手震照它查這一格要移多少；放慢時同一格會連續給好幾次，人在哪只要算一次。 */
   moment?: number;
   /** 人像去背：這一格裡人在哪；還沒算好是沒有（照原樣畫）。 */
   person?: PersonMask;
@@ -46,11 +47,12 @@ const GRADE_STEP = 64;
 type Context = CanvasRenderingContext2D;
 
 /**
- * 主畫面的預覽要不要用畫布畫：有「前後兩段同時出現」或模糊、故障感的轉場，黑邊要換成別的背景，或是去背，用 CSS 做不出來。
+ * 主畫面的預覽要不要用畫布畫：有「前後兩段同時出現」或模糊、故障感的轉場，黑邊要換成別的背景，去背，用 CSS 做不出來；
+ * 防手震每一格移的都不一樣，用 CSS 移的話會和 <video> 換格的時間對不上，反而更抖。
  */
 export function needsStage(segments: readonly VisualSegment[], backdrop: Backdrop | null): boolean {
   return backdrop !== null
-    || segments.some((segment) => isCutOut(segment) || needsPrevious(segment.transitions)
+    || segments.some((segment) => isCutOut(segment) || segment.steady !== undefined || needsPrevious(segment.transitions)
       || [segment.transitions?.in, segment.transitions?.out].some((item) => item?.kind === "blur" || item?.kind === "glitch"));
 }
 
@@ -64,12 +66,41 @@ export function segmentEffectAt(segment: VisualSegment, time: number): FrameEffe
 /** 這一刻片段的擺法：使用者調的位置；開了「跟著人」的，把人移到中間。zoom 是推近、轉場放大的倍數。 */
 export function framingAt(segment: VisualSegment, picture: Size | null, project: Size & { fps: number }, time: number, zoom: number): TransformView | undefined {
   if (!segment.follow || !picture) return segment.transform;
-  return followed(segment.transform, followAt(segment.follow, sourceTimeAt(segment, time, 1 / project.fps)), picture, project, zoom);
+  const { x, y } = followAt(segment.follow, sourceTimeAt(segment, time, 1 / project.fps));
+  // 防手震把畫面從中心放大了一點，人的位置跟著往外；每一格的小移動不算進去，不然鏡頭又跟著抖。
+  const wider = segment.steady?.zoom ?? 1;
+  return followed(segment.transform, { x: 0.5 + (x - 0.5) * wider, y: 0.5 + (y - 0.5) * wider }, picture, project, zoom);
 }
 
-/** 靜止畫面要先放大到幾倍再畫才不會糊：片段自己的縮放，加上慢慢推近最大的時候。 */
+/** 靜止畫面要先放大到幾倍再畫才不會糊：片段自己的縮放、防手震放大的，加上慢慢推近最大的時候。 */
 export function stillZoom(segment: VisualSegment): number {
-  return (segment.transform?.scale ?? 1) * maxZoom(segment.motion ?? null);
+  return (segment.transform?.scale ?? 1) * (segment.steady?.zoom ?? 1) * maxZoom(segment.motion ?? null);
+}
+
+/**
+ * 防手震：畫這一格的時候放大一點、往回移，超出原本範圍的裁掉。影格一解出來就包起來：
+ * 後面的去背、濾鏡、位置、轉場看到的就是一支本來就很穩的影片，不必每個都知道有防手震這件事。
+ */
+export function steadied(segment: VisualSegment, source: FrameSource, media: ReadonlyMap<string, LinkedMedia>): FrameSource {
+  if (!segment.steady || source.moment === undefined) return source;
+  const { zoom } = segment.steady;
+  const { x, y, angle } = steadyAt(segment.steady, source.moment - (media.get(segment.assetId)?.info.startTime ?? 0));
+  return {
+    ...source,
+    draw(ctx, rect) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rect.x, rect.y, rect.width, rect.height);
+      ctx.clip();
+      ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      ctx.scale(zoom, zoom);
+      // x、y 都是畫面「寬度」的幾倍。
+      ctx.translate(x * rect.width, y * rect.width);
+      ctx.rotate(angle);
+      source.draw(ctx, { x: -rect.width / 2, y: -rect.height / 2, width: rect.width, height: rect.height });
+      ctx.restore();
+    },
+  };
 }
 
 /** 畫布對應的專案：片段的位置用專案像素記，背景是整支影片的設定。 */
