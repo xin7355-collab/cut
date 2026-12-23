@@ -5,6 +5,14 @@ import { band, downloadVideo, exportVideo, makeVideo, probe, samples, test } fro
 /** 麥克風收到的嗶聲（Hz）：和影片的 660 Hz 分得開。 */
 const BEEP = 1500;
 
+interface FakeMicrophone {
+  /** 每次嗶的那一刻，畫面真正播到第幾秒。 */
+  __beeps: number[];
+  /** App 要麥克風時給的條件。 */
+  __asked: MediaStreamConstraints[];
+  __microphone: () => { stream: MediaStream; beep: () => void };
+}
+
 /**
  * 假的麥克風：預覽每播過一個整數秒就嗶一聲（50 毫秒），像使用者看著畫面、到了那一秒就喊一聲。
  * 錄完看嗶聲落在輸出影片的第幾秒，就知道錄音有沒有對到畫面上。__beeps 記著嗶的那一刻畫面真正播到第幾秒
@@ -12,11 +20,10 @@ const BEEP = 1500;
  */
 async function fakeMicrophone(page: Page) {
   await page.addInitScript((frequency) => {
-    const state = window as unknown as { __beeps: number[]; __asked: MediaStreamConstraints[] };
+    const state = window as unknown as FakeMicrophone;
     state.__beeps = [];
     state.__asked = [];
-    navigator.mediaDevices.getUserMedia = async (constraints) => {
-      state.__asked.push(constraints!);
+    state.__microphone = () => {
       const context = new AudioContext();
       const out = context.createMediaStreamDestination();
       const gain = context.createGain();
@@ -25,22 +32,65 @@ async function fakeMicrophone(page: Page) {
       oscillator.frequency.value = frequency;
       oscillator.connect(gain).connect(out);
       oscillator.start();
+      return {
+        stream: out.stream,
+        beep() {
+          gain.gain.setValueAtTime(0.5, context.currentTime);
+          gain.gain.setValueAtTime(0, context.currentTime + 0.05);
+        },
+      };
+    };
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      state.__asked.push(constraints!);
+      const { stream, beep } = state.__microphone();
       let last: number | null = null;
       const watch = () => {
         const video = document.querySelector<HTMLVideoElement>('[data-testid="preview-video"]');
         const second = video && !video.paused ? Math.floor(video.currentTime) : null;
         if (second !== null && last !== null && second > last) {
-          gain.gain.setValueAtTime(0.5, context.currentTime);
-          gain.gain.setValueAtTime(0, context.currentTime + 0.05);
+          beep();
           state.__beeps.push(video!.currentTime);
         }
         last = second;
         requestAnimationFrame(watch);
       };
       watch();
-      return out.stream;
+      return stream;
     };
   }, BEEP);
+}
+
+/**
+ * 假麥克風自己慢多少（秒）：排好的嗶聲要經過瀏覽器的聲音排程才進錄音檔，每台機器不一樣（開發機約 67 毫秒）。
+ * 直接錄一小段，量嗶聲落在檔案的哪裡；不扣掉的話，量到的是測試機器的延遲，不是 App 有沒有對準。
+ */
+async function microphoneDelay(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const { stream, beep } = (window as unknown as FakeMicrophone).__microphone();
+    const recorder = new MediaRecorder(stream);
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (event) => chunks.push(event.data);
+    const started = new Promise((resolve) => (recorder.onstart = resolve));
+    recorder.start();
+    await started;
+    const from = performance.now();
+    const beeps: number[] = [];
+    for (let count = 0; count < 5; count += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      beep();
+      beeps.push((performance.now() - from) / 1000);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const stopped = new Promise((resolve) => (recorder.onstop = resolve));
+    recorder.stop();
+    await stopped;
+    const context = new AudioContext();
+    const sound = await context.decodeAudioData(await new Blob(chunks).arrayBuffer());
+    await context.close();
+    const data = sound.getChannelData(0);
+    const delays = beeps.map((time) => data.findIndex((value, index) => index >= time * sound.sampleRate && Math.abs(value) > 0.1) / sound.sampleRate - time);
+    return delays.sort((a, b) => a - b)[2]!;
+  });
 }
 
 /** near 秒附近（前後 0.4 秒）嗶聲開始的時間；沒有就是 null。 */
@@ -61,6 +111,7 @@ test("錄旁白：倒數後邊播邊錄，錄好對到畫面上、影片原聲�
   await fakeMicrophone(page);
   const video = makeVideo(media.dir, "narrate.mp4", { color: "green", tone: 660, seconds: 9, width: 320, height: 180 });
   const tool = await start(page, video);
+  const delay = await microphoneDelay(page);
   await seekSeconds(page, 2);
   await expectNoHorizontalOverflow(page);
   await tool.getByRole("button", { name: "● 從播放頭 0:02.0 開始錄" }).click();
@@ -74,10 +125,10 @@ test("錄旁白：倒數後邊播邊錄，錄好對到畫面上、影片原聲�
   await page.getByRole("button", { name: "■ 停止錄音" }).click();
   await expect(page.getByText(/^旁白錄好了（0:02\.0～0:0[67]\.\d），按播放聽聽看。/)).toBeVisible();
   // 沒戴耳機：不開回音消除（會把人聲弄得悶悶的），錄的時候影片靜音。
-  expect(await page.evaluate(() => (window as unknown as { __asked: MediaStreamConstraints[] }).__asked)).toEqual([{ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }]);
+  expect(await page.evaluate(() => (window as unknown as FakeMicrophone).__asked)).toEqual([{ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }]);
   const voices = page.getByRole("button", { name: /^片段：旁白-\d{8}-\d{6}\.m4a/ });
   await expect(voices).toHaveCount(1);
-  const beeps = await page.evaluate(() => (window as unknown as { __beeps: number[] }).__beeps);
+  const beeps = await page.evaluate(() => (window as unknown as FakeMicrophone).__beeps);
   expect(beeps.length, "3、4、5、6 秒各嗶一聲").toBeGreaterThanOrEqual(4);
 
   // 重錄 3 秒開始的那一句，錄到一半切到別的 App：前後沒講錯的留著。
@@ -112,11 +163,11 @@ test("錄旁白：倒數後邊播邊錄，錄好對到畫面上、影片原聲�
   const offsets = beeps.slice(0, 4).map((shown) => {
     const heard = beepStart(data, shown);
     expect(heard, `第 ${shown.toFixed(2)} 秒的嗶聲有錄到`).not.toBeNull();
-    return heard! - shown;
+    return heard! - shown - delay;
   });
   offsets.sort((a, b) => a - b);
-  // 一格半以內聽不出沒對上。取中間值：測試機器偶爾會卡一下。
-  expect(Math.abs((offsets[1]! + offsets[2]!) / 2), `錄音對得上畫面（差 ${offsets.map((value) => (value * 1000).toFixed(0)).join("、")} 毫秒）`).toBeLessThan(0.06);
+  // 一格左右聽不出沒對上。取中間值：測試機器偶爾會卡一下。
+  expect(Math.abs((offsets[1]! + offsets[2]!) / 2), `錄音對得上畫面（差 ${offsets.map((value) => (value * 1000).toFixed(0)).join("、")} 毫秒；假麥克風自己慢 ${(delay * 1000).toFixed(0)} 毫秒）`).toBeLessThan(0.04);
   // 影片原聲：講話時剩 30%，沒講話的地方照舊。
   const quiet = band(data, 3.2, 3.8, 660) / band(data, 0.5, 1.5, 660);
   expect(Math.abs(quiet - 0.3), `講話時影片的聲音剩 ${(quiet * 100).toFixed(0)}%`).toBeLessThan(0.05);
