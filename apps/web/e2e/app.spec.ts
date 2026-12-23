@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openSample, seekSeconds, test } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openProjectTool, openSample, seekSeconds, test } from "./helpers";
 import { makeVideo } from "./media";
 
 test("首頁：不被搜尋引擎收錄、有 PWA 設定、手機畫面不溢出", async ({ page }) => {
@@ -145,6 +145,18 @@ test("重新整理後接續修改，復原紀錄也還在；再開同一個檔�
   await expect(clipButtons(page)).toHaveCount(4);
   await nav(page, "專案").click();
   await expect(recent, "舊的修改保留在清單裡，另開一筆從頭開始").toHaveCount(2);
+});
+
+test("連續改好幾個地方後馬上重新整理：每一個修改都還在", async ({ page }) => {
+  await openSample(page);
+  await openProjectTool(page, "順序");
+  // 每次隔 0.25 秒，最後一次之後也只等 0.25 秒：存檔不能等使用者停手才開始，否則整串都不見。
+  for (let count = 0; count < 3; count += 1) {
+    await page.getByRole("button", { name: "第 1 段往後移" }).click();
+    await page.waitForTimeout(250);
+  }
+  await page.reload();
+  await expect(page.getByRole("listitem").filter({ hasText: "澎湖旅遊紀錄" })).toContainText("3 個修改");
 });
 
 test("用鍵盤或切換控制移動焦點時，選到的按鈕不會被上方標題列或下方分頁列蓋住", async ({ page }) => {

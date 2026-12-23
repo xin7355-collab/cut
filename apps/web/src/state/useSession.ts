@@ -29,7 +29,11 @@ export interface SessionController {
   restoreVersion: (name: string, text: string) => boolean;
 }
 
-const SAVE_DELAY_MS = 400;
+/**
+ * 改完多久寫進手機（讓畫面先更新）。又改了也不重新計時：一直往後延的話，連續改的那一整串都還沒存，
+ * 這時重新整理或關掉就全部不見（瀏覽器關頁面時不會等資料庫寫完，pagehide 只能碰運氣）。
+ */
+const SAVE_DELAY_MS = 50;
 const STORAGE_FAILED = "無法存到這台手機（可能空間不足或使用私密瀏覽）。修改還在畫面上，請盡快到「匯出」存檔。";
 
 export function useSessionController(): SessionController {
@@ -39,25 +43,27 @@ export function useSessionController(): SessionController {
   const latest = useRef<Session | null>(null);
   const pending = useRef<Session | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** 最後一次寫入：資料庫照順序寫，它好了前面的就都好了。 */
+  const saving = useRef<Promise<void>>(Promise.resolve());
 
-  const flush = useCallback(async () => {
-    if (timer.current) clearTimeout(timer.current);
+  /** 還沒寫的馬上寫，並等正在寫的寫完（換新版重新載入前要等它）。 */
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
     const target = pending.current;
     pending.current = null;
-    if (!target) return;
-    try {
-      await saveState(target);
-      setStorageOk(true);
-    } catch {
-      setStorageOk(false);
-      toast(STORAGE_FAILED, "error");
+    if (target) {
+      saving.current = saveState(target).then(() => setStorageOk(true), () => {
+        setStorageOk(false);
+        toast(STORAGE_FAILED, "error");
+      });
     }
+    return saving.current;
   }, []);
 
   const schedule = useCallback((next: Session) => {
     pending.current = next;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+    timer.current ??= setTimeout(() => void flush(), SAVE_DELAY_MS);
   }, [flush]);
 
   useEffect(() => {
