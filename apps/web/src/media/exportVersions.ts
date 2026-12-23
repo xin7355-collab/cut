@@ -52,17 +52,25 @@ export interface VersionsOptions extends Omit<FormatOptions, "sightings"> {
   /** 看每一段的人在哪裡（placing 是 follow、而且真的有東西會被裁掉才會用到）。 */
   findPeople: (clips: readonly ClipView[]) => Promise<ReadonlyMap<string, readonly Sighting[]>>;
   render: (task: VersionTask) => Promise<RenderResult>;
+  /** 每做好一支就通知（slot：第幾支）：後面的還沒做完就先記下來，網頁被關掉才拿得回來。 */
+  onFinished?: (made: FinishedVersion, slot: number) => void;
+}
+
+/** 做好的一支。 */
+export interface FinishedVersion {
+  version: ExportVersion;
+  result: RenderResult;
 }
 
 export interface VersionsOutcome {
-  finished: { version: ExportVersion; result: RenderResult }[];
+  finished: FinishedVersion[];
   failed: { version: ExportVersion; message: string }[];
   cancelled: boolean;
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export async function renderVersions({ doc, view, versions, signal, onVersion, findPeople, render, ...options }: VersionsOptions): Promise<VersionsOutcome> {
+export async function renderVersions({ doc, view, versions, signal, onVersion, findPeople, render, onFinished, ...options }: VersionsOptions): Promise<VersionsOutcome> {
   const { media, placing } = options;
   const outcome: VersionsOutcome = { finished: [], failed: [], cancelled: false };
   const loudness: ExportBatch["loudness"] = {};
@@ -87,7 +95,9 @@ export async function renderVersions({ doc, view, versions, signal, onVersion, f
         : { plan: buildRenderPlan(doc, view, new Set(media.keys())), notes: [] };
       const held = outcome.finished.reduce((sum, { result }) => sum + (result.storage === "memory" ? result.file.size : 0), 0);
       const result = await render({ version, plan, suffix: versions.length > 1 ? suffixOf(version) : "", batch: { slot: index, held, loudness } });
-      outcome.finished.push({ version, result: { ...result, notes: [...(version.format && notFound ? [notFound] : []), ...notes, ...result.notes] } });
+      const made: FinishedVersion = { version, result: { ...result, notes: [...(version.format && notFound ? [notFound] : []), ...notes, ...result.notes] } };
+      outcome.finished.push(made);
+      onFinished?.(made, index);
     } catch (error) {
       if (signal.aborted) {
         outcome.cancelled = true;

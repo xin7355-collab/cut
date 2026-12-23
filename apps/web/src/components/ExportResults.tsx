@@ -2,11 +2,14 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { formatClock } from "@cut/project-adapter";
 import type { VersionsOutcome } from "../media/exportVersions";
 import { blockedNote, guardPlayback, playbackUrl, releasePlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
-import { SHARE_TOGETHER_BYTES, shareFiles } from "../lib/share";
+import { canDownload, downloadFiles, SHARE_SAFE_BYTES, shareFiles } from "../lib/share";
+import { startStep } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
 import { formatBytes } from "../lib/format";
 import { holdReload } from "../lib/updateGate";
 import { Button, Choice } from "./ui";
+
+const totalOf = (files: readonly File[]) => files.reduce((sum, { size }) => sum + size, 0);
 
 /** 做好的影片（或聲音）：看一看、存起來。一次做好幾支時用選單切換，一次只播一支（每支都放播放器很吃記憶體）。 */
 export function ExportResults({ finished, failed, announce, onDiscard }: Pick<VersionsOutcome, "finished" | "failed"> & {
@@ -30,7 +33,10 @@ export function ExportResults({ finished, failed, announce, onDiscard }: Pick<Ve
 
   // 分享必須在點擊當下同步呼叫（中間不能 await），Safari 才承認是使用者操作。
   const save = (files: File[]) => {
+    // 萬一打開選單時網頁被關掉，下次打開說清楚影片還在（exportCache.ts）。
+    const step = startStep("share", totalOf(files));
     void shareFiles(files).then((outcome) => {
+      step.end();
       if (outcome === "shared") {
         toast(size ? `已交給分享選單：選「儲存影片」就會存進相簿。${files.length > 1 ? "選單裡沒有的話，改成一支一支存。" : ""}` : "已交給分享選單：選「儲存到檔案」就會存進手機的「檔案」App。", "success");
       } else if (outcome === "downloaded") {
@@ -39,9 +45,15 @@ export function ExportResults({ finished, failed, announce, onDiscard }: Pick<Ve
     });
   };
 
+  const download = () => {
+    downloadFiles([file]);
+    toast(`開始下載「${file.name}」。下載好之後，到「檔案」App 打開它，按分享 →「儲存影片」就會進相簿。`, "success");
+  };
+
   const several = finished.length > 1;
   const files = finished.map((item) => item.result.file);
-  const together = several && files.reduce((sum, item) => sum + item.size, 0) <= SHARE_TOGETHER_BYTES;
+  const together = several && totalOf(files) <= SHARE_SAFE_BYTES;
+  const big = file.size > SHARE_SAFE_BYTES;
   const facts = `${file.name}・${formatClock(result.duration)}${size ? `・${size.width}×${size.height}` : ""}・${formatBytes(file.size)}${result.audioCodec ? "" : "・沒有聲音"}`;
   const blocked = blockedNote(file, "video");
   return (
@@ -68,6 +80,14 @@ export function ExportResults({ finished, failed, announce, onDiscard }: Pick<Ve
       {together ? <Button tone="primary" className="w-full" onClick={() => save(files)}>{files.length} 支一起存到相簿／分享</Button> : null}
       <Button tone={together ? "neutral" : "primary"} className="w-full" onClick={() => save([file])}>{several ? "只存這一支" : size ? "存到相簿／分享" : "存到檔案／分享"}</Button>
       {several && !together ? <p className="text-xs text-slate-400">檔案比較大，要一支一支存：用上面的「看哪一支」切換。</p> : null}
+      {big ? (
+        <div className="space-y-2" data-testid="big-file">
+          <p className="text-xs text-amber-200">
+            這支比較大：打開分享選單時，iPhone 會先把整支影片讀進記憶體，不夠的話網頁會被關掉。影片會留在手機裡，重新打開掌鏡、到「匯出」就能再存一次。
+          </p>
+          {canDownload() ? <Button className="w-full" onClick={download}>改用下載（存到「檔案」App）</Button> : null}
+        </div>
+      ) : null}
       <Button tone="ghost" className="w-full" onClick={onDiscard}>重新輸出</Button>
     </div>
   );

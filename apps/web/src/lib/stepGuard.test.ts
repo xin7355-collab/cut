@@ -156,22 +156,35 @@ describe("網頁被關掉時在做什麼", () => {
 });
 
 describe("被關掉之後給使用者看的話", () => {
+  const NOTHING_KEPT = { previewHeld: false, exportKept: false };
+  const HELD = { previewHeld: true, exportKept: false };
+
+  it("存影片時被關掉：影片還在就說怎麼拿回來；不在了（舊版 iOS 放在記憶體）不能說還在", () => {
+    const share = record({ kind: "share", bytes: 800 * 1024 * 1024 });
+    expect(crashMessage([record(), share], { previewHeld: true, exportKept: true })).toBe(
+      "上次把 800 MB 的影片交給分享選單、預覽 1.5 GB 的影片的時候，網頁沒有正常結束（多半是 iPhone 記憶體不夠，被系統關掉了）。做好的影片還在：打開專案，到「匯出」就能再存一次。先關掉其他 App；還是不行，改用 720p 重新輸出（檔案比較小）。",
+    );
+    expect(crashMessage([share], NOTHING_KEPT)).not.toContain("還在");
+    // 一次做好幾支，做到第三支才被關掉：前兩支還在。
+    expect(crashMessage([record({ kind: "export", bytes: 0 })], { previewHeld: false, exportKept: true })).toContain("做好的影片還在");
+  });
+
   it("照最可能的原因給建議，列出當時在做的每一件（同樣的只列一次）", () => {
-    expect(crashMessage([record({ kind: "copy", bytes: 2 * GB }), record({ kind: "export", bytes: 0 })], false)).toBe(
+    expect(crashMessage([record({ kind: "copy", bytes: 2 * GB }), record({ kind: "export", bytes: 0 })], NOTHING_KEPT)).toBe(
       "上次輸出影片、存 2.0 GB 的影片副本的時候，網頁沒有正常結束（多半是 iPhone 記憶體不夠，被系統關掉了）。先關掉其他 App 再輸出一次；還是不行，畫質改用 720p。影片副本沒存完：重新選同一支影片，會從中斷的地方接著存。",
     );
-    expect(crashMessage([record(), record({ kind: "copy" })], true)).toBe(
+    expect(crashMessage([record(), record({ kind: "copy" })], HELD)).toBe(
       "上次預覽 1.5 GB 的影片、存 1.5 GB 的影片副本的時候，網頁沒有正常結束（多半是 iPhone 記憶體不夠，被系統關掉了）。這次先不預覽這麼大的影片（剪輯、加字幕、輸出照常）；想再試，按預覽畫面的「再試一次預覽」。影片副本沒存完：重新選同一支影片，會從中斷的地方接著存。",
     );
-    expect(crashMessage([record({ kind: "copy", bytes: 300 * 1024 * 1024 })], false)).toContain("存 300 MB 的影片副本的時候");
-    expect(crashMessage([record({ kind: "copy" })], false)).toContain("重新選同一支影片，會從中斷的地方接著存。");
-    expect(crashMessage([record(), record()], true)).toBe(
+    expect(crashMessage([record({ kind: "copy", bytes: 300 * 1024 * 1024 })], NOTHING_KEPT)).toContain("存 300 MB 的影片副本的時候");
+    expect(crashMessage([record({ kind: "copy" })], NOTHING_KEPT)).toContain("重新選同一支影片，會從中斷的地方接著存。");
+    expect(crashMessage([record(), record()], HELD)).toBe(
       "上次預覽 1.5 GB 的影片的時候，網頁沒有正常結束（多半是 iPhone 記憶體不夠，被系統關掉了）。這次先不預覽這麼大的影片（剪輯、加字幕、輸出照常）；想再試，按預覽畫面的「再試一次預覽」。",
     );
-    expect(crashMessage([record({ what: "聲音", bytes: 40 * 1024 * 1024 })], false)).toContain("預覽 40 MB 的聲音的時候");
-    expect(crashMessage([record({ kind: "silence", bytes: 0 })], false)).toContain("上次分析聲音的時候");
-    expect(crashMessage([record({ kind: "silence", bytes: 0 })], false)).toContain("先關掉其他 App 再試一次。");
-    expect(crashMessage([record({ kind: "preview" }), record({ kind: "vision", bytes: 0 })], false)).toContain("看畫面找人");
+    expect(crashMessage([record({ what: "聲音", bytes: 40 * 1024 * 1024 })], NOTHING_KEPT)).toContain("預覽 40 MB 的聲音的時候");
+    expect(crashMessage([record({ kind: "silence", bytes: 0 })], NOTHING_KEPT)).toContain("上次分析聲音的時候");
+    expect(crashMessage([record({ kind: "silence", bytes: 0 })], NOTHING_KEPT)).toContain("先關掉其他 App 再試一次。");
+    expect(crashMessage([record({ kind: "preview" }), record({ kind: "vision", bytes: 0 })], NOTHING_KEPT)).toContain("看畫面找人");
   });
 
   it("診斷資訊有版本、瀏覽器、每一件的時間與細節，不含檔名", () => {

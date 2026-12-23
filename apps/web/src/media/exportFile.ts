@@ -5,6 +5,7 @@ import type { AudioReader } from "./audioChain";
 import { OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE } from "./audio";
 import { openAsset, type OpenedAsset } from "./decode";
 import type { MeasuredLoudness, SoundMode } from "./exportAudio";
+import { diskName } from "./exportCache";
 import { ImageError } from "./image";
 import type { LinkedMedia } from "./library";
 import type { Size } from "./placement";
@@ -73,8 +74,6 @@ export interface RenderResult {
  * 200 MB 讓 2 GB 記憶體的舊 iPhone 也留得住；以 estimateBytes 估（舊版 iOS 沒有聲音），1080p 約 2.7 分鐘、720p 約 6 分鐘。
  */
 export const MEMORY_LIMIT_BYTES = 200 * 1024 * 1024;
-const DISK_PREFIX = "cut-export";
-const diskName = (slot: number) => (slot ? `${DISK_PREFIX}-${slot + 1}.mp4` : `${DISK_PREFIX}.mp4`);
 
 export const NO_AUDIO_SUPPORT = "這支手機的瀏覽器還不能在網頁裡處理聲音（iOS 26 起的 Safari 才支援）";
 
@@ -86,18 +85,6 @@ async function openDisk(name: string): Promise<{ root: FileSystemDirectoryHandle
     return { root, handle: await root.getFileHandle(name, { create: true }) };
   } catch {
     return null;
-  }
-}
-
-/** 只保留最近一次的輸出：開始輸出前、按「重新輸出」時，把上一次的暫存檔（可能有好幾支）都刪掉，不佔手機空間。 */
-export async function clearExportCache(): Promise<void> {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const names: string[] = [];
-    for await (const name of root.keys()) if (name.startsWith(DISK_PREFIX)) names.push(name);
-    for (const name of names) await root.removeEntry(name).catch(() => undefined);
-  } catch {
-    // 沒有這種暫存空間的瀏覽器：本來就沒有東西要清。
   }
 }
 

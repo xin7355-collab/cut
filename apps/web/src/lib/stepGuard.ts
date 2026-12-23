@@ -5,7 +5,7 @@ import type { StorageLike } from "./pickGuard";
  * 網頁被 iPhone 關掉時，下次打開要說清楚當時在做什麼、可以怎麼做（CLAUDE.md：不要默默失敗），也留診斷資訊給開發者。
  *
  * iPhone 記憶體不夠時會直接關掉網頁再重新載入（加到主畫面的 App 可能整個重開），網頁收不到任何事件或錯誤。
- * 所以開始做吃記憶體的事（預覽大影片、存副本、輸出、分析聲音、一格一格看影片）時在 localStorage 記一筆，做完拿掉；
+ * 所以開始做吃記憶體的事（預覽大影片、存副本、輸出、把影片交給分享選單、分析聲音、一格一格看影片）時在 localStorage 記一筆，做完拿掉；
  * 下次打開還在，就代表上次是做這件事的時候被關掉的。
  * - 用 localStorage：App 整個重開時 sessionStorage 也會清空，那正是最需要說明的情況。
  * - 切到背景、離開網頁時先拿掉，回到畫面再記回去：自己重新整理、換新版、系統收掉背景網頁都不算「做到一半跳掉」；
@@ -25,8 +25,8 @@ const MAX_DETAIL_LENGTH = 300;
 const MAX_WHAT_LENGTH = 4;
 const MAX_VERSION_LENGTH = 32;
 
-export type StepKind = "preview" | "copy" | "export" | "silence" | "vision" | "footage";
-const KINDS: readonly StepKind[] = ["preview", "copy", "export", "silence", "vision", "footage"];
+export type StepKind = "preview" | "copy" | "export" | "share" | "silence" | "vision" | "footage";
+const KINDS: readonly StepKind[] = ["preview", "copy", "export", "share", "silence", "vision", "footage"];
 
 export interface StepRecord {
   kind: StepKind;
@@ -190,8 +190,8 @@ export function takeCrashedSteps(storage: StorageLike | null, now: number): Step
     .filter((record) => record.seen <= now + CLOCK_SKEW_MS && now - record.seen <= STALE_MS && record.seen - record.busy <= BUSY_WINDOW_MS);
 }
 
-/** 哪一件最可能是原因（建議照它講）：輸出、分析最吃記憶體；存副本已經一塊一塊讀，最不可能。 */
-const ORDER: readonly StepKind[] = ["export", "silence", "vision", "footage", "preview", "copy"];
+/** 哪一件最可能是原因（建議照它講）：分享會把整支讀進記憶體，輸出、分析也很吃；存副本已經一塊一塊讀，最不可能。 */
+const ORDER: readonly StepKind[] = ["share", "export", "silence", "vision", "footage", "preview", "copy"];
 
 function byLikelihood(steps: readonly StepRecord[]): StepRecord[] {
   return [...steps].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
@@ -205,6 +205,8 @@ function label(step: StepRecord): string {
       return `存 ${formatBytes(step.bytes)} 的${step.what}副本`;
     case "export":
       return "輸出影片";
+    case "share":
+      return `把 ${formatBytes(step.bytes)} 的影片交給分享選單`;
     case "silence":
       return "分析聲音";
     case "vision":
@@ -214,20 +216,35 @@ function label(step: StepRecord): string {
   }
 }
 
-/**
- * 打開 App 時給使用者看的話。previewHeld：因為這次被關掉，大影片先不預覽了（mediaServer.holdPreviewAfterCrash）。
- */
-export function crashMessage(steps: readonly StepRecord[], previewHeld: boolean): string {
+/** 打開 App 時手機上的情況：決定可以建議使用者怎麼做。 */
+export interface AfterCrash {
+  /** 因為這次被關掉，大影片先不預覽了（mediaServer.holdPreviewAfterCrash）。 */
+  previewHeld: boolean;
+  /** 做好的影片還在手機裡（exportCache.ts）。 */
+  exportKept: boolean;
+}
+
+function advise(primary: StepKind | undefined, { previewHeld, exportKept }: AfterCrash): string {
+  const kept = exportKept ? "做好的影片還在：打開專案，到「匯出」就能再存一次。" : "";
+  switch (primary) {
+    case "export":
+      return `${kept}先關掉其他 App 再輸出一次；還是不行，畫質改用 720p。`;
+    case "share":
+      return `${kept}先關掉其他 App；還是不行，改用 720p 重新輸出（檔案比較小）。`;
+    case "copy":
+      return "重新選同一支影片，會從中斷的地方接著存。";
+    case "preview":
+      if (previewHeld) return "這次先不預覽這麼大的影片（剪輯、加字幕、輸出照常）；想再試，按預覽畫面的「再試一次預覽」。";
+  }
+  return "先關掉其他 App 再試一次。";
+}
+
+/** 打開 App 時給使用者看的話。 */
+export function crashMessage(steps: readonly StepRecord[], after: AfterCrash): string {
   const sorted = byLikelihood(steps);
   const labels = [...new Set(sorted.map(label))];
   const primary = sorted[0]?.kind;
-  const advice = primary === "export"
-    ? "先關掉其他 App 再輸出一次；還是不行，畫質改用 720p。"
-    : primary === "copy"
-      ? "重新選同一支影片，會從中斷的地方接著存。"
-      : primary === "preview" && previewHeld
-        ? "這次先不預覽這麼大的影片（剪輯、加字幕、輸出照常）；想再試，按預覽畫面的「再試一次預覽」。"
-        : "先關掉其他 App 再試一次。";
+  const advice = advise(primary, after);
   // 副本沒存完時一定要講：不然重新打開專案會看到影片沒連結，不知道重選就能接著存。
   const copy = primary !== "copy" && sorted.some((step) => step.kind === "copy") ? "影片副本沒存完：重新選同一支影片，會從中斷的地方接著存。" : "";
   return `上次${labels.join("、")}的時候，網頁沒有正常結束（多半是 iPhone 記憶體不夠，被系統關掉了）。${advice}${copy}`;

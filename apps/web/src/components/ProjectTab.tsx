@@ -10,7 +10,7 @@ import { db, deleteProject, type ProjectMeta } from "../state/storage";
 import { forgetMedia, linkMedia, type MediaInfo } from "../media/library";
 import { deleteMediaCopies, saveMediaCopies, useCopyUsage } from "../media/mediaCopies";
 import { forgetPostDraft } from "../media/postText";
-import { formatBytes } from "../lib/format";
+import { formatBytes, formatWhen } from "../lib/format";
 import { copyText } from "../lib/share";
 import { startupCrashReport } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
@@ -23,10 +23,6 @@ const STATUS_TEXT = {
   legacy: "Editkin 舊版格式：手機只改看得懂的部分",
   unknown: "看不出版本：只能檢視，不能修改",
 } as const;
-
-function formatDate(time: number): string {
-  return new Date(time).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
 
 export function ProjectTab({ controller, onStart }: { controller: SessionController; onStart: () => void }) {
   const { session, view } = controller;
@@ -113,7 +109,7 @@ export function ProjectTab({ controller, onStart }: { controller: SessionControl
                   <button type="button" className="min-h-11 flex-1 text-left" onClick={() => void resume(meta.key)} disabled={busy}>
                     <div className="font-medium">{meta.name}{session?.key === meta.key ? <span className="ml-2 text-xs text-amber-400">編輯中</span> : null}</div>
                     <div className="text-xs text-slate-400">
-                      {formatDate(meta.updatedAt)}・{meta.editCount} 個修改・{formatBytes(meta.bytes)}
+                      {formatWhen(meta.updatedAt)}・{meta.editCount} 個修改・{formatBytes(meta.bytes)}
                       {copies.bySession.get(meta.key) ? `・影片副本 ${formatBytes(copies.bySession.get(meta.key)!)}` : ""}
                     </div>
                   </button>

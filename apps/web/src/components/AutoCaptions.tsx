@@ -10,6 +10,7 @@ import {
 } from "../media/speech";
 import { loadPending, loadSettings, savePending, saveSettings, type CaptionSettings, type PendingRun } from "../media/speechPending";
 import type { RecognizeProgress } from "../media/speechRecognizer";
+import { formatWhen } from "../lib/format";
 import { copyText } from "../lib/share";
 import { toast } from "../lib/toast";
 import { holdReload } from "../lib/updateGate";
@@ -58,14 +59,13 @@ function deviceText(choice: AsrDeviceChoice, device: AsrDevice | null): string {
 
 /** 「複製中斷資訊」的內容：給開發者判斷是在哪一段、用什麼設定被關掉的。 */
 function interruptedReport(run: PendingRun): string {
-  const when = new Date(run.startedAt).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   return [
     `掌鏡 自動字幕中斷紀錄（當時版本 ${run.version}；現在 ${__APP_VERSION__}）`,
     `瀏覽器：${navigator.userAgent}`,
     `模型：whisper-${run.model}；運算方式：${deviceText(run.choice, run.device)}`,
     `停在：${STAGE_NAMES[run.stage]}${run.stage === "download" && run.file ? `（第 ${run.file.index}／${run.file.count} 個檔）` : ""}`,
     `當時：${run.left ? "自己離開網頁（重新整理或關掉）" : run.hidden ? "切到別的 App（網頁在背景）" : "在這個畫面上"}`,
-    `開始於：${when}，跑了 ${Math.max(0, Math.round((run.updatedAt - run.startedAt) / 1000))} 秒後中斷`,
+    `開始於：${formatWhen(run.startedAt)}，跑了 ${Math.max(0, Math.round((run.updatedAt - run.startedAt) / 1000))} 秒後中斷`,
   ].join("\n");
 }
 

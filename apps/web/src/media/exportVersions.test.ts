@@ -73,11 +73,13 @@ describe("一支一支輸出", () => {
     expect([order, finished.map(({ version }) => version.id), failed.map(({ version, message }) => [version.id, message])]).toEqual([[0, 1, 2], ["own", "1:1"], [["9:16", "空間不夠"]]]);
   });
 
-  it("做到一半取消：做好的留著，後面的不做，也不算失敗", async () => {
+  it("做到一半取消：做好的留著，後面的不做，也不算失敗；做好的當下就先通知（網頁可能下一刻就被關掉）", async () => {
     const controller = new AbortController();
-    const { outcome, order } = run({ signal: controller.signal }, {
+    const told: string[] = [];
+    const { outcome, order } = run({ signal: controller.signal, onFinished: ({ version, result }, slot) => told.push(`${slot} ${version.id} ${result.file.name}`) }, {
       fail: {
         "9:16": () => {
+          expect(told).toEqual(["0 own 影片-16x9.mp4"]);
           controller.abort();
           return new DOMException("已取消輸出", "AbortError");
         },

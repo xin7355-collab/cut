@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import { App } from "./App";
 import { startUpdateWatcher } from "./lib/pwa";
+import { hasLastExport } from "./media/exportCache";
 import { holdPreviewAfterCrash, startMediaServer } from "./media/mediaServer";
 import { interruptedPickMessage, sessionStore, takeInterruptedPick } from "./lib/pickGuard";
 import { copyText } from "./lib/share";
@@ -29,7 +30,7 @@ const interrupted = takeInterruptedPick(sessionStore(), Date.now());
 const report = startupCrashReport();
 if (interrupted) toast(interruptedPickMessage(interrupted), "error");
 else if (report) {
-  toast(crashMessage(crashed, previewHeld), "error", {
+  toast(crashMessage(crashed, { previewHeld, exportKept: hasLastExport() }), "error", {
     label: "複製診斷資訊",
     run: () => void copyText(report).then((ok) => toast(ok ? "已複製：回報問題時貼上（不含檔名和影片內容）。" : "這個瀏覽器不允許複製，請到「專案」頁最下面的紀錄手動複製。", ok ? "success" : "error")),
   });

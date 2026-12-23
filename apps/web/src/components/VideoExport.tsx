@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatClock, safeFileStem, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import type { SoundMode } from "../media/exportAudio";
+import { clearExportCache, lastExport, rememberExport, type LastExport } from "../media/exportCache";
 import type { ExportOptions, RenderProgress } from "../media/exportFile";
 import { exportVersions, OWN_VERSION, renderVersions, type ExportVersion, type VersionsOutcome, type VersionTask } from "../media/exportVersions";
 import { scanPeople } from "../media/followScan";
@@ -9,7 +10,7 @@ import { useMedia } from "../media/library";
 import { AUDIO_BITRATE, buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
 import { measureText } from "../media/titles";
 import { onVisionStatus, visionStatus } from "../media/vision";
-import { formatBytes } from "../lib/format";
+import { formatBytes, formatWhen } from "../lib/format";
 import { startStep } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
 import { holdReload } from "../lib/updateGate";
@@ -82,6 +83,8 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
   const [sound, setSound] = useState<SoundMode>("level");
   const [fade, setFade] = useState<number>(0);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
+  /** 上次做好、還在手機裡的：存進相簿時網頁被關掉，或切去別的分頁再回來，不用重新輸出一次。 */
+  const [kept, setKept] = useState<LastExport | null>(null);
   const abort = useRef<AbortController | null>(null);
   const announce = useRef<HTMLParagraphElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -100,6 +103,17 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
     if (status.kind === "rendering" || status.kind === "done") announce.current?.focus();
     else if (from === "rendering" || from === "done") startButton.current?.focus();
   }, [status.kind]);
+
+  useEffect(() => {
+    let left = false;
+    void lastExport().then((last) => {
+      // 還沒讀完就按了輸出：上次的已經清掉，不能再拿出來。
+      if (!left && !abort.current) setKept(last);
+    });
+    return () => {
+      left = true;
+    };
+  }, []);
 
   // 離開匯出頁（或關掉專案）時取消進行中的輸出，不在背景偷偷跑。
   useEffect(() => () => abort.current?.abort(), []);
@@ -161,12 +175,13 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
       }
     };
 
+    setKept(null);
     try {
-      const { clearExportCache } = await import("../media/exportFile");
       await clearExportCache();
       const { finished, failed, cancelled } = await renderVersions({
         doc, view, media, measure: measureText, placing, versions: chosen, signal, render, findPeople,
         onVersion: (index) => show({ index, done: 0, total: plan.frameCount, elapsedMs: 0 }),
+        onFinished: (made, slot) => rememberExport(made, slot, Date.now()),
       });
       if (finished.length) setStatus({ kind: "done", finished, failed });
       else setStatus(cancelled ? { kind: "idle" } : { kind: "error", message: failureText(failed) });
@@ -180,7 +195,7 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
 
   const discard = async () => {
     setStatus({ kind: "idle" });
-    const { clearExportCache } = await import("../media/exportFile");
+    setKept(null);
     await clearExportCache();
   };
 
@@ -234,6 +249,18 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
         <ExportResults finished={status.finished} failed={status.failed} announce={announce} onDiscard={() => void discard()} />
       ) : (
         <div className="space-y-2">
+          {kept ? (
+            <div className="space-y-2 rounded-xl bg-emerald-950/40 p-3" data-testid="last-export">
+              <p className="break-words text-sm text-emerald-100">
+                上次做好的{kept.finished.length > 1 ? ` ${kept.finished.length} 個` : ""}檔案還在手機裡：{kept.finished.map(({ result }) => result.file.name).join("、")}
+                （{formatBytes(kept.finished.reduce((sum, { result }) => sum + result.file.size, 0))}，{formatWhen(kept.at)} 做好）。開始新的輸出就會換掉。
+              </p>
+              <div className="flex gap-2">
+                <Button className="flex-1" onClick={() => setStatus({ kind: "done", finished: kept.finished, failed: [] })}>打開來存</Button>
+                <Button tone="ghost" onClick={() => void discard()}>刪掉</Button>
+              </div>
+            </div>
+          ) : null}
           <label className="block text-sm">
             <span className="mb-1 block text-slate-300">輸出什麼</span>
             <select value={output} onChange={(event) => setOutput(event.target.value as OutputKind)} className={panelSelectClass} aria-label="輸出什麼">

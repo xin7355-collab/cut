@@ -25,3 +25,8 @@ export function formatLength(seconds: number): string {
   const whole = Math.round(seconds);
   return `${Math.floor(whole / 60)} 分 ${whole % 60} 秒`;
 }
+
+/** 給人看的時間點：「12/23 下午02:32」。 */
+export function formatWhen(time: number): string {
+  return new Date(time).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}

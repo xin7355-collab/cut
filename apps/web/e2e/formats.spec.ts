@@ -157,6 +157,91 @@ test("做到第二支時取消：第一支還在、可以存", async ({ page, me
   await expect(done(page)).toContainText("-16x9.mp4");
   await expect(done(page)).toContainText("1280×720");
   await expect.poll(() => tempFiles(page), { message: "沒做完的那一支不留暫存檔" }).toEqual(["cut-export.mp4"]);
+
+  // 還沒存，網頁就關掉了（iPhone 記憶體不夠、切去別的 App）：再打開還在，可以直接存，不用重新輸出。
+  const kept = page.getByTestId("last-export");
+  await page.reload();
+  await page.getByRole("listitem").filter({ hasText: "手機剪輯" }).getByRole("button", { name: /^手機剪輯/ }).click();
+  await nav(page, "匯出").click();
+  await expect(kept).toContainText(/上次做好的檔案還在手機裡：.*-16x9\.mp4（.+，.+做好）/);
+  await expectNoHorizontalOverflow(page);
+  await kept.getByRole("button", { name: "打開來存" }).click();
+  await expect(done(page)).toContainText("1280×720");
+  await expect(done(page).getByTestId("big-file"), "小檔案不用提醒").toHaveCount(0);
+  const waiting = page.waitForEvent("download");
+  await done(page).getByRole("button", { name: "存到相簿／分享" }).click();
+  const download = await waiting;
+  expect(download.suggestedFilename()).toMatch(/-16x9\.mp4$/);
+  const again = probe(await download.path());
+  expect(Math.abs(again.duration - 10)).toBeLessThan(0.15);
+
+  // 切去別的分頁再回來也還在；刪掉就不佔手機空間，也不會再出現。
+  await nav(page, "時間軸").click();
+  await nav(page, "匯出").click();
+  await kept.getByRole("button", { name: "刪掉" }).click();
+  await expect(kept).toHaveCount(0);
+  await expect.poll(() => tempFiles(page)).toEqual([]);
+  await nav(page, "時間軸").click();
+  await nav(page, "匯出").click();
+  await expect(page.getByRole("button", { name: "開始輸出影片" })).toBeVisible();
+  await expect(kept).toHaveCount(0);
+});
+
+test("做好的影片很大：先說分享可能會讓網頁關掉、影片還在；Safari 裡可以改用下載，主畫面打開的 App 不行", async ({ page, media }) => {
+  test.setTimeout(120_000);
+  const BIG = 230 * 1024 * 1024;
+  await page.goto("./");
+  await page.getByTestId("video-input").setInputFiles([media.red]);
+  await expect(clipButtons(page)).toHaveCount(1);
+  await nav(page, "匯出").click();
+  await page.getByLabel("輸出畫質").selectOption("720p");
+  await page.getByRole("button", { name: "開始輸出影片" }).click();
+  await expect(done(page)).toBeVisible({ timeout: RENDER_TIMEOUT });
+  // 真的輸出這麼大的影片要好幾分鐘：把做好的那一支後面補零到 230 MB，紀錄裡的大小也一起改。
+  await page.evaluate(async (bytes) => {
+    const handle = await (await navigator.storage.getDirectory()).getFileHandle("cut-export.mp4");
+    const writable = await handle.createWritable({ keepExistingData: true });
+    await writable.truncate(bytes);
+    await writable.close();
+    const saved = JSON.parse(localStorage.getItem("cut.lastExport")!) as { files: { bytes: number }[] };
+    saved.files[0]!.bytes = bytes;
+    localStorage.setItem("cut.lastExport", JSON.stringify(saved));
+  }, BIG);
+  await nav(page, "時間軸").click();
+  await nav(page, "匯出").click();
+  await page.getByTestId("last-export").getByRole("button", { name: "打開來存" }).click();
+  const big = done(page).getByTestId("big-file");
+  await expect(big).toContainText("重新打開掌鏡、到「匯出」就能再存一次");
+  await expectNoHorizontalOverflow(page);
+  const waiting = page.waitForEvent("download");
+  await big.getByRole("button", { name: "改用下載（存到「檔案」App）" }).click();
+  expect((await waiting).suggestedFilename()).toMatch(/\.mp4$/);
+  await expect(page.getByText(/到「檔案」App 打開它/)).toBeVisible();
+
+  // 分享時會記一筆「正在分享」；分享完就拿掉，不然下次打開會誤報。
+  const steps = () => page.evaluate(() => localStorage.getItem("cut.steps"));
+  await page.evaluate(() => {
+    const shared = { files: 0, finish: () => {} };
+    Object.assign(window, { shared });
+    navigator.canShare = () => true;
+    navigator.share = ({ files }: ShareData = {}) => new Promise<void>((resolve) => {
+      shared.files = files?.length ?? 0;
+      shared.finish = resolve;
+    });
+  });
+  await done(page).getByRole("button", { name: "存到相簿／分享" }).click();
+  expect(await steps()).toContain('"kind":"share"');
+  await page.evaluate(() => (window as unknown as { shared: { finish: () => void } }).shared.finish());
+  await expect(page.getByText(/已交給分享選單/)).toBeVisible();
+  await expect.poll(async () => (await steps())?.includes("share") ?? false).toBe(false);
+
+  // 從主畫面打開的 App：iOS 的下載在那裡不可靠，不給這顆按鈕。
+  await page.evaluate(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  await nav(page, "時間軸").click();
+  await nav(page, "匯出").click();
+  await page.getByTestId("last-export").getByRole("button", { name: "打開來存" }).click();
+  await expect(big).toContainText("再存一次");
+  await expect(big.getByRole("button")).toHaveCount(0);
 });
 
 test("直式那一支對著人：人走到旁邊也在中間", async ({ page, people }) => {

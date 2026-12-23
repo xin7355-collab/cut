@@ -5,12 +5,9 @@ import type { SessionController } from "../state/useSession";
 import { sessionText } from "../state/session";
 import { db, deleteVersion, MAX_VERSIONS, saveVersion, versionText, type VersionMeta } from "../state/storage";
 import { mainVideoTrack } from "../media/plan";
+import { formatWhen } from "../lib/format";
 import { toast } from "../lib/toast";
 import { Button, Section } from "./ui";
-
-function when(time: number): string {
-  return new Date(time).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
 
 /** 同一支影片存好幾個剪法（例如長版、短版、直式），隨時換回去。只存剪輯內容，影片不會多存一份。 */
 export function Versions({ controller, view }: { controller: SessionController; view: ProjectView }) {
@@ -70,7 +67,7 @@ export function Versions({ controller, view }: { controller: SessionController; 
             <li key={version.id} className="flex items-center gap-2 py-2">
               <div className="min-w-0 flex-1">
                 <div className="truncate text-slate-100">{version.name}</div>
-                <div className="text-xs text-slate-400">{when(version.createdAt)}・{formatClock(version.duration)}・{version.clips} 段・{version.captions} 句字幕</div>
+                <div className="text-xs text-slate-400">{formatWhen(version.createdAt)}・{formatClock(version.duration)}・{version.clips} 段・{version.captions} 句字幕</div>
               </div>
               <Button aria-label={`換成 ${version.name}`} onClick={() => void open(version)}>換成這個</Button>
               <Button tone="ghost" aria-label={`刪除 ${version.name}`} onClick={() => remove(version)}>刪除</Button>

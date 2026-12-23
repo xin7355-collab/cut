@@ -10,10 +10,10 @@ export async function saveFile(text: string, fileName: string): Promise<SaveResu
 }
 
 /**
- * 好幾個檔案一起交給分享選單的總大小上限。Safari 打開選單前會把每個檔案整個讀進記憶體、再複製一份
- * （WebKit 的 ShareDataReader.cpp），太大的話網頁會被系統關掉；超過就一個一個分享。
+ * 交給分享選單多大還算安全。Safari 打開選單前會把每個檔案整個讀進記憶體、再複製一份（WebKit 的 ShareDataReader.cpp），
+ * 太大的話網頁會被系統關掉：好幾個加起來超過就一個一個分享，一個就超過的要先提醒、給別的存法。
  */
-export const SHARE_TOGETHER_BYTES = 200 * 1024 * 1024;
+export const SHARE_SAFE_BYTES = 200 * 1024 * 1024;
 
 /** 影片也走同一條路：iPhone 分享選單裡選「儲存影片」就存進相簿。 */
 export async function shareFiles(files: File[]): Promise<SaveResult> {
@@ -26,6 +26,15 @@ export async function shareFiles(files: File[]): Promise<SaveResult> {
       // 其他錯誤（例如權限）退回下載，不讓使用者卡住。
     }
   }
+  downloadFiles(files);
+  return "downloaded";
+}
+
+/** iPhone 會先問要不要下載：問的時候網址還要有效，不能太早收掉。 */
+const LINK_LIFETIME_MS = 10 * 60_000;
+
+/** 用下載的方式存：檔案由系統一塊一塊寫進「檔案」App（WebKit 的 NetworkDataTaskBlob.cpp），不會整個讀進網頁的記憶體。 */
+export function downloadFiles(files: readonly File[]): void {
   for (const file of files) {
     const url = URL.createObjectURL(file);
     const link = document.createElement("a");
@@ -34,10 +43,15 @@ export async function shareFiles(files: File[]): Promise<SaveResult> {
     document.body.append(link);
     link.click();
     link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    setTimeout(() => URL.revokeObjectURL(url), LINK_LIFETIME_MS);
   }
-  return "downloaded";
 }
+
+/**
+ * 能不能用下載的方式存大檔。從主畫面打開的 App 不行：iOS 在那裡常常按了沒反應，或停在關不掉的下載畫面
+ * （WebKit bug 275288、290847），只能走分享選單。
+ */
+export const canDownload = (): boolean => (navigator as { standalone?: boolean }).standalone !== true && !matchMedia("(display-mode: standalone)").matches;
 
 export async function copyText(text: string): Promise<boolean> {
   try {
