@@ -144,7 +144,7 @@
 | 風格與特效 | `creative.lookPresetId`、`effectPresetIds[]`、`nativeEffectInstances[]`（外掛特效：外掛 id、版本、檔案雜湊、參數） | 不畫、不改，原封保留 |
 | 調色 | 片段的 `color`：亮度、對比、飽和、色相、曝光、色溫、色調、支點、陰影、亮部、黑色、白色，加上白平衡紅綠藍 | 8 個濾鏡＋8 項微調，公式和 0.15 的濾鏡鏈比對過 |
 | 位置 | `transform`、`layout` | 位置、縮放、旋轉、畫面比例 |
-| 去背 | `chromaKey`（`editkin.chroma-key/v1`，綠幕或藍幕） | 不畫、不改 |
+| 去背 | `chromaKey`（`editkin.chroma-key/v1`，綠幕或藍幕；欄位見 §8 後面） | 0.17.0 起會畫，也能設定、拿掉；公式和 0.15 的濾鏡鏈比對過（每個顏色最多差 1 階）。有 ACES 色彩管理、2.5D 場景、浮動視窗、非內容圖層的片段照 0.15 的規則不能設 |
 | 遮罩 | `masks[]`（逐格的路徑點與追蹤狀態） | 不畫、不改 |
 | 關鍵影格 | `keyframes[]`：`id`、`time`（**片段內**的秒）、`transform`、`color`、`easing`（`linear`、`hold`、`ease_in`、`ease_out`、`ease_in_out`、`spring_soft`） | 不畫、不改 |
 | 表達式 | `expressions` | 不畫、不改 |
@@ -231,7 +231,7 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊�
 { "timelineStart": 0, "sourceStart": 1, "duration": 2, "cut": { "time": { "source": 4, "rate": 2, "sound": "tape" } } }
 ```
 
-片段、專案、字卡、字幕的其他設定（0.14.0；字幕的兩項是 0.15.0，聲音的兩項是 0.16.0）：
+片段、專案、字卡、字幕的其他設定（0.14.0；字幕的兩項是 0.15.0，聲音的兩項是 0.16.0，去背與跟著人的三項是 0.17.0）：
 
 | 位置 | 欄位 | 說明 |
 |---|---|---|
@@ -240,6 +240,9 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊�
 | 片段、字卡 | `cut.whole` | `true` = 整支都顯示：每次修改後開頭和長度都跟著主畫面對齊（Logo、浮水印） |
 | 聲音軌的片段 | `cut.loop` | `{ "song": "song-…", "part": 1 }`：這首音樂比影片短就從頭再放、一路接到片尾。同一首的每一段 `song` 相同、`part` 是第幾段；只有第一段是使用者放的，後面幾段每次修改後由剪輯核心重新鋪好（接的地方重疊、交叉淡化）。`song` 不能和片段 `id` 相同 |
 | 聲音軌的片段 | `cut.duck` | 0～1：這段（旁白）講話時，影片本身的聲音剩多少；沒有就是照舊 |
+| 片段 | `cut.cutout` | `person` = 只留下人，其他變透明。每一格人在哪由手機現算，不存 |
+| 片段 | `cut.behind` | 去背（`cut.cutout` 或 `chromaKey`）之後，後面放什麼：`blur`（模糊原本的背景，只用在只留下人）、`#RRGGBB`、`{ "asset": "素材 id" }`（專案裡的照片）；沒有就是透明，看得到下面的影片軌或黑色 |
+| 主畫面的片段 | `cut.follow` | `{ "path": [[素材的第幾秒, x, y], …] }`：畫面對準哪裡（0～1，佔原本畫面的比例），點和點之間直線走，頭尾之外停在頭尾。時間越來越大，最多一萬點；時間差 0.001 秒的兩點是影片本來換鏡頭的地方。切開後每一段只留自己用到的部分（前後各多 5 秒） |
 | 專案（最上層） | `cut.backdrop` | 黑邊換成 `blur`（同一個畫面放大弄模糊）或 `#RRGGBB`；沒有就是黑色 |
 | 字卡 | `cut.align` | 多行字對齊：`left`、`center`、`right`；也用來分辨「手機加的」和「電腦加的」（電腦的照 Editkin 的排法） |
 | 字卡 | `cut.panel` | `true` = `backgroundColor` 是文字後面的底色；沒有就是描邊的顏色（Editkin 的意思） |
@@ -259,5 +262,15 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊�
 - 字幕的 `cut.style` 只寫不一樣的欄位；大小存倍數、不存字級：整部片之後改大、改小，重點那幾句才會一直比較大。
 - 翻譯照 Editkin 0.15 的格式存（字幕的 `translation: { text, language }`，樣式在 `captionStyle.translationFontSize`／`translationColor`）：電腦上看得到。
 - 自動亮度與色彩存在 Editkin 的 `color.whiteBalanceRed／Green／Blue`（曝光級數），和濾鏡用的欄位分開，兩邊都看得到。
+- 綠幕、藍幕是 Editkin 0.15 本來就有的 `chromaKey`，電腦打開照樣去背（看不到的是 `cut.behind` 放在後面的東西）：
+
+  ```json
+  {
+    "schema": "editkin.chroma-key/v1", "engine": "editkin-chroma-distance-keyer/v1", "enabled": true,
+    "screen": "green", "screenColor": "#00B140", "similarity": 0.075, "softness": 0.12, "edgeBias": 0, "despill": 0.72
+  }
+  ```
+
+  範圍：`similarity` 0～0.5（去掉多少）、`softness` 0.005～0.5（邊緣柔和）、`edgeBias` −0.1～0.1（正的往內縮）、`despill` 0～1（去掉反光）。`screen` 是 `green` 或 `blue`。
 
 - `sourceStart` 一律是用到的素材裡「最早」的那一秒（倒轉也是），`duration` 一律是時間軸上的長度：Editkin 的重疊、補位、對齊規則不用改。

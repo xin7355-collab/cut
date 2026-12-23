@@ -1,8 +1,9 @@
-import { maxZoom, zoomAt, type Backdrop, type ClipShape } from "@cut/project-adapter";
+import { followAt, maxZoom, zoomAt, type Backdrop, type ClipShape, type TransformView } from "@cut/project-adapter";
 import type { GraderPool, GradeUse } from "./colorGl";
+import { eraserPixels, MASK_SIZE, type Cut, type PersonMask } from "./cutout";
 import { canvasOf, releaseCanvas } from "./image";
-import type { VisualSegment } from "./plan";
-import { fillScale, placementOf, type Placement, type Size } from "./placement";
+import { isCutOut, sourceTimeAt, type VisualSegment } from "./plan";
+import { fillScale, followed, inverseOf, pictureMapping, placementOf, type Placement, type Size } from "./placement";
 import {
   containRect, frameEffectAt, heldTransitionAt, needsPrevious, NO_EFFECT, type FrameEffect, type HeldTransition, type Rect,
 } from "./transitions";
@@ -19,6 +20,12 @@ export interface FrameSource {
   height: number;
   /** 已經套過濾鏡（靜止畫面只套一次）。 */
   graded?: boolean;
+  /** 同一段影片裡的第幾秒：放慢時同一格會連續給好幾次，人在哪只要算一次。 */
+  moment?: number;
+  /** 人像去背：這一格裡人在哪；還沒算好是沒有（照原樣畫）。 */
+  person?: PersonMask;
+  /** 去背後放在後面的照片。 */
+  behind?: FrameSource;
   /** 把整張畫面畫進目前座標系的這個範圍。 */
   draw(ctx: CanvasRenderingContext2D, rect: Rect): void;
 }
@@ -28,6 +35,9 @@ const BLUR_SHARE = 0.04;
 /** 模糊背景：糊到看得出顏色和大概的形狀，再暗一點，前面的畫面才跳得出來。 */
 const BACKDROP_BLUR = 0.5;
 const BACKDROP_SHADE = "rgba(0, 0, 0, 0.25)";
+/** 去背後的模糊背景：先縮成這麼大（長邊）把人擦掉，再縮到這麼小（模糊）。後面那個是照輸出畫面的長邊算。 */
+const BEHIND_SIZE = 320;
+const BEHIND_BLUR = 48;
 /** 圓角的半徑：短邊的幾成。 */
 const CORNER_SHARE = 0.12;
 /** 套濾鏡的畫布大小取這個的倍數：甩鏡時可見範圍每格都不一樣大，每格重開一張畫布會很慢。 */
@@ -36,11 +46,12 @@ const GRADE_STEP = 64;
 type Context = CanvasRenderingContext2D;
 
 /**
- * 主畫面的預覽要不要用畫布畫：有「前後兩段同時出現」或模糊、故障感的轉場，或是黑邊要換成別的背景，用 CSS 做不出來。
+ * 主畫面的預覽要不要用畫布畫：有「前後兩段同時出現」或模糊、故障感的轉場，黑邊要換成別的背景，或是去背，用 CSS 做不出來。
  */
 export function needsStage(segments: readonly VisualSegment[], backdrop: Backdrop | null): boolean {
   return backdrop !== null
-    || segments.some(({ transitions }) => needsPrevious(transitions) || [transitions?.in, transitions?.out].some((item) => item?.kind === "blur" || item?.kind === "glitch"));
+    || segments.some((segment) => isCutOut(segment) || needsPrevious(segment.transitions)
+      || [segment.transitions?.in, segment.transitions?.out].some((item) => item?.kind === "blur" || item?.kind === "glitch"));
 }
 
 /** 這一刻片段自己的變化：轉場，加上鏡頭慢慢推近、拉遠。 */
@@ -48,6 +59,12 @@ export function segmentEffectAt(segment: VisualSegment, time: number): FrameEffe
   const length = segment.end - segment.start;
   const effect = frameEffectAt(segment.transitions, time - segment.start, length);
   return segment.motion ? { ...effect, scale: effect.scale * zoomAt(segment.motion, (time - segment.start) / length) } : effect;
+}
+
+/** 這一刻片段的擺法：使用者調的位置；開了「跟著人」的，把人移到中間。zoom 是推近、轉場放大的倍數。 */
+export function framingAt(segment: VisualSegment, picture: Size | null, project: Size & { fps: number }, time: number, zoom: number): TransformView | undefined {
+  if (!segment.follow || !picture) return segment.transform;
+  return followed(segment.transform, followAt(segment.follow, sourceTimeAt(segment, time, 1 / project.fps)), picture, project, zoom);
 }
 
 /** 靜止畫面要先放大到幾倍再畫才不會糊：片段自己的縮放，加上慢慢推近最大的時候。 */
@@ -85,7 +102,7 @@ export class Stage {
    * 會動到整個畫面的轉場（前後兩段合在一起、模糊、故障感）不套，只有淡入淡出、滑動、縮放、閃白。
    */
   overlay(ctx: Context, segment: VisualSegment, source: FrameSource, time: number, level: number): void {
-    this.place(ctx, segment, source, segmentEffectAt(segment, time), `overlay-${level}`);
+    this.place(ctx, segment, source, segmentEffectAt(segment, time), segment.transform, `overlay-${level}`);
   }
 
   /** 把現在畫好的主畫面（還沒加字幕）留一份，下一段的轉場要用。 */
@@ -116,15 +133,34 @@ export class Stage {
     return ctx;
   }
 
+  /** 透明的工作畫布：每次拿到都是空的；大小不對就重開。 */
+  private sheet(name: string, size: Size): Context {
+    let ctx = this.layers.get(name);
+    if (!ctx) {
+      ctx = canvasOf(size, true).ctx;
+      this.layers.set(name, ctx);
+    }
+    const { canvas } = ctx;
+    if (canvas.width !== size.width || canvas.height !== size.height) {
+      canvas.width = size.width;
+      canvas.height = size.height;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.clearRect(0, 0, size.width, size.height);
+    return ctx;
+  }
+
   /** 一段自己的畫面：背景、位置、濾鏡，加上只動自己的轉場。 */
   private clip(target: Context, segment: VisualSegment | null, source: FrameSource | null, time: number): void {
     fillBlack(target, this.size);
     if (!segment || !source) return;
     const effect = segmentEffectAt(segment, time);
+    const transform = framingAt(segment, source, this.project, time, effect.scale);
     const paint = (ctx: Context) => {
       // 背景只跟著轉場一起動：慢慢推近的是前面的畫面。
-      this.background(ctx, segment, source, frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start));
-      this.place(ctx, segment, source, effect, "main");
+      this.background(ctx, segment, source, frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start), transform);
+      this.place(ctx, segment, source, effect, transform, "main");
     };
     if (effect.blur <= 0 && effect.glitch <= 0) {
       paint(target);
@@ -137,46 +173,53 @@ export class Stage {
     if (effect.glitch > 0) this.glitch(work.canvas, target, effect.glitch, Math.round(time * this.project.fps));
   }
 
-  /** 畫面蓋不滿的地方（黑邊）：換成一個顏色，或同一個畫面放大到蓋滿、弄模糊。 */
-  private background(ctx: Context, segment: VisualSegment, source: FrameSource, effect: FrameEffect): void {
+  /** 前面的畫面蓋不到的地方放什麼：去背的片段照自己選的，其他的照整支影片的設定。 */
+  private backdropOf(segment: VisualSegment, source: FrameSource): Backdrop | FrameSource | null {
     const { backdrop } = this.project;
+    const { behind } = segment;
+    // 「原本的背景弄模糊」：背景還在片段自己的範圍裡（place 畫的），外面和沒去背的一樣。
+    if (!cutOf(segment, source) || behind === "blur") return backdrop;
+    if (behind !== undefined) return typeof behind === "string" ? behind : (source.behind ?? null);
+    // 沒選後面放什麼：不能放模糊的自己，不然綠幕、拿掉的背景又從後面透出來。
+    return backdrop === "blur" ? null : backdrop;
+  }
+
+  /** 把前面的畫面蓋不到的地方畫好：一個顏色、一張照片，或同一個畫面放大到蓋滿、弄模糊。 */
+  private background(ctx: Context, segment: VisualSegment, source: FrameSource, effect: FrameEffect, transform: TransformView | undefined): void {
+    const behind = this.backdropOf(segment, source);
     // 已經蓋滿的片段看不到模糊背景，不用白做工（要多畫好幾次）；單一顏色照塗，去背的圖片後面才會是那個顏色。
-    if (!backdrop || (backdrop === "blur" && this.covers(segment, source))) return;
+    if (!behind || (behind === "blur" && this.covers(segment, source, transform))) return;
     const { width, height } = this.size;
     const placement = placementOf(effect, undefined, this.size, this.project);
-    const soft = backdrop === "blur" ? this.soften(this.enlarged(segment, source), BACKDROP_BLUR) : null;
+    const soft = behind === "blur" ? this.soften(this.enlarged(segment, source), BACKDROP_BLUR) : null;
     ctx.save();
     if (placement) {
       ctx.globalAlpha = placement.alpha;
-      ctx.setTransform(placement.a, placement.b, placement.c, placement.d, placement.e, placement.f);
+      place(ctx, placement);
     }
+    const all = { x: 0, y: 0, width, height };
     if (soft) {
       ctx.drawImage(soft.canvas, 0, 0, soft.width, soft.height, 0, 0, width, height);
-      ctx.fillStyle = BACKDROP_SHADE;
+      paint(ctx, BACKDROP_SHADE, all);
+    } else if (typeof behind === "string") {
+      paint(ctx, behind, all);
     } else {
-      ctx.fillStyle = backdrop;
+      drawCover(ctx, behind, all);
     }
-    ctx.fillRect(0, 0, width, height);
-    if (effect.flash > 0) {
-      ctx.globalCompositeOperation = "lighter";
-      ctx.fillStyle = `rgba(255, 255, 255, ${effect.flash})`;
-      ctx.fillRect(0, 0, width, height);
-    }
+    if (effect.flash > 0) brighten(ctx, effect.flash, all);
     ctx.restore();
   }
 
   /** 片段原本的擺法（不算轉場）就蓋滿整個畫面。慢慢推近只會更大，不用另外算。 */
-  private covers(segment: VisualSegment, source: FrameSource): boolean {
+  private covers(segment: VisualSegment, source: FrameSource, transform: TransformView | undefined): boolean {
     const content = snapped(containRect(source.width, source.height, this.size), this.size);
-    const placement = placementOf(NO_EFFECT, segment.transform, this.size, this.project);
+    const placement = placementOf(NO_EFFECT, transform, this.size, this.project);
     if (placement && placement.alpha < 1) return false;
-    const { a, b, c, d, e, f } = placement ?? IDENTITY;
-    const area = a * d - b * c;
-    if (!area) return false;
+    const back = inverseOf(placement ?? IDENTITY);
     // 畫布的四個角換回片段自己的座標：全部落在畫面內容裡就是蓋滿了（差不到半個像素不算）。
-    return [[0, 0], [this.size.width, 0], [0, this.size.height], [this.size.width, this.size.height]].every(([px, py]) => {
-      const x = (d * (px! - e) - c * (py! - f)) / area;
-      const y = (a * (py! - f) - b * (px! - e)) / area;
+    return back !== null && [[0, 0], [this.size.width, 0], [0, this.size.height], [this.size.width, this.size.height]].every(([px, py]) => {
+      const x = back.a * px! + back.c * py! + back.e;
+      const y = back.b * px! + back.d * py! + back.f;
       return x >= content.x - 0.5 && x <= content.x + content.width + 0.5 && y >= content.y - 0.5 && y <= content.y + content.height + 0.5;
     });
   }
@@ -186,70 +229,137 @@ export class Stage {
     const half = { width: Math.ceil(this.size.width / 2), height: Math.ceil(this.size.height / 2) };
     const rotation = segment.transform?.rotation ?? 0;
     const placement = placementOf(NO_EFFECT, { x: 0, y: 0, scale: fillScale(source, this.project, rotation) ?? 1, rotation, opacity: 1 }, half, this.project);
-    const paint = (ctx: Context) => {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      fillBlack(ctx, half);
-      if (placement) ctx.setTransform(placement.a, placement.b, placement.c, placement.d, placement.e, placement.f);
+    const draw = (ctx: Context) => {
+      if (placement) place(ctx, placement);
       source.draw(ctx, containRect(source.width, source.height, half));
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     };
     if (segment.grade && !source.graded) {
       const grader = this.graders.get("backdrop");
-      paint(grader.begin(half.width, half.height));
+      draw(grader.begin(half.width, half.height));
       return grader.finish(segment.grade);
     }
     const layer = this.layer("enlarged", half);
-    paint(layer);
+    fillBlack(layer, half);
+    draw(layer);
     return layer.canvas;
+  }
+
+  /**
+   * 人像去背、後面放「原本的背景，弄模糊」（像手機的人像模式）。直接模糊的話，人的顏色會暈到旁邊，看起來像在發光：
+   * 先把人擦掉，一半一半縮小；擦掉的洞用更小的那幾張（顏色從洞的四周暈進來）補滿，再一倍一倍放大回來。
+   * shown：這個片段的畫面在輸出裡有多大（長邊佔幾成）。放大裁切的片段少縮一點，看起來才一樣模糊。
+   */
+  private blurredBehind(segment: VisualSegment, source: FrameSource, person: PersonMask, shown: number): HTMLCanvasElement {
+    const long = Math.max(source.width, source.height);
+    const sizes: Size[] = [{ width: Math.max(1, Math.round((source.width / long) * BEHIND_SIZE)), height: Math.max(1, Math.round((source.height / long) * BEHIND_SIZE)) }];
+    while (Math.max(sizes.at(-1)!.width, sizes.at(-1)!.height) > 4) {
+      const { width, height } = sizes.at(-1)!;
+      sizes.push({ width: Math.max(1, Math.ceil(width / 2)), height: Math.max(1, Math.ceil(height / 2)) });
+    }
+    const levels = sizes.map((size, index) => this.sheet(`behind-${index}`, size));
+    const fill = (index: number, from: Context) => levels[index]!.drawImage(from.canvas, 0, 0, sizes[index]!.width, sizes[index]!.height);
+
+    const first = levels[0]!;
+    source.draw(first, { x: 0, y: 0, ...sizes[0]! });
+    const eraser = this.sheet("eraser", { width: MASK_SIZE, height: MASK_SIZE });
+    const pixels = eraser.createImageData(MASK_SIZE, MASK_SIZE);
+    eraserPixels(person, pixels.data);
+    eraser.putImageData(pixels, 0, 0);
+    first.globalCompositeOperation = "destination-out";
+    const { x, y, width, height } = person.region;
+    first.drawImage(eraser.canvas, x * sizes[0]!.width, y * sizes[0]!.height, width * sizes[0]!.width, height * sizes[0]!.height);
+    for (let index = 1; index < levels.length; index += 1) fill(index, levels[index - 1]!);
+
+    // 最小的那張還是半透明：自己疊自己幾次就變實心，顏色不變。
+    const last = levels.at(-1)!;
+    for (let pass = 0; pass < 6; pass += 1) fill(levels.length - 1, last);
+    // 最清楚只用到哪一張：大小最接近想要的模糊程度的那張。
+    const enough = sizes.findIndex((size) => Math.max(size.width, size.height) <= BEHIND_BLUR * shown * Math.SQRT2);
+    const sharpest = enough < 0 ? levels.length - 1 : Math.max(1, enough);
+    for (let index = levels.length - 2; index >= 0; index -= 1) {
+      // 比想要的模糊程度清楚的那幾張：只是拿來一倍一倍放大，自己的細節不要。
+      levels[index]!.globalCompositeOperation = index >= sharpest ? "destination-over" : "copy";
+      fill(index, levels[index + 1]!);
+    }
+    if (!segment.grade || source.graded) return first.canvas;
+    const grader = this.graders.get("behind");
+    grader.begin(sizes[0]!.width, sizes[0]!.height).drawImage(first.canvas, 0, 0);
+    return grader.finish(segment.grade);
+  }
+
+  /** 去背後，要在片段自己的範圍裡先畫好的背景；不用（畫在整個畫面後面，或什麼都不放）是 null。 */
+  private behindInside(segment: VisualSegment, source: FrameSource, person: PersonMask | null, content: Rect, scale: number, use: GradeUse): ((ctx: Context) => void) | null {
+    const { behind } = segment;
+    if (behind === "blur") {
+      if (!person) return null;
+      const soft = this.blurredBehind(segment, source, person, (Math.max(content.width, content.height) * scale) / Math.max(this.size.width, this.size.height));
+      return (ctx) => ctx.drawImage(soft, content.x, content.y, content.width, content.height);
+    }
+    // 主畫面的顏色、照片鋪滿整個畫面（background）；疊加的只鋪在自己的範圍裡，旁邊要看得到底下的畫面。
+    if (behind === undefined || use === "main") return null;
+    if (typeof behind === "string") return (ctx) => paint(ctx, behind, content);
+    const photo = source.behind;
+    return photo ? (ctx) => drawCover(ctx, photo, content) : null;
   }
 
   /**
    * 照片段的位置與轉場效果畫一格，疊在已經畫好的東西上面（主畫面底下是黑色或背景）。照 Editkin 的做法（placement.ts）：
    * 片段畫面以輸出畫面中心縮放、順時針旋轉、位移，不透明度讓它淡出淡入；閃白是把畫面內容（不含黑邊）的 RGB 加亮，再跟著不透明度一起變淡。
    */
-  private place(ctx: Context, segment: VisualSegment, source: FrameSource, effect: FrameEffect, use: GradeUse): void {
+  private place(ctx: Context, segment: VisualSegment, source: FrameSource, effect: FrameEffect, transform: TransformView | undefined, use: GradeUse): void {
     const content = snapped(containRect(source.width, source.height, this.size), this.size);
-    const placement = placementOf(effect, segment.transform, this.size, this.project);
+    const placement = placementOf(effect, transform, this.size, this.project);
     if (placement && placement.alpha <= 0) return;
+    const at = placement ?? IDENTITY;
+    const cut = cutOf(segment, source);
+    const grade = source.graded ? null : (segment.grade ?? null);
     ctx.save();
     try {
-      if (placement) {
-        ctx.globalAlpha = placement.alpha;
-        ctx.setTransform(placement.a, placement.b, placement.c, placement.d, placement.e, placement.f);
-      }
+      ctx.globalAlpha = at.alpha;
+      place(ctx, at);
       if (segment.shape) {
         ctx.beginPath();
         shapePath(ctx, segment.shape, content);
         ctx.clip();
       }
-      if (segment.grade && !source.graded) {
-        // 先擺好位置再套濾鏡：放大裁切的影片照輸出的大小算，不會先縮小、調色、再放大而變糊；看不到的部分也不用算。
-        const visible = visibleBounds(content, placement, this.size);
-        if (!visible) return;
-        const grader = this.graders.get(use);
-        const layer = grader.begin(visible.width, visible.height);
-        layer.setTransform(1, 0, 0, 1, 0, 0);
-        fillBlack(layer, visible);
-        const at = placement ?? IDENTITY;
-        layer.setTransform(at.a, at.b, at.c, at.d, at.e - visible.x, at.f - visible.y);
-        source.draw(layer, content);
-        layer.setTransform(1, 0, 0, 1, 0, 0);
-        const graded = grader.finish(segment.grade);
+      if (!cut && !grade) {
+        source.draw(ctx, content);
+        if (effect.flash > 0) brighten(ctx, effect.flash, content);
+        return;
+      }
+      // 先擺好位置再去背、套濾鏡：放大裁切的影片照輸出的大小算，不會先縮小、處理、再放大而變糊；看不到的部分也不用算。
+      const visible = visibleBounds(content, placement, this.size);
+      if (!visible) return;
+      const grader = this.graders.get(use);
+      const layer = grader.begin(visible.width, visible.height, cut !== null);
+      place(layer, at, visible);
+      source.draw(layer, content);
+      const behind = cut && this.behindInside(segment, source, cut.person, content, transform?.scale ?? 1, use);
+      const front = grader.finish(grade, cut && { ...cut, toPicture: pictureMapping(at, content, visible), flash: behind ? 0 : effect.flash });
+      if (!cut) {
         // 只貼畫面內容的範圍：黑邊也套到濾鏡的話，加亮的濾鏡會讓黑邊變灰（Editkin 只調畫面內容）。
         ctx.beginPath();
         ctx.rect(content.x, content.y, content.width, content.height);
         ctx.clip();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(graded, visible.x, visible.y);
-        if (placement) ctx.setTransform(placement.a, placement.b, placement.c, placement.d, placement.e, placement.f);
-      } else {
-        source.draw(ctx, content);
       }
-      if (effect.flash > 0) {
-        // lighter = 把顏色加上去（不是蓋上一層白）：暗的地方也會變亮，和 Editkin 的加亮一樣。
-        ctx.globalCompositeOperation = "lighter";
-        ctx.fillStyle = `rgba(255, 255, 255, ${effect.flash})`;
-        ctx.fillRect(content.x, content.y, content.width, content.height);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (behind) {
+        // 前後兩層先合成一張再貼：不透明度、剪成圓形要兩層一起算，不然半透明時會看到後面那層。
+        const mixed = this.sheet("mixed", visible);
+        place(mixed, at, visible);
+        behind(mixed);
+        mixed.setTransform(1, 0, 0, 1, 0, 0);
+        mixed.drawImage(front, 0, 0);
+        place(mixed, at, visible);
+        if (effect.flash > 0) brighten(mixed, effect.flash, content);
+        ctx.drawImage(mixed.canvas, visible.x, visible.y);
+      } else {
+        ctx.drawImage(front, visible.x, visible.y);
+      }
+      if (!cut && effect.flash > 0) {
+        place(ctx, at);
+        brighten(ctx, effect.flash, content);
       }
     } finally {
       ctx.restore();
@@ -336,6 +446,40 @@ function snapped(content: Rect, box: Size): Rect {
   return { x: wide ? 0 : content.x, y: tall ? 0 : content.y, width: wide ? box.width : content.width, height: tall ? box.height : content.height };
 }
 
+/** 這一格要怎麼去背；沒有去背、人在哪還沒算好（預覽剛打開）是 null，照原樣畫。 */
+function cutOf(segment: VisualSegment, source: FrameSource): Pick<Cut, "key" | "person"> | null {
+  const key = segment.chroma ?? null;
+  const person = (segment.person && source.person) || null;
+  return key || person ? { key, person } : null;
+}
+
+/** 換成片段的座標；工作畫布只有畫布上的一塊時，origin 是那一塊的左上角。 */
+function place(ctx: Context, at: Omit<Placement, "alpha">, origin = { x: 0, y: 0 }): void {
+  ctx.setTransform(at.a, at.b, at.c, at.d, at.e - origin.x, at.f - origin.y);
+}
+
+function paint(ctx: Context, color: string, { x, y, width, height }: Rect): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, width, height);
+}
+
+/** 閃白：lighter 是把顏色加上去（不是蓋上一層白），暗的地方也會變亮，和 Editkin 的加亮一樣。 */
+function brighten(ctx: Context, amount: number, area: Rect): void {
+  ctx.globalCompositeOperation = "lighter";
+  paint(ctx, `rgba(255, 255, 255, ${amount})`, area);
+}
+
+/** 等比放大到鋪滿這個範圍（置中，多的裁掉）。 */
+function drawCover(ctx: Context, photo: FrameSource, { x, y, width, height }: Rect): void {
+  const scale = Math.max(width / photo.width, height / photo.height);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, width, height);
+  ctx.clip();
+  photo.draw(ctx, { x: x + (width - photo.width * scale) / 2, y: y + (height - photo.height * scale) / 2, width: photo.width * scale, height: photo.height * scale });
+  ctx.restore();
+}
+
 /** 圓形取畫面正中間、直徑是短邊的圓；圓角是整個畫面。 */
 function shapePath(ctx: Context, shape: ClipShape, content: Rect): void {
   const short = Math.min(content.width, content.height);
@@ -344,8 +488,7 @@ function shapePath(ctx: Context, shape: ClipShape, content: Rect): void {
 }
 
 function fillBlack(ctx: Context, size: Size): void {
-  ctx.fillStyle = "#000";
-  ctx.fillRect(0, 0, size.width, size.height);
+  paint(ctx, "#000", { x: 0, y: 0, ...size });
 }
 
 /** 0～1 的假亂數，同一個 seed 永遠一樣。 */

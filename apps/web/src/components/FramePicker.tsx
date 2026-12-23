@@ -3,16 +3,17 @@ import type { Backdrop, ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { reframeOverlays, type OverlayClip } from "../media/addOverlay";
 import { useMedia, type LinkedMedia } from "../media/library";
-import { isAnimated, mainVideoTrack, overlayTracks } from "../media/plan";
+import { framable, isAnimated, mainVideoTrack, overlayTracks, sourceSizeOf } from "../media/plan";
 import {
   CANVAS_FORMATS, fillScale, fitMatches, framingPatch, isNeutralTransform, normalizeDegrees, overallFitMode, reframe,
-  type FitMode, type FramedClip, type Size,
+  type FitMode, type FramedClip,
 } from "../media/placement";
 import { reframeTitles } from "../media/titleStyles";
 import { measureText } from "../media/titles";
 import { toast } from "../lib/toast";
+import { FollowClip } from "./FollowPeople";
 import { SlowZoomChoice } from "./SlowZoom";
-import { Button, Choice, ColorField, Help, panelSelectClass, RangeSlider, Section } from "./ui";
+import { Button, Choice, ColorField, FoldArrow, Help, panelSelectClass, RangeSlider, Section } from "./ui";
 
 type Mode = Exclude<FitMode, "custom">;
 
@@ -28,19 +29,6 @@ const BACKDROPS = [
 ] as const;
 /** 選「自己選顏色」時的第一個顏色：深藍灰，不搶主畫面。 */
 const FIRST_COLOR: Backdrop = "#1E293B";
-
-/** 片段畫面轉正後的大小：先看連結的檔案（手機讀到的、直拍已轉正），沒有才用專案裡記的素材寬高。 */
-export function sourceSizeOf(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>, assetId: string): Size | null {
-  const info = media.get(assetId)?.info;
-  if (info?.width && info.height) return { width: info.width, height: info.height };
-  const asset = view.assetById.get(assetId);
-  return asset?.width && asset.height ? { width: asset.width, height: asset.height } : null;
-}
-
-/** 鎖住的片段不能改；有動畫的片段 Editkin 的位置跟著動畫走，手機改了會和電腦版不一致。 */
-export function framable(clip: ClipView): boolean {
-  return clip.analysis.canMove && !isAnimated(clip);
-}
 
 function framedClip(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>, clip: ClipView): FramedClip {
   return { id: clip.id, transform: clip.transform, source: sourceSizeOf(view, media, clip.assetId), editable: framable(clip) };
@@ -217,10 +205,11 @@ export function ClipFramePicker({ controller, view, clip }: { controller: Sessio
       ) : !framed.source ? (
         <p className="text-xs text-slate-400">還沒連結這段的影片，不知道畫面大小：「填滿畫面」要先連結影片。</p>
       ) : null}
+      <FollowClip controller={controller} view={view} clip={clip} />
       <SlowZoomChoice controller={controller} clip={clip} />
-      <details className="group rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="frame-adjust">
+      <details className="rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="frame-adjust">
         <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-          <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+          <FoldArrow />
           微調（縮放、位置、旋轉…）
         </summary>
         <div className="space-y-3 pb-3">

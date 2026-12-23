@@ -24,12 +24,17 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
   return <section className={`rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-lg ${className}`}>{children}</section>;
 }
 
+/** 收合那一列前面的箭頭，打開就轉下來。只看自己這一層：用 group-open 的話，外層打開時裡面收著的也會跟著轉。 */
+export function FoldArrow() {
+  return <span className="mr-1 inline-block transition-transform in-[details[open]>summary]:rotate-90">›</span>;
+}
+
 export function Help({ summary, children }: { summary: string; children: ReactNode }) {
   return (
-    <details className="group rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300">
+    <details className="rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300">
       {/* 整列 44px 高都按得到（Apple 建議的最小觸控範圍）；不用 flex，舊版 Safari 的 summary 不能當 flex 容器。 */}
       <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+        <FoldArrow />
         {summary}
       </summary>
       <div className="space-y-2 pb-3 leading-relaxed">{children}</div>
@@ -47,9 +52,9 @@ export const STICKY_PREVIEW = "top-[calc(3.75rem+env(safe-area-inset-top))] z-10
 export function Section({ title, testId, busy = false, children }: { title: ReactNode; testId: string; busy?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <details className="group rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open || busy} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid={testId}>
+    <details className="rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open || busy} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid={testId}>
       <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+        <FoldArrow />
         {title}
       </summary>
       <div className="space-y-3 pb-3 leading-relaxed">{children}</div>

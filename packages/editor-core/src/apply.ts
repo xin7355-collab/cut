@@ -1,5 +1,5 @@
 import {
-  alignTime, asObjects, captionOwnProblem, CAPTION_STYLE_RULES, editabilityOf, EDITKIN_DEFAULT_LAYER, externalReferences, isFiniteNumber, isObject, isWhole,
+  alignTime, asObjects, captionOwnProblem, CAPTION_STYLE_RULES, chromaKeyConflict, chromaKeyProblem, editabilityOf, EDITKIN_DEFAULT_LAYER, externalReferences, isFiniteNumber, isObject, isWhole,
   loopOf, newErrors, validateEditable, withOwn, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import { duplicateClip, insertGap, renameProject, reorderClips } from "./arrange";
@@ -9,7 +9,7 @@ import {
 } from "./commands";
 import { editLoop, releaseLoop, settleLoops } from "./music";
 import { addMotionGraphic, addTrack, deleteMotionGraphic, releaseWhole, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
-import { freezeFrame, setClipSpeed, setStillDuration, sliceFields } from "./retime";
+import { freezeFrame, pieceFields, setClipSpeed, setStillDuration, sliceFields } from "./retime";
 import {
   clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, MAIN_TRACK, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
   sortByStart, sortCaptions, startOf, withoutKeys,
@@ -101,6 +101,8 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   set_clip_color: "none",
   // 和調色同一條快速路徑：只換片段的位置值。
   update_clip_transform: "none",
+  // Editkin 的快速路徑不收綠幕：走完整路徑整理轉場。
+  set_clip_chroma_key: "full",
   // 下面這些 Editkin 沒有快速路徑：走完整路徑整理轉場（原本的軌道沒有被換掉，實際上不會改到轉場）。
   set_project_resolution: "full",
   add_track: "full",
@@ -168,6 +170,8 @@ function applyRaw(before: JsonObject, command: Exclude<EditCommand, { type: "bat
       return { doc: setClipColor(doc, command.clipId, command.patch), command };
     case "update_clip_transform":
       return { doc: updateClipTransform(doc, command.clipId, command.patch), command };
+    case "set_clip_chroma_key":
+      return { doc: setClipChromaKey(doc, command.clipId, command.settings), command };
     case "set_project_resolution":
       return { doc: setProjectResolution(doc, command.width, command.height), command };
     case "add_track":
@@ -294,13 +298,13 @@ function splitClip(before: JsonObject, clipId: string, at: number, newClipId: st
   if (clipIdExists(doc, newClipId)) throw new EditError(`新片段 id 已存在：${newClipId}`);
   const leftDuration = alignTime(splitAt - timelineStart, fps);
   const creative = isObject(clip.creative) ? clip.creative : undefined;
-  const left = clean({ ...clip, ...sliceFields(clip, 0, leftDuration, fps), creative: creative ? withoutKeys(creative, ["transitionOut"]) : undefined });
+  const left = clean({ ...clip, ...pieceFields(clip, 0, leftDuration, fps), creative: creative ? withoutKeys(creative, ["transitionOut"]) : undefined });
   // canRetime 已保證沒有關鍵影格、遮罩、表達式：切點的畫面狀態就是片段本身的 transform／color（Editkin animatedClipState 同結果）。
   const right = clean({
     ...left,
     id: newClipId,
     timelineStart: splitAt,
-    ...sliceFields(clip, leftDuration, duration, fps),
+    ...pieceFields(clip, leftDuration, duration, fps),
     transform: isObject(clip.transform) ? { ...clip.transform } : clip.transform,
     color: isObject(clip.color) ? { ...clip.color } : clip.color,
     creative: creative ? clean({
@@ -475,7 +479,7 @@ function smartCutClip(doc: JsonObject, clipId: string, keepRanges: readonly Keep
 
   let cursor = clipStart;
   const segments = ranges.map((range, index) => {
-    const time = sliceFields(clip, range.start, Math.min(range.end, duration), fps);
+    const time = pieceFields(clip, range.start, Math.min(range.end, duration), fps);
     // canRetime 已保證沒有關鍵影格、遮罩、表達式：每一段的畫面狀態就是片段本身的 transform／color（Editkin animatedClipState 同結果）。
     const segment = clean({
       ...clip,
@@ -611,6 +615,24 @@ function setClipColor(doc: JsonObject, clipId: string, patch: ColorPatch): JsonO
   if (problem) throw new EditError(problem, "OUT_OF_RANGE");
   const clips = asObjects(track.clips).map((candidate) => (candidate === clip ? { ...clip, color } : candidate));
   return replaceTrackClips(doc, trackIndex, clips);
+}
+
+/**
+ * Editkin 0.15 set_clip_chroma_key：整組換掉或拿掉。
+ * 手機另外擋聲音軌（Editkin 收，但沒有意義）和鎖定的軌道；動畫片段可以改：去背不跟著關鍵影格走。
+ */
+function setClipChromaKey(doc: JsonObject, clipId: string, settings: JsonObject | undefined): JsonObject {
+  const { trackIndex, track, clip, analysis } = locate(doc, clipId);
+  requireAllowed(analysis, analysis.canMove);
+  if (track.kind !== "video") throw new EditError("只有畫面可以去背，聲音不行。", "BLOCKED", "track-kind");
+  if (settings !== undefined) {
+    const problem = chromaKeyProblem(settings);
+    if (problem) throw new EditError(problem, "OUT_OF_RANGE");
+    const conflict = settings.enabled === true ? chromaKeyConflict(doc, clip) : null;
+    if (conflict) throw new EditError(conflict, "BLOCKED", "chroma-key");
+  }
+  const next = settings === undefined ? withoutKeys(clip, ["chromaKey"]) : { ...clip, chromaKey: { ...settings } };
+  return replaceTrackClips(doc, trackIndex, asObjects(track.clips).map((candidate) => (candidate === clip ? next : candidate)));
 }
 
 /** 調色值哪裡不合法（null = 合法）。調色功能也用同一份規則，兩邊的範圍才不會不一樣。 */

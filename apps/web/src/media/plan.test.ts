@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { applyEdit, NEUTRAL_COLOR } from "@cut/editor-core";
-import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, createPhoneProject, NARRATION_ROLE, parseEditkinText, SOUND_EFFECT_ROLE, type JsonObject } from "@cut/project-adapter";
+import { applyEdit, NEUTRAL_COLOR, type ClipOwnPatch, type EditCommand } from "@cut/editor-core";
+import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, NARRATION_ROLE, newTimelineClip, parseEditkinText, SOUND_EFFECT_ROLE, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { buildRenderPlan, estimateBytes, mainVideoTrack, outputSize, segmentIndexAt, sourceTimeAt, speechOf, trackSounds, videoBitrate, visualSegments, type Segment } from "./plan";
+import { behindPhotoOf, buildRenderPlan, estimateBytes, isCutOut, mainVideoTrack, outputSize, overlaySegments, segmentIndexAt, sourceTimeAt, speechOf, trackSounds, videoBitrate, visualSegments, type Segment } from "./plan";
 import { edit, movie, soundCommands } from "./testing";
 
 function fixture(name: string): JsonObject {
@@ -185,6 +185,42 @@ describe("buildRenderPlan", () => {
       { in: { kind: "fade", duration: 0.35 }, out: null },
     ]);
     expect(plan.warnings).toEqual([]);
+  });
+
+  describe("去背、畫面跟著人", () => {
+    const own = (clipId: string, patch: ClipOwnPatch): EditCommand => ({ type: "set_clip_own", clipId, patch });
+    const key = (clipId: string): EditCommand => ({ type: "set_clip_chroma_key", clipId, settings: chromaKeyJson(DEFAULT_KEYS.green) });
+    const first = (doc: JsonObject) => visualSegments(buildView(doc))[0]!;
+
+    it("設定帶進畫面片段，不列成提醒；背景要有去背才算，模糊原本的背景只給「只留人」", () => {
+      const doc = edit(movie([4, 6]), own("clip-1", { cutout: "person", behind: "blur" }), key("clip-2"), own("clip-2", { behind: "#112233" }));
+      const [person, green] = visualSegments(buildView(doc));
+      expect([person!.person, person!.behind, isCutOut(person!)]).toEqual([true, "blur", true]);
+      expect([green!.chroma, green!.behind, isCutOut(green!)]).toEqual([DEFAULT_KEYS.green, "#112233", true]);
+      expect(buildRenderPlan(doc, buildView(doc), new Set(["asset-1", "asset-2"])).warnings).toEqual([]);
+      const plain = first(edit(movie([4]), own("clip-1", { behind: "#112233" })));
+      expect([plain.behind, isCutOut(plain)]).toEqual([undefined, false]);
+      expect(first(edit(movie([4]), key("clip-1"), own("clip-1", { behind: "blur" }))).behind).toBeUndefined();
+    });
+
+    it("後面放的照片也算要用到的檔案：沒連結就擋輸出", () => {
+      const doc = edit(movie([4, -3]), { type: "delete_clip", clipId: "clip-2" }, own("clip-1", { cutout: "person", behind: { asset: "asset-2" } }));
+      expect(behindPhotoOf(first(doc))).toBe("asset-2");
+      const missing = (linked: string[]) => buildRenderPlan(doc, buildView(doc), new Set(linked)).missingVideo.map((asset) => asset.id);
+      expect([missing(["asset-1"]), missing(["asset-1", "asset-2"])]).toEqual([["asset-2"], []]);
+    });
+
+    it("跟著人只給主畫面：疊在上面的、有電腦版動畫的不跟", () => {
+      const path = { path: [[0, 0.3, 0.5]] as const };
+      const doc = edit(movie([4, 6]), own("clip-1", { follow: path }));
+      expect(first(doc).follow).toEqual(path.path);
+      const overlay = edit(doc, { type: "add_track", track: { id: "video-2", name: "疊加", kind: "video", locked: false, muted: false, clips: [] } },
+        { type: "add_clip", clip: newTimelineClip({ id: "pip", assetId: "asset-2", trackId: "video-2", timelineStart: 0, sourceStart: 0, duration: 3, volume: 1 }) as never }, own("pip", { follow: path }));
+      expect(overlaySegments(buildView(overlay))[0]![0]!.follow).toBeUndefined();
+      const clip = asObjects(asObjects(doc.tracks)[0]!.clips)[0]!;
+      const animated = { ...doc, tracks: asObjects(doc.tracks).map((track, index) => (index ? track : { ...track, clips: [{ ...clip, keyframes: [{ id: "k", time: 0, transform: clip.transform!, color: clip.color!, easing: "linear" }] }] })) };
+      expect(first(animated).follow).toBeUndefined();
+    });
   });
 
   it("靜音的軌道、音量 0 的片段不混音", () => {

@@ -1,6 +1,6 @@
 import {
-  alignTime, asObjects, curveProblem, isFiniteNumber, isFrozen, isObject, loopOf, motionOf, OWN_KEY, roundTime, sliceMotion, sliceTiming, sourceOffsetAt, SPEED_RANGE,
-  timedDuration, timelineOffsetAt, timingJson, timingOf, withOwn, type ClipTiming, type JsonObject, type JsonValue, type SlowZoom,
+  alignTime, asObjects, curveProblem, followOf, isFiniteNumber, isFrozen, isObject, loopOf, motionOf, OWN_KEY, roundTime, sliceFollow, sliceMotion, sliceTiming, sourceOffsetAt,
+  SPEED_RANGE, timedDuration, timelineOffsetAt, timingJson, timingOf, withOwn, type ClipTiming, type JsonObject, type JsonValue, type SlowZoom,
 } from "@cut/project-adapter";
 import { EditError, type ClipSpeedInput } from "./commands";
 import {
@@ -36,6 +36,20 @@ export function sliceFields(clip: JsonObject, from: number, to: number, fps: num
   if (!timing) return { sourceStart: from > 0 ? alignTime(sourceStart + from, fps) : sourceStart, duration, ...(zoom ? ownFields(clip, motion) : {}) };
   const slice = sliceTiming(timing, total, from, to);
   return { sourceStart: roundTime(sourceStart + slice.offset), duration, ...ownFields(clip, { time: slice.timing, ...motion }) };
+}
+
+/** 切開的每一段，「跟著人」的路徑前後多留幾秒：之後把這一段拉長一點也還跟得到。 */
+const FOLLOW_MARGIN = 5;
+
+/** 切成好幾段時，其中一段的欄位。「跟著人」的路徑只留這一段用得到的：很長的路徑每段都整條帶著，自動剪成一百多段後專案檔會多好幾 MB。 */
+export function pieceFields(clip: JsonObject, from: number, to: number, fps: number): ReturnType<typeof sliceFields> {
+  const fields = sliceFields(clip, from, to, fps);
+  const path = followOf(clip);
+  if (!path) return fields;
+  const piece: JsonObject = { ...clip, ...(fields as JsonObject) };
+  const end = fields.sourceStart + (timingOf(piece)?.source ?? fields.duration);
+  const kept = sliceFollow(path, fields.sourceStart - FOLLOW_MARGIN, end + FOLLOW_MARGIN);
+  return { ...fields, [OWN_KEY]: withOwn(piece, { follow: { path: kept.map((point) => [...point]) } })[OWN_KEY] };
 }
 
 /**
@@ -210,12 +224,12 @@ export function freezeFrame(doc: JsonObject, clipId: string, at: number, seconds
   // 慢慢推近的片段：停住的那段維持那一刻的大小，不會突然縮回去。
   const zoom = sliceMotion(motionOf(clip), split / duration, split / duration);
   const pieces: Array<{ id: string; fields: Record<string, JsonValue | undefined> }> = [];
-  if (split >= EPSILON) pieces.push({ id: clipId, fields: atEdge ? {} : sliceFields(clip, 0, split, fps) });
+  if (split >= EPSILON) pieces.push({ id: clipId, fields: atEdge ? {} : pieceFields(clip, 0, split, fps) });
   pieces.push({
     id: freezeId,
     fields: { sourceStart: roundTime(num(clip.sourceStart) + sourceOffsetAt(timing, duration, shown, 1 / fps)), duration: hold, ...ownFields(clip, { time: frozen, motion: zoom }) },
   });
-  if (split <= duration - EPSILON) pieces.push({ id: atEdge ? clipId : rightId, fields: atEdge ? {} : sliceFields(clip, split, duration, fps) });
+  if (split <= duration - EPSILON) pieces.push({ id: atEdge ? clipId : rightId, fields: atEdge ? {} : pieceFields(clip, split, duration, fps) });
 
   let cursor = start;
   const parts = pieces.map(({ id, fields }, index) => {

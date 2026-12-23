@@ -121,6 +121,14 @@ describe("mergeLicenseMarkdown", () => {
     expect(mergeLicenseMarkdown(vite, [])).toBe(vite);
   });
 
+  it("主程式也用到、但套件沒附 LICENSE 檔的（Vite 只列了標題）：換成有全文的", () => {
+    const bare = "# Licenses\n\nThe app bundles dependencies which contain the following licenses:\n\n## @litertjs/core - 2.6.0 (Apache-2.0)\n\n## zeta - 2.0.0 (ISC)\n\nZeta text\n";
+    expect(mergeLicenseMarkdown(bare, [{ name: "@litertjs/core", version: "2.6.0", identifier: "Apache-2.0", text: "Full text" }])).toBe(
+      "# Licenses\n\nThe app bundles dependencies which contain the following licenses:\n\n## @litertjs/core - 2.6.0 (Apache-2.0)\n\nFull text\n\n## zeta - 2.0.0 (ISC)\n\nZeta text\n",
+    );
+    expect(mergeLicenseMarkdown(bare, [{ name: "@litertjs/core", version: "2.6.0", identifier: "Apache-2.0" }])).toBe(bare);
+  });
+
   it("沒有全文、沒有授權名稱的套件只列標題（和 Vite 一樣）", () => {
     expect(mergeLicenseMarkdown(vite, [{ name: "zz", version: "1.0.0" }])).toBe(`${vite}\n## zz - 1.0.0\n`);
   });
@@ -142,5 +150,14 @@ describe("assetNotices", () => {
     expect(entry!.text).toContain("Redistributions in binary form must reproduce the above copyright");
     expect(entry!.text).toContain("EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.");
     expect(assetNotices(["assets/rnnoise-abc.wasm", "assets/index.js", "assets/ort-wasm-simd-threaded-x.wasm"])).toEqual([]);
+  });
+
+  it("去背、找人的引擎和兩個模型：各附上 Apache 2.0 全文", () => {
+    const entries = assetNotices(["assets/litert_wasm_compat_internal-BJU12aNS.wasm", "assets/selfie_segmenter-DF05sdL4.tflite", "assets/efficientdet_lite0_int8-M4pFEo6X.tflite"]);
+    expect(entries.map((entry) => entry.name)).toEqual(["LiteRT (WebAssembly build)", "MediaPipe Selfie Segmentation (model)", "EfficientDet-Lite0 (model)"]);
+    for (const entry of entries) {
+      expect(entry.identifier).toBe("Apache-2.0");
+      expect(entry.text).toContain("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION");
+    }
   });
 });

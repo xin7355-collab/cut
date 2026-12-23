@@ -2,9 +2,12 @@ import { asObjects, isFiniteNumber, isObject, num, str, type JsonObject } from "
 import { analyzeClip, externalReferences, type ClipAnalysis } from "./analysis";
 import { captionLookOf, type CaptionLook, type CaptionStyleView } from "./captionLook";
 import { bundledSoundId } from "./create";
+import { chromaKeyOf, type Behind, type ChromaKey, type FollowPath } from "./cutout";
 import { schemaStatusOf, type SchemaStatus } from "./format";
 import { graphicsOf, type GraphicView } from "./graphics";
-import { backdropOf, duckOf, isWhole, karaokeOf, loopOf, motionOf, shapeOf, type Backdrop, type ClipShape, type Karaoke, type LoopPart, type SlowZoom } from "./own";
+import {
+  backdropOf, behindOf, duckOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, motionOf, shapeOf, type Backdrop, type ClipShape, type Karaoke, type LoopPart, type SlowZoom,
+} from "./own";
 import { timingOf, type ClipTiming } from "./timing";
 
 export type AssetKind = "video" | "audio" | "image" | "other";
@@ -67,6 +70,14 @@ export interface ClipView {
   motion: SlowZoom | null;
   /** 疊加畫面的形狀；長方形是 null。 */
   shape: ClipShape | null;
+  /** 綠幕、藍幕去背；沒有是 null。 */
+  chroma: ChromaKey | null;
+  /** 只留人（手機上的 AI 去背）。 */
+  person: boolean;
+  /** 去背之後，後面放什麼；不放是 null。 */
+  behind: Behind | null;
+  /** 畫面跟著人走；沒開是 null。 */
+  follow: FollowPath | null;
   /** 整支都顯示（圖片、浮水印）：時間跟著主畫面走。 */
   whole: boolean;
   /** 自動接到片尾的背景音樂：哪一首的第幾段；其他片段是 null。 */
@@ -252,6 +263,10 @@ export function buildView(doc: JsonObject): ProjectView {
         transform: transformOf(clip.transform),
         motion: motionOf(clip),
         shape: shapeOf(clip),
+        chroma: chromaKeyOf(clip),
+        person: isPersonOnly(clip),
+        behind: behindOf(clip),
+        follow: followOf(clip),
         whole: isWhole(clip),
         loop: loopOf(clip),
         duck: duckOf(clip),

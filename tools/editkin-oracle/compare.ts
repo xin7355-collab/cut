@@ -4,7 +4,7 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  asObjects, BACKGROUND_MUSIC_ROLE, createPhoneProject, EDITKIN_FORMATTING, isObject, newGraphic, newMediaAsset, newTimelineClip, OWN_KEY, parseEditkinText,
+  asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, EDITKIN_FORMATTING, isObject, newGraphic, newMediaAsset, newTimelineClip, OWN_KEY, parseEditkinText,
   serializeEditkin, type JsonObject, type MediaAssetKind, type NewGraphicFields,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
@@ -319,6 +319,9 @@ function transitionBetween(left: string, right: string, transition: TransitionIn
 
 const creativeOf = (clipId: string, patch: CreativePatch): EditCommand => ({ type: "set_clip_creative", clipId, patch });
 const colorOf = (clipId: string, patch: ColorPatch): EditCommand => ({ type: "set_clip_color", clipId, patch });
+const keyOf = (clipId: string, patch: JsonObject | null = {}, screen: "green" | "blue" = "green"): EditCommand => ({
+  type: "set_clip_chroma_key", clipId, ...(patch ? { settings: { ...chromaKeyJson(DEFAULT_KEYS[screen]), ...patch } } : {}),
+});
 const placeOf = (clipId: string, patch: TransformPatch): EditCommand => ({ type: "update_clip_transform", clipId, patch });
 const resolution = (width: number, height: number): EditCommand => ({ type: "set_project_resolution", width, height });
 
@@ -513,6 +516,17 @@ const SCENARIOS: Scenario[] = [
   { name: "調色：批次裡有一個超出範圍，整批不生效", base: "phone-made", commands: [{ type: "batch", label: "套用到全部片段", commands: [colorOf("clip-p2", { saturation: 0 }), colorOf("clip-p4", { hue: 200 })] }], expect: "both-refuse" },
   { name: "鎖定軌不在手機調色", base: "advanced", commands: [colorOf("clip-locked", { saturation: 0 })], expect: "ours-stricter" },
   { name: "有關鍵影格的片段不在手機調色", base: "advanced", commands: [colorOf("clip-animated", { saturation: 0 })], expect: "ours-stricter" },
+  // 綠幕、藍幕去背（set_clip_chroma_key）。
+  { name: "綠幕：預設值，再換成藍幕，再拿掉", base: "phone-made", commands: [keyOf("clip-p2"), keyOf("clip-p2", {}, "blue"), keyOf("clip-p2", null)], expect: "same" },
+  { name: "綠幕：每個值的邊界", base: "phone-made", commands: [keyOf("clip-p4", { similarity: 0.5, softness: 0.005, edgeBias: -0.1, despill: 1, screenColor: "#648064" })], expect: "same" },
+  { name: "綠幕：有轉場的片段，轉場不動；去背後再切開", base: "penghu-busy", commands: [keyOf("clip-boat"), { type: "split_clip", clipId: "clip-boat", at: 8, newClipId: "boat-right" }], expect: "same" },
+  { name: "綠幕：關掉但留著設定", base: "phone-made", commands: [keyOf("clip-p2", { enabled: false })], expect: "same" },
+  { name: "綠幕：柔和度太小", base: "phone-made", commands: [keyOf("clip-p2", { softness: 0.004 })], expect: "both-refuse" },
+  { name: "綠幕：布幕顏色不夠綠", base: "phone-made", commands: [keyOf("clip-p2", { screenColor: "#707F70" })], expect: "both-refuse" },
+  { name: "綠幕：顏色格式不對", base: "phone-made", commands: [keyOf("clip-p2", { screenColor: "green" })], expect: "both-refuse" },
+  { name: "綠幕：不認得的版本", base: "phone-made", commands: [keyOf("clip-p2", { engine: "editkin-chroma-distance-keyer/v2" })], expect: "both-refuse" },
+  { name: "綠幕：聲音片段不在手機設（Editkin 收，只是沒有意義）", base: "penghu-trip", commands: [keyOf("clip-music")], expect: "ours-stricter" },
+  { name: "鎖定軌不在手機去背", base: "advanced", commands: [keyOf("clip-locked")], expect: "ours-stricter" },
   // 位置與大小（update_clip_transform）、畫面比例（set_project_resolution）。手機專案是 1080×1920，三支影片接在主軌。
   { name: "位置：放大 1.78 倍、往左移", base: "phone-made", commands: [placeOf("clip-p4", { scale: 1.78, x: -120.5 })], expect: "same" },
   { name: "位置：轉 90 度、半透明，再改回原樣", base: "phone-made", commands: [placeOf("clip-p2", { rotation: 90, opacity: 0.5 }), placeOf("clip-p2", { rotation: 0, opacity: 1 })], expect: "same" },
@@ -768,6 +782,21 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
       return editGraphic(graphicId(), patch);
     }
     return { type: "delete_motion_graphic", graphicId: graphicId() };
+  }
+
+  if (clips.length && roll < 0.878) {
+    // 綠幕：多半是合法的值，偶爾超出範圍、顏色不夠綠、不存在的片段，或拿掉。
+    const { clip } = pick(clips);
+    const clipId = random() < 0.95 ? (clip.id as string) : "clip-missing";
+    if (random() < 0.2) return keyOf(clipId, null);
+    const patch: JsonObject = {};
+    if (random() < 0.5) patch.similarity = pick([0, 0.03, 0.2, 0.5, 0.52, -0.01]);
+    if (random() < 0.5) patch.softness = pick([0.005, 0.1, 0.5, 0.004, 0.6]);
+    if (random() < 0.4) patch.edgeBias = pick([-0.1, 0.05, 0.1, 0.2]);
+    if (random() < 0.4) patch.despill = pick([0, 0.5, 1, 1.1]);
+    if (random() < 0.4) patch.screenColor = pick(["#00FF00", "#1A7F3B", "#0047bb", "#808080", "#12"]);
+    if (random() < 0.1) patch.enabled = false;
+    return keyOf(clipId, patch, random() < 0.8 ? "green" : "blue");
   }
 
   if (roll < 0.885) {

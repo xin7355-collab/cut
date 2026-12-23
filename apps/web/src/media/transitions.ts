@@ -276,3 +276,14 @@ export function containRect(width: number, height: number, box: { width: number;
   const fitted = { width: width * scale, height: height * scale };
   return { x: (box.width - fitted.width) / 2, y: (box.height - fitted.height) / 2, ...fitted };
 }
+
+/**
+ * 四邊往外對齊到整數。瀏覽器會把影片、畫布的邊對齊到整個像素，可能少掉不到 1 點；
+ * 橫的影片在直式畫面裡填滿要再放大 3 倍，少掉的那一點就變成一條看得到的黑邊。
+ */
+export function outward(rect: Rect): Rect {
+  // 差一點點是浮點數誤差，不是真的多出來。
+  const x = Math.floor(rect.x + 1e-6);
+  const y = Math.floor(rect.y + 1e-6);
+  return { x, y, width: Math.ceil(rect.x + rect.width - 1e-6) - x, height: Math.ceil(rect.y + rect.height - 1e-6) - y };
+}

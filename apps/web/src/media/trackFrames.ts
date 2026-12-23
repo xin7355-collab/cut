@@ -1,11 +1,12 @@
 import { isFrozen } from "@cut/project-adapter";
 import type { GradeUse, GraderPool } from "./colorGl";
 import { gradeKey } from "./color";
+import { CutoutSupply } from "./cutoutFrames";
 import type { OpenedAsset } from "./decode";
 import { forwardFrames, rasterizeFrame, rasterSource, reverseFrames, stillFrames, type FrameReader } from "./frames";
 import { gradeRaster, rasterizeImage, releaseCanvas, type Raster } from "./image";
 import type { LinkedMedia } from "./library";
-import { segmentIndexAt, sourceTimeAt, type Segment, type VisualSegment } from "./plan";
+import { isCutOut, segmentIndexAt, sourceTimeAt, type Segment, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { stillZoom, type FrameSource } from "./stage";
 
@@ -18,9 +19,14 @@ function isStill(segment: VisualSegment): boolean {
   return segment.kind === "image" || isFrozen(segment.timing ?? null);
 }
 
+/** 靜止畫面的濾鏡先套好、之後每格直接貼。去背的不行：要先去背再調色，兩件一起在畫的時候做。 */
+function gradedOnce(segment: VisualSegment): boolean {
+  return segment.grade !== undefined && !isCutOut(segment);
+}
+
 /** 同一張畫面、同一個大小、同一組濾鏡才能沿用已經縮放、套好色的畫布。 */
 function stillKey(segment: VisualSegment): string {
-  return [segment.assetId, segment.kind === "image" ? "" : segment.sourceStart, stillZoom(segment), segment.grade ? gradeKey(segment.grade) : ""].join("|");
+  return [segment.assetId, segment.kind === "image" ? "" : segment.sourceStart, stillZoom(segment), gradedOnce(segment) ? gradeKey(segment.grade!) : ""].join("|");
 }
 
 export interface TrackContext {
@@ -42,8 +48,11 @@ export class TrackFrames {
   private hint = 0;
   private reader: FrameReader | null = null;
   private still: { key: string; raster: Raster } | null = null;
+  private readonly cutouts: CutoutSupply;
 
-  constructor(private readonly segments: readonly VisualSegment[], private readonly context: TrackContext, private readonly use: GradeUse) {}
+  constructor(private readonly segments: readonly VisualSegment[], private readonly context: TrackContext, private readonly use: GradeUse) {
+    this.cutouts = new CutoutSupply(context.media, context.size, use);
+  }
 
   /** 第 frame 格要畫哪一段、什麼畫面；空隙是 null。每一格都要依序呼叫一次：解碼器只能往後讀。 */
   async at(frame: number): Promise<{ segment: VisualSegment; source: FrameSource | null } | null> {
@@ -59,7 +68,8 @@ export class TrackFrames {
         this.reader = await this.open(segment, frame);
       }
     }
-    return segment && { segment, source: this.reader ? await this.reader.next() : null };
+    const source = this.reader ? await this.reader.next() : null;
+    return segment && { segment, source: source && (await this.cutouts.dress(segment, source)) };
   }
 
   /** 第 frame 格要換到的下一段；同一段、空隙是 null。 */
@@ -73,6 +83,7 @@ export class TrackFrames {
     this.reader = null;
     this.index = -1;
     this.releaseStill();
+    this.cutouts.release();
     await reader?.close();
   }
 
@@ -94,10 +105,10 @@ export class TrackFrames {
           : await rasterizeFrame(asset!.videoSink!, asset!.startTime + sourceTimeAt(segment, segment.start) + SAMPLE_NUDGE, size, zoom);
         if (raster) {
           this.still = { key: stillKey(segment), raster };
-          if (segment.grade) gradeRaster(raster, segment.grade, graders.get(this.use));
+          if (gradedOnce(segment)) gradeRaster(raster, segment.grade!, graders.get(this.use));
         }
       }
-      return stillFrames(this.still && rasterSource(this.still.raster, true));
+      return stillFrames(this.still && rasterSource(this.still.raster, gradedOnce(segment)));
     }
     const asset = opened.get(segment.assetId)!;
     const timestamps = frameTimestamps(segment, asset, fps, firstFrame, frameCount);

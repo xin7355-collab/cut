@@ -80,8 +80,6 @@ const SOLID_PASSES = 6;
 export function gradeRaster(raster: Raster, grade: ColorValues, grader: FrameGrader): void {
   const { canvas } = raster;
   const layer = grader.begin(canvas.width, canvas.height);
-  layer.fillStyle = "#000";
-  layer.fillRect(0, 0, canvas.width, canvas.height);
   for (let pass = 0; pass < SOLID_PASSES; pass += 1) layer.drawImage(canvas, 0, 0);
   const ctx = canvas.getContext("2d")!;
   ctx.save();

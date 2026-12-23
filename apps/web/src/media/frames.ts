@@ -12,7 +12,7 @@ export interface FrameReader {
 
 function sampleSource(sample: VideoSample): FrameSource {
   // displayWidth／displayHeight 已經照影片的旋轉資訊轉正，draw 也會轉正。
-  return { width: sample.displayWidth, height: sample.displayHeight, draw: (ctx, rect) => sample.draw(ctx, rect.x, rect.y, rect.width, rect.height) };
+  return { width: sample.displayWidth, height: sample.displayHeight, moment: sample.timestamp, draw: (ctx, rect) => sample.draw(ctx, rect.x, rect.y, rect.width, rect.height) };
 }
 
 export function rasterSource(raster: Raster, graded = false): FrameSource {
@@ -72,7 +72,7 @@ export function reverseFrames(sink: VideoSampleSink, timestamps: readonly number
         const canvas = (canvases[index] ??= canvasOf(size).canvas);
         index += 1;
         sample.draw(canvas.getContext("2d")!, 0, 0, size.width, size.height);
-        loaded.push(rasterSource({ canvas, width: sample.displayWidth, height: sample.displayHeight }));
+        loaded.push({ ...rasterSource({ canvas, width: sample.displayWidth, height: sample.displayHeight }), moment: sample.timestamp });
       } finally {
         sample.close();
       }

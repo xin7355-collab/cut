@@ -2,6 +2,7 @@ import { formatClock, formatTimecode, type ClipView, type ProjectView } from "@c
 import type { SessionController } from "../state/useSession";
 import { mainVideoTrack, overlayTracks } from "../media/plan";
 import { ColorPicker } from "./ColorPicker";
+import { CutoutPicker } from "./CutoutPicker";
 import { ClipFramePicker } from "./FramePicker";
 import { OverlayFramePicker } from "./OverlayFramePicker";
 import { MusicPanel, SoundOptions, VolumeSlider } from "./SoundTools";
@@ -18,6 +19,7 @@ const CLIP_TOOLS = [
   { id: "transition", label: "轉場", on: "main" },
   { id: "color", label: "濾鏡", on: "picture" },
   { id: "frame", label: "畫面", on: "picture" },
+  { id: "cutout", label: "去背", on: "picture" },
 ] as const;
 export type ClipTool = (typeof CLIP_TOOLS)[number]["id"];
 
@@ -65,6 +67,7 @@ export function ClipPanel({ controller, view, clip, playhead, tool, setTool, onS
       {active === "speed" ? <SpeedPicker controller={controller} view={view} clip={clip} playhead={playhead} /> : null}
       {active === "transition" ? <TransitionPicker controller={controller} view={view} clip={clip} /> : null}
       {active === "color" ? <ColorPicker controller={controller} view={view} clip={clip} place={place} /> : null}
+      {active === "cutout" ? <CutoutPicker controller={controller} view={view} clip={clip} place={place} playhead={playhead} /> : null}
       {active === "frame" && place === "main" ? <ClipFramePicker controller={controller} view={view} clip={clip} /> : null}
       {active === "frame" && place === "overlay" ? <OverlayFramePicker controller={controller} view={view} clip={clip} playhead={playhead} /> : null}
       {analysis.blockers.length ? (

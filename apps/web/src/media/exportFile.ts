@@ -9,6 +9,7 @@ import { ImageError } from "./image";
 import type { LinkedMedia } from "./library";
 import type { Size } from "./placement";
 import { AUDIO_BITRATE, type AudioSegment, type RenderPlan } from "./plan";
+import { VisionError } from "./vision";
 
 /** 輸出影片（render.ts）和只輸出聲音（renderAudio.ts）共用的部分：寫檔、挑得出聲的片段、錯誤說明。 */
 
@@ -21,9 +22,12 @@ export interface RenderProgress {
   frame: number;
   frameCount: number;
   elapsedMs: number;
-  /** 還沒開始寫檔的準備工作。fonts：下載字幕字型；captions：對每個字的時間（逐字變色）；loudness：先把整支的聲音量一遍（拉平要先知道響度）。 */
-  stage?: "fonts" | "captions" | "loudness";
-  /** captions、loudness 階段的進度 0～1。 */
+  /**
+   * 還沒開始寫檔的準備工作。fonts：下載字幕字型；cutout：下載去背要用的 AI；captions：對每個字的時間（逐字變色）；
+   * loudness：先把整支的聲音量一遍（拉平要先知道響度）。
+   */
+  stage?: "fonts" | "cutout" | "captions" | "loudness";
+  /** 這個階段的進度 0～1（下載字型沒有）。 */
   fraction?: number;
 }
 
@@ -193,7 +197,7 @@ export function watchInterruption(): { interrupted(): boolean; stop(): void } {
 export function toUserError(error: unknown, interrupted: boolean, signal: AbortSignal): Error {
   if (signal.aborted) return new DOMException("已取消輸出", "AbortError");
   if (error instanceof RenderError) return error;
-  if (error instanceof ImageError) return new RenderError(error.message);
+  if (error instanceof ImageError || error instanceof VisionError) return new RenderError(error.message);
   const name = error instanceof DOMException ? error.name : "";
   const message = error instanceof Error ? error.message : String(error);
   if (name === "QuotaExceededError") return new RenderError("手機空間不夠放輸出的檔案：清出一些空間（或改用 720p）後再試一次。");

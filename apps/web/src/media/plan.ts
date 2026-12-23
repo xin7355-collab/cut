@@ -1,12 +1,13 @@
 import type { ColorValues } from "@cut/editor-core";
 import {
-  asObjects, BACKGROUND_MUSIC_ROLE, formatClock, isFrozen, isObject, NARRATION_ROLE, SOUND_EFFECT_ROLE, sourceOffsetAt, type AssetView, type Backdrop, type CaptionView, type ClipShape, type ClipTiming,
-  type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SlowZoom, type TrackView, type TransformView,
+  asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyOf, formatClock, isFrozen, isObject, NARRATION_ROLE, SOUND_EFFECT_ROLE, sourceOffsetAt, type AssetView, type Backdrop, type Behind, type CaptionView, type ChromaKey, type ClipShape,
+  type ClipTiming, type FollowPath, type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SlowZoom, type TrackView, type TransformView,
 } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
+import type { LinkedMedia } from "./library";
 import type { DuckWindow } from "./mastering";
-import { isNeutralTransform } from "./placement";
+import { isNeutralTransform, type Size } from "./placement";
 import { segmentTransitions, transitionKind, type SegmentTransitions } from "./transitions";
 
 /** 時間軸上一段要畫出來（或要出聲）的片段，時間單位是秒。 */
@@ -33,6 +34,14 @@ export interface VisualSegment extends Segment {
   motion?: SlowZoom;
   /** 剪成圓角、圓形（疊加的畫面才有）。 */
   shape?: ClipShape;
+  /** 綠幕、藍幕去背。 */
+  chroma?: ChromaKey;
+  /** 人像去背：只留下人。 */
+  person?: true;
+  /** 去背後放在後面的東西（有去背才有）。 */
+  behind?: Behind;
+  /** 畫面跟著人走的路徑（主畫面才有）。 */
+  follow?: FollowPath;
 }
 
 /**
@@ -97,6 +106,19 @@ export function isAnimated(clip: TrackView["clips"][number]): boolean {
   return clip.analysis.blockers.some((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
 }
 
+/** 片段畫面轉正後的大小：先看連結的檔案（手機讀到的、直拍已轉正），沒有才用專案裡記的素材寬高。 */
+export function sourceSizeOf(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>, assetId: string): Size | null {
+  const info = media.get(assetId)?.info;
+  if (info?.width && info.height) return { width: info.width, height: info.height };
+  const asset = view.assetById.get(assetId);
+  return asset?.width && asset.height ? { width: asset.width, height: asset.height } : null;
+}
+
+/** 鎖住的片段不能改；有動畫的片段 Editkin 的位置跟著動畫走，手機改了會和電腦版不一致。 */
+export function framable(clip: TrackView["clips"][number]): boolean {
+  return clip.analysis.canMove && !isAnimated(clip);
+}
+
 export function segmentOf(clip: TrackView["clips"][number]): Segment {
   return { clipId: clip.id, assetId: clip.assetId, start: clip.start, end: clip.end, sourceStart: clip.sourceStart, ...(clip.timing ? { timing: clip.timing } : {}) };
 }
@@ -106,8 +128,24 @@ export function isSilentTiming(timing: ClipTiming | null | undefined): boolean {
   return Boolean(timing && (timing.sound === "mute" || timing.reverse || isFrozen(timing)));
 }
 
-/** 一條軌道上「畫得出來」的片段（影片或照片素材、長度大於 0、沒有在電腦上關掉），依時間排序。 */
-function drawableSegments(view: ProjectView, track: TrackView): VisualSegment[] {
+/** 這一段有去背（綠幕、人像）。 */
+export function isCutOut(segment: Pick<VisualSegment, "chroma" | "person">): boolean {
+  return segment.chroma !== undefined || segment.person === true;
+}
+
+/** 去背後放在後面的照片（素材 id）；沒有是 null。 */
+export function behindPhotoOf({ behind }: Pick<VisualSegment, "behind">): string | null {
+  return typeof behind === "object" ? behind.asset : null;
+}
+
+/** 去背的設定。後面放的東西要有去背才看得到；「原本的背景弄模糊」要認得出人才做得到。 */
+export function cutoutOf({ chroma, person, behind }: TrackView["clips"][number]): Pick<VisualSegment, "chroma" | "person" | "behind"> {
+  if (!chroma && !person) return {};
+  return { ...(chroma ? { chroma } : {}), ...(person ? { person } : {}), ...(behind && (person || behind !== "blur") ? { behind } : {}) };
+}
+
+/** 一條軌道上「畫得出來」的片段（影片或照片素材、長度大於 0、沒有在電腦上關掉），依時間排序。main：主畫面才跟著人走。 */
+function drawableSegments(view: ProjectView, track: TrackView, main: boolean): VisualSegment[] {
   return track.clips.flatMap((clip): VisualSegment[] => {
     const asset = view.assetById.get(clip.assetId);
     if (clip.duration <= EPSILON || clip.hidden || !asset || asset.isComposition || (asset.kind !== "video" && asset.kind !== "image")) return [];
@@ -124,6 +162,8 @@ function drawableSegments(view: ProjectView, track: TrackView): VisualSegment[] 
       ...(transform ? { transform } : {}),
       ...(clip.motion && !animated ? { motion: clip.motion } : {}),
       ...(clip.shape ? { shape: clip.shape } : {}),
+      ...cutoutOf(clip),
+      ...(clip.follow && main && !animated ? { follow: clip.follow } : {}),
     }];
   }).sort((a, b) => a.start - b.start);
 }
@@ -131,7 +171,7 @@ function drawableSegments(view: ProjectView, track: TrackView): VisualSegment[] 
 /** 主畫面軌上要畫的片段。預覽與輸出共用。 */
 export function visualSegments(view: ProjectView): VisualSegment[] {
   const track = mainVideoTrack(view);
-  return track ? drawableSegments(view, track) : [];
+  return track ? drawableSegments(view, track, true) : [];
 }
 
 /** 疊在主畫面上的畫面軌（照 Editkin：軌道順序越後面越上面、靜音的軌道不畫）。 */
@@ -142,7 +182,7 @@ export function overlayTracks(view: ProjectView): TrackView[] {
 
 /** 疊加的片段，一軌一組；沒有東西可以畫的軌道不列。 */
 export function overlaySegments(view: ProjectView): VisualSegment[][] {
-  return overlayTracks(view).filter((track) => !track.muted).map((track) => drawableSegments(view, track)).filter((segments) => segments.length > 0);
+  return overlayTracks(view).filter((track) => !track.muted).map((track) => drawableSegments(view, track, false)).filter((segments) => segments.length > 0);
 }
 
 /** 手機畫得出來的字卡、貼圖。 */
@@ -263,7 +303,9 @@ function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView 
     const layered = (typeof layer.parentClipId === "string" && layer.parentClipId !== "") || (layer.blendMode ?? "normal") !== "normal" || isObject(layer.trackMatte) || layer.role === "adjustment";
     return creativeUsed || layered || asObjects(clip.keyframes).length > 0
       || (isObject(clip.expressions) && Object.keys(clip.expressions).length > 0)
-      || asObjects(clip.masks).length > 0 || ["transform3d", "floatingFrame", "layout", "chromaKey"].some((key) => clip[key] !== undefined && clip[key] !== null);
+      || asObjects(clip.masks).length > 0 || ["transform3d", "floatingFrame", "layout"].some((key) => clip[key] !== undefined && clip[key] !== null)
+      // 綠幕去背手機會畫；數字壞掉、看不懂的才算。
+      || (isObject(clip.chromaKey) && clip.chromaKey.enabled === true && !chromaKeyOf(clip));
   }).length;
   if (effects) warnings.push(`${effects} 個片段有電腦版的濾鏡樣式、特效、遮罩、圖層混合、父子圖層連動或動畫，手機輸出時這些效果不會出現。`);
   const unknownTransitions = drawn.flatMap((track) => track.clips).flatMap((clip) => [clip.transitionIn, clip.transitionOut])
@@ -316,7 +358,9 @@ export function buildRenderPlan(doc: JsonObject, view: ProjectView, linked: Read
     .filter((asset): asset is AssetView => Boolean(asset));
   const videoIds = new Set(video.map((segment) => segment.assetId));
   const overlayIds = allOverlays.flat().map((segment) => segment.assetId);
-  const missingVideo = unlinked([...videoIds]);
+  // 去背後放在後面的照片：沒有它，後面會是一片黑，和主畫面沒連結一樣要先擋下來。
+  const behindIds = [...video, ...overlays.flat()].flatMap((segment) => behindPhotoOf(segment) ?? []);
+  const missingVideo = unlinked([...videoIds, ...behindIds]);
   const missingOverlays = unlinked(overlayIds, videoIds);
   const missingAudio = unlinked(audio.map((segment) => segment.assetId), new Set([...videoIds, ...overlayIds]));
 

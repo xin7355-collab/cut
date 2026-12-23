@@ -11,10 +11,10 @@ import { duckWindows, isAnimated, isStepped, mainVolumes, overlaySegments, segme
 import { PLAYER_COUNT, PreviewSounds, setPlaybackSpeed } from "../media/previewSounds";
 import { PreviewCaptions, PreviewOverlays, PreviewTitles } from "../media/previewOverlays";
 import { CPU_PREVIEW_INTERVAL_MS, CPU_PREVIEW_PIXELS, PREVIEW_PIXELS, PreviewStage, previewPixels } from "../media/previewStage";
-import { cssPlacementOf } from "../media/placement";
-import { needsStage, segmentEffectAt } from "../media/stage";
+import { cssPlacementOf, type Size } from "../media/placement";
+import { framingAt, needsStage, segmentEffectAt } from "../media/stage";
 import { measureText } from "../media/titles";
-import { containRect, NO_EFFECT } from "../media/transitions";
+import { containRect, NO_EFFECT, outward, type Rect } from "../media/transitions";
 import { useFonts } from "../media/useFonts";
 import { useVoice } from "../media/useVoice";
 import { isSelected, type Selection } from "../state/selection";
@@ -22,6 +22,7 @@ import { toast } from "../lib/toast";
 import { useFrameBox } from "../lib/useFrameBox";
 import { PreviewHandle } from "./PreviewHandle";
 import { Button } from "./ui";
+import { VisionNote } from "./VisionNote";
 
 /** 從外面控制預覽（錄旁白時一邊播一邊錄）。 */
 export interface PreviewControls {
@@ -63,6 +64,16 @@ interface Placed {
   label: string;
   movable: boolean;
 }
+
+/** 影片、照片放進預覽框佔的範圍；還沒讀到它的大小是 null。 */
+function pictureRect(element: HTMLVideoElement | HTMLImageElement | null, box: Size): Rect | null {
+  const video = element instanceof HTMLVideoElement;
+  const width = video ? element.videoWidth : (element?.naturalWidth ?? 0);
+  const height = video ? element.videoHeight : (element?.naturalHeight ?? 0);
+  return width && height && box.width ? outward(containRect(width, height, box)) : null;
+}
+
+const px = ({ x, y, width, height }: Rect) => ({ left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
 
 /** 播放時更新播放頭的間隔：每格都更新會讓整條時間軸跟著重畫，舊 iPhone 會掉格。 */
 const REPORT_INTERVAL_MS = 66;
@@ -120,7 +131,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   /** 套了濾鏡的畫面（蓋在影片或照片上面）。 */
   const graded = useRef<HTMLCanvasElement>(null);
   const graders = useRef<GraderPool | null>(null);
-  /** 整個畫面用畫布畫（有滑動、溶解這類轉場時）。 */
+  /** 整個畫面用畫布畫（有滑動、溶解這類轉場、去背時）。 */
   const stageCanvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<PreviewStage | null>(null);
   /** 最後畫的是哪個來源、哪個時間點、哪組濾鏡：沒變就不重畫。 */
@@ -146,6 +157,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const currentLinked = currentSegment ? media.get(currentSegment.assetId) : undefined;
   // 每次畫面更新都重算（serverVersion 變了也會重畫）：太大先不預覽時，說明原因和還能做什麼。
   const currentBlocked = currentLinked ? blockedNote(currentLinked.file, currentLinked.info.kind) : null;
+  /** 播放頭這一刻有要用 AI 去背的畫面。 */
+  const cutsPerson = [currentSegment, ...overlays.map((list) => list[segmentIndexAt(list, playhead)])].some((segment) => segment?.person);
 
   const seek = useCallback((element: HTMLVideoElement, target: number) => {
     // 還在讀檔或上一次跳轉還沒完成時先記著：連續拖動時只跳到最後的位置，不排一長串跳轉。
@@ -181,11 +194,10 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     source.style.opacity = "0";
     canvas.style.display = "block";
     const isVideo = source instanceof HTMLVideoElement;
-    const width = isVideo ? source.videoWidth : source.naturalWidth;
-    const height = isVideo ? source.videoHeight : source.naturalHeight;
+    const rect = pictureRect(source, size);
     const ready = isVideo ? source.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !source.seeking : source.complete;
     const sourceKey = `${isVideo ? "video" : "photo"}:${source.currentSrc}`;
-    if (!width || !height || !ready) {
+    if (!rect || !ready) {
       // 換了來源還沒讀好：清掉上一個來源的畫面。讀好時（loadeddata、seeked、load）會再畫一次。
       if (memo.source !== sourceKey) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
       memo.stamp = "";
@@ -194,7 +206,6 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     const engine = (graders.current ??= new GraderPool()).get("main");
     const playingNow = state.current.mode !== null;
     if (engine.cpu && playingNow && !force && performance.now() - memo.lastCpu < CPU_PREVIEW_INTERVAL_MS) return;
-    const rect = containRect(width, height, size);
     const { width: pixelsWide, height: pixelsHigh } = previewPixels(rect, engine.cpu ? CPU_PREVIEW_PIXELS : PREVIEW_PIXELS);
     const stamp = [sourceKey, isVideo ? source.currentTime : 0, gradeKey(segment.grade), pixelsWide, pixelsHigh, rect.x, rect.y].join("|");
     if (!force && stamp === memo.stamp) return;
@@ -213,7 +224,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       memo.stamp = "";
       return;
     }
-    Object.assign(canvas.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    Object.assign(canvas.style, px(rect));
     canvas.dataset.graded = engine.cpu ? "cpu" : "gpu";
     memo.stamp = stamp;
     memo.source = sourceKey;
@@ -256,13 +267,14 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     const index = segmentIndexAt(list, time);
     const segment: VisualSegment | null = index >= 0 ? list[index]! : null;
     const effect = segment ? segmentEffectAt(segment, time) : NO_EFFECT;
-    const placed = cssPlacementOf(effect, segment?.transform, project);
+    const linked = segment ? latest.current.media.get(segment.assetId) : undefined;
+    const { width: wide, height: high } = linked?.info ?? {};
+    const placed = cssPlacementOf(effect, segment ? framingAt(segment, wide && high ? { width: wide, height: high } : null, project, time, effect.scale) : undefined, project);
     target.dataset.alpha = placed.opacity.toFixed(3);
     target.dataset.flash = effect.flash.toFixed(3);
     paintOver(time);
     if (stage.current) {
       // 位置、濾鏡、轉場都在畫布上畫好了：外面這層不能再套一次。
-      const linked = segment ? latest.current.media.get(segment.assetId) : undefined;
       stage.current.paint({
         segments: list,
         media: latest.current.media,
@@ -276,18 +288,15 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       return;
     }
     paintGrade(time, force);
+    const element = segment?.kind === "image" ? photo.current : video.current;
+    const rect = pictureRect(element, size);
+    // 讀到大小之前照 CSS 的 object-contain 擺。
+    if (element) Object.assign(element.style, rect ? { ...px(rect), objectFit: "fill" } : { left: "", top: "", width: "", height: "", objectFit: "" });
     target.style.opacity = placed.opacity === 1 ? "" : String(placed.opacity);
     target.style.transform = placed.transform;
-    if (effect.flash <= 0) {
-      glow.style.display = "none";
-      return;
-    }
-    // 閃白只加亮畫面內容、不含黑邊（和輸出一樣）：用影片或照片的原始比例算出內容範圍。
-    const element = segment?.kind === "image" ? photo.current : video.current;
-    const width = element instanceof HTMLVideoElement ? element.videoWidth : (element?.naturalWidth ?? 0);
-    const height = element instanceof HTMLVideoElement ? element.videoHeight : (element?.naturalHeight ?? 0);
-    const rect = containRect(width, height, size);
-    Object.assign(glow.style, { display: "block", left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`, opacity: String(effect.flash) });
+    // 閃白只加亮畫面內容、不含黑邊（和輸出一樣）。
+    if (effect.flash <= 0 || !rect) glow.style.display = "none";
+    else Object.assign(glow.style, px(rect), { display: "block", opacity: String(effect.flash) });
   }, [paintGrade, paintOver]);
 
   // 換成用畫布畫（或換回來）：畫布蓋在影片上面，影片變透明但繼續播。
@@ -675,7 +684,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
           <canvas ref={graded} className="pointer-events-none absolute hidden" aria-hidden="true" data-testid="preview-graded" />
           {/* 閃白：plus-lighter 是把顏色加上去（和輸出一樣，不是蓋一層白）；Safari 9.1、Chrome 100 起支援（MDN 相容性資料）。 */}
           <div ref={flash} className="pointer-events-none absolute hidden bg-white [mix-blend-mode:plus-lighter]" aria-hidden="true" />
-          {/* 滑動、溶解、模糊這類轉場：整個畫面用畫布畫（PreviewStage），蓋在影片上面。 */}
+          {/* 滑動、溶解、模糊這類轉場、去背：整個畫面用畫布畫（PreviewStage），蓋在影片上面。 */}
           {staged ? <canvas ref={stageCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-stage" /> : null}
         </div>
         {hasOverlays ? (
@@ -686,6 +695,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
         ) : null}
         {hasCaptions ? <canvas ref={captionCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-captions" /> : null}
         {hasTitles ? <canvas ref={titleCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-titles" /> : null}
+        {cutsPerson ? <VisionNote onRetry={() => paint(latest.current.playhead, true)} /> : null}
         {!anyLinked ? (
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
         ) : currentMissing ? (

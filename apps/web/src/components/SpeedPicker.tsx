@@ -3,7 +3,7 @@ import { MAX_STILL_SECONDS, type ClipSpeedInput } from "@cut/editor-core";
 import { formatClock, isFrozen, nominalSpeed, type ClipView, type ProjectView, type SpeedPoint, type TimedSound } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { CURVE_POSITIONS, CURVE_PRESETS, CURVE_RANGE, curveFromSpeeds, curvePresetOf, curveSpeeds, RATE_CHOICES, rateLabel } from "../media/speed";
-import { Button, Help, panelSelectClass, RangeSlider } from "./ui";
+import { Button, FoldArrow, Help, panelSelectClass, RangeSlider } from "./ui";
 
 const SOUND_LABELS: Record<TimedSound, string> = { keep: "聲音維持原本的音高", tape: "聲音跟著變尖、變低", mute: "靜音" };
 const FREEZE_SECONDS = [0.5, 1, 2, 3] as const;
@@ -107,9 +107,9 @@ export function SpeedPicker({ controller, view, clip, playhead }: { controller: 
       {speeds ? (
         <>
           <CurveChart speeds={speeds} />
-          <details className="group rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="speed-curve">
+          <details className="rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="speed-curve">
             <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-              <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+              <FoldArrow />
               微調每個地方的速度
             </summary>
             <div className="space-y-3 pb-3">

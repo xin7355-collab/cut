@@ -106,6 +106,10 @@
     公式改了要和 `tests/fixtures/color-reference.json` 比（Editkin 0.15 濾鏡鏈交給真 ffmpeg 算的色票；加濾鏡後用 `npm run color:reference` 重產）。
   - `apps/web/src/media/placement.ts`（擺法公式：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算，Node 可測，預覽與輸出共用）＋`components/FramePicker.tsx`：
     畫面比例（`set_project_resolution`）與片段位置（`update_clip_transform`），順序照 Editkin 0.15 輸出（等比放進畫布 → 以中心縮放、順時針轉 → 位移）。
+  - 去背、畫面跟著人（0.17.0）：`media/vision.ts`（下載、排隊）＋`visionWorker.ts`（LiteRT 引擎「相容版」：一般版 Safari 載不起來）＋`media/models/`（兩個模型，Apache-2.0，不要從外部網址載）。
+    去背 `cutout.ts`（公式、修邊，Node 可測）＋`cutoutGl.ts`（顯示晶片版，兩邊數字要一致）＋`previewCutout.ts`／`cutoutFrames.ts`（預覽／輸出）；綠幕用 Editkin 的 `chromaKey`
+    （公式在 `project-adapter/src/cutout.ts`，改了要和 `chroma-reference.json` 比，`npm run chroma:reference` 重產）。跟著人：`follow.ts`（鏡頭怎麼走，Node 可測）＋`followScan.ts`＋`followEdit.ts`。
+    LiteRT 的型別用自己的 `litert.d.ts`（它的會把全域的 TypedArray 型別放寬）。E2E 的人是畫出來的（`e2e/person.ts`）：真人照片不進 repo。不用 MediaPipe：會回報使用狀況給 Google。
   - `apps/web/src/media/mastering.ts`（響度量測、拉平、閃避、限幅、淡入淡出的公式，Node 可測）＋`audioChain.ts`（一秒一秒的處理鏈）＋`exportAudio.ts`（先量再輸出）＋`denoise.ts`（RNNoise wasm 人聲降噪）：
     輸出的聲音照 Editkin 0.15（背景音樂靠素材 `role: "background-music"` 判斷）；改了要和 `tests/fixtures/audio-reference.json` 比（`npm run audio:reference` 重產，要 ffmpeg）。
   - 字幕分頁（0.15.0，`components/CaptionsTab.tsx` 四組工具）：逐字變色 `media/captionWords.ts`（拆字、估每個字的時間，Node 可測）＋`voiceMeter.ts`（量人聲找停頓）；

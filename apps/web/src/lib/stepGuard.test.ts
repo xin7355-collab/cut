@@ -171,6 +171,7 @@ describe("被關掉之後給使用者看的話", () => {
     expect(crashMessage([record({ what: "聲音", bytes: 40 * 1024 * 1024 })], false)).toContain("預覽 40 MB 的聲音的時候");
     expect(crashMessage([record({ kind: "silence", bytes: 0 })], false)).toContain("上次分析聲音的時候");
     expect(crashMessage([record({ kind: "silence", bytes: 0 })], false)).toContain("先關掉其他 App 再試一次。");
+    expect(crashMessage([record({ kind: "preview" }), record({ kind: "vision", bytes: 0 })], false)).toContain("看畫面找人");
   });
 
   it("診斷資訊有版本、瀏覽器、每一件的時間與細節，不含檔名", () => {

@@ -1,10 +1,11 @@
 import { CaptionPainter } from "./captionPainter";
 import { GraderPool, type GradeUse } from "./colorGl";
+import { CutoutSupply } from "./cutoutFrames";
 import { fontNotes, fontRequests, loadFonts, withoutFamilies } from "./fonts";
 import { rasterSource } from "./frames";
 import { canvasOf, gradeRaster, releaseCanvas, type Raster } from "./image";
 import type { LinkedMedia } from "./library";
-import { outputSize, segmentIndexAt, type RenderPlan, type VisualSegment } from "./plan";
+import { isCutOut, outputSize, segmentIndexAt, type RenderPlan, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { grabStill } from "./previewStage";
 import { Stage } from "./stage";
@@ -38,15 +39,18 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
   const titles = new TitlePainter(size, plan);
   const { canvas, ctx } = canvasOf(size);
   const rasters: Array<Raster | null> = [];
+  const cutouts: CutoutSupply[] = [];
   const still = async (segment: VisualSegment, at: number, use: GradeUse) => {
     const linked = media.get(segment.assetId);
     const raster = linked ? await grabStill(linked, segment, at, step, size) : null;
     rasters.push(raster);
     if (!raster) return null;
-    // 照片可能是去背的：濾鏡要直接套在它自己的畫布上，透明的地方才留得住。
-    const graded = segment.kind === "image" && segment.grade !== undefined;
+    // 照片可能是去背的圖檔：濾鏡要直接套在它自己的畫布上，透明的地方才留得住。這裡才要去背的，等畫的時候一起做。
+    const graded = segment.kind === "image" && segment.grade !== undefined && !isCutOut(segment);
     if (graded) gradeRaster(raster, segment.grade!, graders.get(use));
-    return rasterSource(raster, graded);
+    const supply = new CutoutSupply(media, size, use);
+    cutouts.push(supply);
+    return supply.dress(segment, rasterSource(raster, graded));
   };
   try {
     const index = segmentIndexAt(plan.video, time);
@@ -79,6 +83,7 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
     throw error;
   } finally {
     rasters.forEach((raster) => releaseCanvas(raster?.canvas ?? null));
+    cutouts.forEach((supply) => supply.release());
     stage.dispose();
     titles.clear();
     graders.dispose();

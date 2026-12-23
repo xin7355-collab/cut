@@ -4,19 +4,21 @@ import { activeCaptions } from "./captions";
 import { gradeKey } from "./color";
 import type { GraderPool } from "./colorGl";
 import { rasterSource } from "./frames";
-import { gradeRaster, rasterizeImage, releaseCanvas, type Raster } from "./image";
+import { gradeRaster, rasterizeImage, releaseCanvas } from "./image";
 import { mediaUrl, type LinkedMedia } from "./library";
 import { guardPlayback } from "./mediaServer";
-import { isStepped, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
+import { isCutOut, isStepped, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
+import { PreviewCutout, zoomStep } from "./previewCutout";
 import { setPlaybackSpeed } from "./previewSounds";
 import { elementSource, PREVIEW_PIXELS, previewPixels } from "./previewStage";
+import { RasterCache } from "./rasterCache";
 import { Stage, stillZoom, type FrameSource, type StageProject } from "./stage";
 import { TitlePainter } from "./titles";
 
 /** 播放時和播放頭差多少秒以上才重新對時間（和背景音樂一樣）：太小會一直跳針。 */
 const DRIFT_SECONDS = 0.25;
-/** 解好的圖片最多留幾張：再多就先放掉最久沒用到的。 */
+/** 解好的圖片最多留幾張。 */
 const MAX_RASTERS = 8;
 
 export interface OverlayFrame {
@@ -54,7 +56,9 @@ type Layer = { segment: VisualSegment; source: FrameSource | "waiting" } | null;
 export class PreviewOverlays {
   /** 第幾層 → 那一層的播放器；圖片那幾層沒有。 */
   private readonly videos = new Map<number, OverlayVideo>();
-  private readonly rasters = new Map<string, { raster: Raster | null; loading: boolean }>();
+  /** 第幾層 → 那一層的去背；沒有去背的層沒有。 */
+  private readonly cutouts = new Map<number, PreviewCutout>();
+  private readonly rasters: RasterCache;
   private stage: Stage | null = null;
   private stageKey = "";
   /** 畫布上現在是哪幾段。 */
@@ -62,7 +66,9 @@ export class PreviewOverlays {
   private disposed = false;
 
   /** host：看不見的 <video> 放在哪個元素裡。onReady：畫面讀好了，停住時請再畫一次。 */
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly host: HTMLElement, private readonly graders: GraderPool, private readonly onReady: () => void) {}
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly host: HTMLElement, private readonly graders: GraderPool, private readonly onReady: () => void) {
+    this.rasters = new RasterCache(onReady, MAX_RASTERS);
+  }
 
   paint(frame: OverlayFrame): void {
     const { tracks, time, box, project } = frame;
@@ -75,13 +81,21 @@ export class PreviewOverlays {
         this.videos.get(level)?.element.pause();
         return null;
       }
-      const source = segment.kind === "image" ? this.picture(segment, linked, level, pixels) : this.movie(segment, linked, level, frame);
+      const picture = segment.kind === "image" ? this.picture(segment, linked, level, pixels) : this.movie(segment, linked, level, frame);
+      const source = picture && picture !== "waiting" && isCutOut(segment)
+        ? this.cutoutOf(level).dress(segment, picture, { media: frame.media, box: pixels, use: `overlay-${level}`, playing: frame.playing })
+        : picture;
       return source && { segment: frame.playing ? segment : settled(segment), source };
     });
     for (const [level, video] of this.videos) {
       if (level < tracks.length) continue;
       release(video);
       this.videos.delete(level);
+    }
+    for (const [level, cutout] of this.cutouts) {
+      if (level < tracks.length) continue;
+      cutout.dispose();
+      this.cutouts.delete(level);
     }
 
     const shown = layers.map((layer) => layer?.segment.clipId ?? "").join("|");
@@ -106,8 +120,9 @@ export class PreviewOverlays {
     this.disposed = true;
     this.videos.forEach(release);
     this.videos.clear();
-    for (const { raster } of this.rasters.values()) releaseCanvas(raster?.canvas ?? null);
-    this.rasters.clear();
+    this.cutouts.forEach((cutout) => cutout.dispose());
+    this.cutouts.clear();
+    this.rasters.dispose();
     this.stage?.dispose();
     this.stage = null;
     releaseCanvas(this.canvas);
@@ -124,43 +139,26 @@ export class PreviewOverlays {
     return this.stage;
   }
 
-  /** 照片、圖片：先縮成用得到的大小再貼，每一格都從原圖縮會很慢。 */
+  private cutoutOf(level: number): PreviewCutout {
+    let cutout = this.cutouts.get(level);
+    if (!cutout) {
+      cutout = new PreviewCutout(this.onReady);
+      this.cutouts.set(level, cutout);
+    }
+    return cutout;
+  }
+
+  /** 照片、圖片：先縮成用得到的大小再貼，每一格都從原圖縮會很慢。濾鏡也先套好；要去背的不行，去背和調色要在畫的時候一起做。 */
   private picture(segment: VisualSegment, linked: LinkedMedia, level: number, box: Size): FrameSource | "waiting" | null {
-    // 放大的倍數一級一級取：拖大小的拉桿時不必每動一點就重解一次原圖。
-    const zoom = 2 ** (Math.ceil(Math.log2(stillZoom(segment)) * 2) / 2);
-    const key = [segment.assetId, box.width, box.height, zoom, segment.grade ? gradeKey(segment.grade) : ""].join("|");
-    const entry = this.rasters.get(key);
-    if (entry) {
-      // 重新放一次 = 排到最後面：滿了先放掉最久沒用到的。
-      this.rasters.delete(key);
-      this.rasters.set(key, entry);
-      if (entry.loading) return "waiting";
-      return entry.raster && rasterSource(entry.raster, true);
-    }
-    const loading: { raster: Raster | null; loading: boolean } = { raster: null, loading: true };
-    this.rasters.set(key, loading);
-    for (const [old, { raster, loading: busy }] of this.rasters) {
-      if (this.rasters.size <= MAX_RASTERS) break;
-      if (busy) continue;
-      releaseCanvas(raster?.canvas ?? null);
-      this.rasters.delete(old);
-    }
-    void rasterizeImage(linked.file, linked.file.name, box, zoom)
-      .then((raster) => {
-        if (this.disposed) {
-          releaseCanvas(raster.canvas);
-          return;
-        }
-        if (segment.grade) gradeRaster(raster, segment.grade, this.graders.get(`overlay-${level}`));
-        loading.raster = raster;
-      })
-      // 圖解不開：預覽就不畫它，輸出時會講清楚是哪一張。
-      .catch(() => undefined)
-      .finally(() => {
-        loading.loading = false;
-        if (!this.disposed) this.onReady();
-      });
-    return "waiting";
+    const zoom = zoomStep(stillZoom(segment));
+    const grade = isCutOut(segment) ? undefined : segment.grade;
+    const key = [segment.assetId, box.width, box.height, zoom, grade ? gradeKey(grade) : ""].join("|");
+    const raster = this.rasters.get(key, async () => {
+      const picture = await rasterizeImage(linked.file, linked.file.name, box, zoom);
+      if (grade && !this.disposed) gradeRaster(picture, grade, this.graders.get(`overlay-${level}`));
+      return picture;
+    });
+    return raster === "waiting" ? "waiting" : raster && rasterSource(raster, grade !== undefined);
   }
 
   private movie(segment: VisualSegment, linked: LinkedMedia, level: number, { time, project, playing }: OverlayFrame): FrameSource | "waiting" | null {

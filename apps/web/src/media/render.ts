@@ -15,6 +15,7 @@ import { Stage } from "./stage";
 import { TitlePainter } from "./titles";
 import { TrackFrames } from "./trackFrames";
 import { needsPrevious } from "./transitions";
+import { onVisionStatus, prepareVision, visionStatus } from "./vision";
 import { measureVoice, voiceOf } from "./voiceMeter";
 import { holdReload } from "../lib/updateGate";
 
@@ -29,7 +30,7 @@ const WINDOW_SECONDS = 1;
  * 不讓使用者在 0% 一直等下去。
  */
 const FONT_TIMEOUT_MS = 20_000;
-const CPU_GRADE_NOTE = "這支手機的瀏覽器不能用顯示晶片套濾鏡，改用 CPU 計算：顏色一樣，只是輸出比較慢。";
+const CPU_GRADE_NOTE = "這支手機的瀏覽器不能用顯示晶片套濾鏡、去背，改用 CPU 計算：結果一樣，只是輸出比較慢。";
 
 /** 依照輸出規劃，在手機上把影片逐格畫出來、混好聲音，編碼成 MP4。 */
 export async function renderVideo(options: RenderOptions): Promise<RenderResult> {
@@ -78,6 +79,21 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       plan = withoutFamilies(plan, report.failed);
       notes.push(...fontNotes(report));
       // 字型好了就換回「輸出中 0%」：第一秒的畫面做完才會再更新進度，不要讓「下載字型中」多掛一兩秒。
+      options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
+    }
+
+    if ([...plan.video, ...plan.overlays.flat()].some((segment) => segment.person)) {
+      const report = () => {
+        const status = visionStatus("segment");
+        if (status.state === "loading") options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0, stage: "cutout", fraction: status.fraction });
+      };
+      const stopReports = onVisionStatus(report);
+      try {
+        await prepareVision("segment");
+      } finally {
+        stopReports();
+      }
+      signal.throwIfAborted();
       options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
     }
 

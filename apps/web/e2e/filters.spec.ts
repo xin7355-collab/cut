@@ -174,7 +174,7 @@ test("濾鏡：不能用顯示晶片時改用 CPU 計算，顏色一樣，輸出
   await expectPreviewGraded(page, mono);
 
   await exportVideo(page, "720p");
-  await expect(page.getByText("改用 CPU 計算：顏色一樣，只是輸出比較慢")).toBeVisible();
+  await expect(page.getByText("改用 CPU 計算：結果一樣，只是輸出比較慢")).toBeVisible();
   const { file, width, height } = await exportedFile(page);
   const original = areaColor(file, 3, centerOf(width, height));
   const graded = areaColor(file, 1, centerOf(width, height));

@@ -40,7 +40,7 @@ export async function selectClip(page: Page, index: number) {
 }
 
 /** 片段面板一次只看一組工具：切到「轉場」「濾鏡」…（換選別的片段時會留在同一組）。 */
-export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" | "濾鏡" | "畫面") {
+export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" | "濾鏡" | "畫面" | "去背") {
   const tab = page.getByRole("tablist", { name: "片段工具" }).getByRole("tab", { name, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");

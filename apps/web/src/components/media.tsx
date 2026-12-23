@@ -3,7 +3,7 @@ import type { ProjectView } from "@cut/project-adapter";
 import { linkMedia, matchMedia, useMedia, type LinkedMedia } from "../media/library";
 import { saveMediaCopies, useCopyStatus, useCopyUsage } from "../media/mediaCopies";
 import type { CopyPartial, CopyStatus } from "../media/mediaStore";
-import { visualSegments } from "../media/plan";
+import { behindPhotoOf, cutoutOf, visualSegments } from "../media/plan";
 import { formatBytes } from "../lib/format";
 import { clearPick, emptyPickMessage, markPick, sessionStore } from "../lib/pickGuard";
 import { toast } from "../lib/toast";
@@ -131,12 +131,12 @@ export function FilePickButton({ accept, multiple = true, disabled, onFiles, chi
   );
 }
 
-/** 專案裡實際用到、要使用者選檔的素材（片段有用到的影片、聲音、照片），連結時只配這些；內建的聲音會自己下載。 */
+/** 專案裡實際用到、要使用者選檔的素材（片段的影片、聲音、照片，去背後放在後面的照片），連結時只配這些；內建的聲音會自己下載。 */
 export function usedAssetIds(view: ProjectView): Set<string> {
   const ids = new Set<string>();
-  for (const track of view.tracks) {
-    for (const clip of track.clips) {
-      const asset = view.assetById.get(clip.assetId);
+  for (const clip of view.tracks.flatMap((track) => track.clips)) {
+    for (const id of [clip.assetId, behindPhotoOf(cutoutOf(clip))]) {
+      const asset = id === null ? undefined : view.assetById.get(id);
       if (asset && (asset.kind === "video" || asset.kind === "audio" || asset.kind === "image") && !asset.isComposition && !asset.bundled) ids.add(asset.id);
     }
   }
@@ -152,7 +152,7 @@ export interface MediaSummary {
 }
 
 export function mediaSummary(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>): MediaSummary {
-  const needed = new Set(visualSegments(view).map((segment) => segment.assetId));
+  const needed = new Set(visualSegments(view).flatMap((segment) => [segment.assetId, ...(behindPhotoOf(segment) === null ? [] : [behindPhotoOf(segment)!])]));
   const missing = [...needed].filter((id) => !media.has(id));
   const kinds = new Set([...needed].map((id) => view.assetById.get(id)?.kind));
   const unit = kinds.has("image") ? (kinds.has("video") ? "個影片或照片" : "張照片") : "支影片";

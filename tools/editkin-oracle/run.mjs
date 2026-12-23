@@ -80,12 +80,13 @@ if (installed !== zodVersion) {
   retry("npm install zod", () => execFileSync("npm", ["install", "--prefix", oracleRoot, "--no-save", "--no-package-lock", "--ignore-scripts", "--no-audit", "--no-fund", `zod@${zodVersion}`], { stdio: "inherit" }));
 }
 
-// --color-reference：改跑濾鏡的標準答案產生器（要有 ffmpeg），結果寫進 tests/fixtures/color-reference.json。
-const colorReference = process.argv.includes("--color-reference");
-// 色票是拿 0.15 的濾鏡鏈算的標準答案（tests/fixtures/color-reference.json 綁定 0.15），換版本產生會默默改掉基準。
-if (colorReference && snapshotName !== "0.15") throw new Error("--color-reference 只能用 0.15 產生（色票綁定 0.15 的濾鏡公式）");
-const script = colorReference ? "colorReference.ts" : "compare.ts";
-const args = process.argv.slice(2).filter((arg) => arg !== "--color-reference" && !arg.startsWith("--snapshot="));
+// 改跑標準答案產生器（要有 ffmpeg），結果寫進 tests/fixtures：濾鏡是 color-reference.json、綠幕去背是 chroma-reference.json。
+const REFERENCES = { "--color-reference": "colorReference.ts", "--chroma-reference": "chromaReference.ts" };
+const reference = Object.keys(REFERENCES).find((option) => process.argv.includes(option));
+// 色票是拿 0.15 的濾鏡鏈算的標準答案，換版本產生會默默改掉基準。
+if (reference && snapshotName !== "0.15") throw new Error(`${reference} 只能用 0.15 產生（色票綁定 0.15 的公式）`);
+const script = reference ? REFERENCES[reference] : "compare.ts";
+const args = process.argv.slice(2).filter((arg) => arg !== reference && !arg.startsWith("--snapshot="));
 const result = spawnSync(process.execPath, ["--import", "tsx", join(root, "tools", "editkin-oracle", script), ...args], {
   cwd: root,
   stdio: "inherit",

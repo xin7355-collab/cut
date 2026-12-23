@@ -1,10 +1,10 @@
 import type { ColorPatch, EditCommand } from "@cut/editor-core";
 import type { ClipView, ProjectView } from "@cut/project-adapter";
 import { decode709 } from "./color";
-import { releaseCanvas } from "./image";
 import type { LinkedMedia } from "./library";
 import { segmentOf, sourceTimeAt, visualSegments, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
+import { sampleMedia } from "./samples";
 
 /**
  * 自動亮度與色彩：看幾格縮小的畫面，太暗、太亮的拉回來，整體偏黃、偏藍的調回中性。
@@ -108,38 +108,18 @@ export function autoColorOn(clip: ClipView): AutoColor | null {
 const SAMPLE_BOX: Size = { width: 96, height: 96 };
 const SAMPLES = 5;
 
-/** 從這幾段（同一個素材）平均取幾格縮小的畫面。 */
-async function samplePictures(linked: LinkedMedia, segments: readonly VisualSegment[]): Promise<Uint8ClampedArray[]> {
-  const pictures: Uint8ClampedArray[] = [];
-  const read = (canvas: HTMLCanvasElement) => {
-    pictures.push(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data);
-    releaseCanvas(canvas);
-  };
-  if (linked.info.kind === "image") {
-    const { rasterizeImage } = await import("./image");
-    read((await rasterizeImage(linked.file, linked.file.name, SAMPLE_BOX)).canvas);
-    return pictures;
-  }
-  const [{ openAsset }, { rasterizeFrame }] = await Promise.all([import("./decode"), import("./frames")]);
-  const asset = await openAsset(linked);
-  try {
-    if (!asset.videoSink) return pictures;
-    const length = segments.reduce((sum, segment) => sum + segment.end - segment.start, 0);
-    for (let index = 0; index < SAMPLES; index += 1) {
-      // 每一份的正中間：開頭、結尾常常是晃動或還沒對好焦的畫面。
-      let at = ((index + 0.5) / SAMPLES) * length;
-      const segment = segments.find((item) => {
-        if (at < item.end - item.start) return true;
-        at -= item.end - item.start;
-        return false;
-      }) ?? segments.at(-1)!;
-      const raster = await rasterizeFrame(asset.videoSink, asset.startTime + sourceTimeAt(segment, segment.start + at), SAMPLE_BOX);
-      if (raster) read(raster.canvas);
-    }
-    return pictures;
-  } finally {
-    asset.input.dispose();
-  }
+/** 要看這幾段（同一個素材）的哪幾個時間點：每一份的正中間，開頭、結尾常常是晃動或還沒對好焦的畫面。 */
+function sampleTimes(segments: readonly VisualSegment[]): number[] {
+  const length = segments.reduce((sum, segment) => sum + segment.end - segment.start, 0);
+  return Array.from({ length: SAMPLES }, (_, index) => {
+    let at = ((index + 0.5) / SAMPLES) * length;
+    const segment = segments.find((item) => {
+      if (at < item.end - item.start) return true;
+      at -= item.end - item.start;
+      return false;
+    }) ?? segments.at(-1)!;
+    return sourceTimeAt(segment, segment.start + at);
+  });
 }
 
 export interface AutoColorPlan {
@@ -168,7 +148,8 @@ export async function planAutoColor(view: ProjectView, clips: readonly ClipView[
       continue;
     }
     const segments = group.map((clip): VisualSegment => known.get(clip.id) ?? { ...segmentOf(clip), kind: linked.info.kind === "image" ? "image" : "video" });
-    const value = autoColorOf(await samplePictures(linked, segments));
+    const samples = await sampleMedia(linked, sampleTimes(segments), SAMPLE_BOX);
+    const value = autoColorOf(samples.map(({ pixels }) => pixels));
     if (!value) {
       plan.dark += group.length;
       continue;

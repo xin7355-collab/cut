@@ -1,4 +1,4 @@
-import type { Backdrop, CaptionLook, CaptionStyleView, ClipShape, JsonObject, Karaoke, SlowZoom, SpeedPoint, TimedSound } from "@cut/project-adapter";
+import type { Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, FollowPath, JsonObject, Karaoke, SlowZoom, SpeedPoint, TimedSound } from "@cut/project-adapter";
 
 export interface CaptionInput {
   id?: string;
@@ -64,6 +64,12 @@ export interface ClipOwnPatch {
   loop?: string | null;
   /** 旁白：這段播的時候，影片本身的聲音剩幾倍（0～1，0 = 關掉）；null = 照原樣。 */
   duck?: number | null;
+  /** 只留人（AI 去背）。 */
+  cutout?: "person" | null;
+  /** 去背之後，後面放什麼（null = 不放）。 */
+  behind?: Behind | null;
+  /** 畫面跟著人走。 */
+  follow?: { path: FollowPath } | null;
 }
 
 /** 掌鏡自己的專案設定（存在專案的 cut）；null = 拿掉，沒寫 = 不動。 */
@@ -151,6 +157,8 @@ export type EditCommand =
   | { type: "set_clip_creative"; clipId: string; patch: CreativePatch }
   | { type: "set_clip_color"; clipId: string; patch: ColorPatch }
   | { type: "update_clip_transform"; clipId: string; patch: TransformPatch }
+  /** 綠幕、藍幕去背：整組換掉（project-adapter 的 chromaKeyJson 產生）；不給 settings = 拿掉。 */
+  | { type: "set_clip_chroma_key"; clipId: string; settings?: JsonObject }
   | { type: "set_project_resolution"; width: number; height: number }
   | { type: "add_track"; track: TrackInput }
   | { type: "add_motion_graphic"; graphic: GraphicInput }
@@ -194,6 +202,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   set_clip_creative: "轉場",
   set_clip_color: "調色",
   update_clip_transform: "位置與大小",
+  set_clip_chroma_key: "綠幕去背",
   set_project_resolution: "畫面比例",
   add_track: "加一層",
   add_motion_graphic: "加字卡",

@@ -1,7 +1,8 @@
 import { captionOwnProblem } from "./captionLook";
+import { behindProblem, chromaKeyConflict, chromaKeyProblem } from "./cutout";
 import { graphicProblem } from "./graphics";
 import { asObjects, isFiniteNumber, isObject, type JsonObject } from "./json";
-import { clipOwnProblem, projectOwnProblem } from "./own";
+import { behindOf, clipOwnProblem, projectOwnProblem } from "./own";
 import { timingOf, timingProblem } from "./timing";
 
 const EPSILON = 1e-6;
@@ -72,6 +73,12 @@ export function validateEditable(doc: JsonObject): Issue[] {
       if (badTiming) error(`clip-time|${clipId}`, `片段 ${clipId}：${badTiming}`);
       const badOwn = clipOwnProblem(clip);
       if (badOwn) error(`clip-own|${clipId}`, `片段 ${clipId}：${badOwn}`);
+      const badBehind = behindProblem(doc, behindOf(clip));
+      if (badBehind) error(`clip-behind|${clipId}`, `片段 ${clipId}：${badBehind}`);
+      if (clip.chromaKey !== undefined) {
+        const badKey = chromaKeyProblem(clip.chromaKey) ?? (isObject(clip.chromaKey) && clip.chromaKey.enabled === true ? chromaKeyConflict(doc, clip) : null);
+        if (badKey) error(`clip-chroma|${clipId}`, `片段 ${clipId}：${badKey}`);
+      }
       const previous = ordered[index - 1];
       const next = ordered[index + 1];
       if (previous && numberOr(previous.timelineStart, 0) + numberOr(previous.duration, 0) > start + EPSILON) {

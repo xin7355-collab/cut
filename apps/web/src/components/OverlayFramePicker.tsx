@@ -4,8 +4,9 @@ import type { SessionController } from "../state/useSession";
 import { useMedia } from "../media/library";
 import { anchorClipPatch, releaseWholeCommands, reshapeClipPatch, resizeClipPatch, scaleForShare, shareOf } from "../media/addOverlay";
 import { ANCHORS, anchorOf, clipBox } from "../media/overlayPlace";
-import { framable, offsetText, sourceSizeOf } from "./FramePicker";
-import { CheckField, Choice, RangeSlider } from "./ui";
+import { framable, sourceSizeOf } from "../media/plan";
+import { offsetText } from "./FramePicker";
+import { CheckField, Choice, FoldArrow, RangeSlider } from "./ui";
 
 /** 淡入淡出用 Editkin 的「淡化」轉場，電腦版打開也看得到。 */
 const FADE = { presetId: "luma_fade", duration: 0.35 };
@@ -83,9 +84,9 @@ export function OverlayFramePicker({ controller, view, clip, playhead }: { contr
           {!clip.whole && !alone ? <p className="text-xs text-slate-400">同一條軌道上還有別的圖片，不能整支都顯示：先把別的刪掉，或重新加一張。</p> : null}
         </>
       ) : null}
-      <details className="group rounded-xl bg-slate-800/50 px-3 text-sm">
+      <details className="rounded-xl bg-slate-800/50 px-3 text-sm">
         <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-          <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+          <FoldArrow />
           微調（位置、旋轉、透明度）
         </summary>
         <div className="space-y-3 pb-3">

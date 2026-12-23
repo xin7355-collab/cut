@@ -1,7 +1,8 @@
+import { DEFAULT_KEYS } from "@cut/project-adapter";
 import { describe, expect, it } from "vitest";
 import type { VisualSegment } from "./plan";
-import { placementOf } from "./placement";
-import { needsStage, segmentEffectAt, stillZoom, visibleBounds } from "./stage";
+import { fillScale, placementOf } from "./placement";
+import { framingAt, needsStage, segmentEffectAt, stillZoom, visibleBounds } from "./stage";
 import { containRect, NO_EFFECT, type TransitionKind } from "./transitions";
 
 const segment = (into: TransitionKind | null, out: TransitionKind | null = null): VisualSegment => ({
@@ -33,6 +34,35 @@ describe("換背景、慢慢推近", () => {
     expect(segmentEffectAt(segment(null), 1).scale).toBe(1);
     expect(stillZoom({ ...moving, transform: { x: 0, y: 0, scale: 2, rotation: 0, opacity: 1 } })).toBeCloseTo(2.88, 6);
     expect(stillZoom(segment(null))).toBe(1);
+  });
+});
+
+describe("去背、畫面跟著人", () => {
+  const PROJECT = { width: 1080, height: 1920, fps: 30 };
+  const WIDE = { width: 1920, height: 1080 };
+
+  it("去背要用畫布畫；只是跟著人走，用 CSS 就好", () => {
+    expect(needsStage([segment(null), { ...segment(null), person: true }], null)).toBe(true);
+    expect(needsStage([{ ...segment(null), chroma: DEFAULT_KEYS.green }], null)).toBe(true);
+    expect(needsStage([{ ...segment(null), follow: [[0, 0.3, 0.5]] }], null)).toBe(false);
+  });
+
+  it("路徑記的是素材的時間：變速、倒轉、裁掉前面都對得到同一個畫面", () => {
+    const transform = { x: 0, y: 0, scale: fillScale(WIDE, PROJECT)!, rotation: 0, opacity: 1 };
+    const walking: VisualSegment = { ...segment(null), transform, follow: [[10, 0.3, 0.5], [14, 0.7, 0.5]], sourceStart: 10 };
+    const x = (one: VisualSegment, time: number) => Math.round(framingAt(one, WIDE, PROJECT, time, 1)!.x);
+    // 人在 0.4 的地方：畫面往右移 0.1 個畫面寬。
+    const wide = 1080 * transform.scale;
+    expect([x(walking, 0), x(walking, 1), x(walking, 2)]).toEqual([0.2, 0.1, 0].map((share) => Math.round(share * wide)));
+    const fast: VisualSegment = { ...walking, timing: { source: 4, rate: 2, curve: null, reverse: false, sound: "keep" } };
+    expect([x(fast, 0), x(fast, 1), x(fast, 2)]).toEqual([0.2, 0, -0.2].map((share) => Math.round(share * wide)));
+    expect(x({ ...fast, timing: { ...fast.timing!, reverse: true } }, 0)).toBeLessThan(-0.19 * wide);
+  });
+
+  it("沒開跟著人、還不知道畫面多大：照使用者擺的", () => {
+    const transform = { x: 12, y: 0, scale: 2, rotation: 0, opacity: 1 };
+    expect(framingAt({ ...segment(null), transform }, WIDE, PROJECT, 1, 1)).toBe(transform);
+    expect(framingAt({ ...segment(null), transform, follow: [[0, 0.3, 0.5]] }, null, PROJECT, 1, 1)).toBe(transform);
   });
 });
 

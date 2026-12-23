@@ -22,8 +22,9 @@ function formatBytes(bytes: number): string {
   return bytes >= 1024 * 1024 * 1024 ? `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** 開始寫檔之前要先把聲音聽過一遍的工作：進度條和「輸出進度」分開，那條代表真的開始編碼了。 */
-const LISTENING = {
+/** 開始寫檔之前的準備：進度條和「輸出進度」分開，那條代表真的開始編碼了。 */
+const PREPARING = {
+  cutout: { title: "下載去背程式中", bar: "下載去背程式的進度", note: "只有第一次要下載" },
   captions: { title: "對每個字的時間中", bar: "對字幕時間的進度", note: "逐字變色要先聽過字幕那幾段" },
   loudness: { title: "分析音量中", bar: "分析音量進度", note: "拉平音量要先聽過整支" },
 } as const;
@@ -35,7 +36,7 @@ type OutputKind = "video" | "audio";
 
 function remaining(status: Extract<Status, { kind: "rendering" }>): string {
   if (status.stage === "fonts") return "下載字型中…";
-  if (status.stage) return LISTENING[status.stage].note;
+  if (status.stage) return PREPARING[status.stage].note;
   if (status.done < 1 || status.elapsedMs < 2000) return "估算剩餘時間中…";
   const seconds = Math.ceil(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
   return seconds >= 60 ? `約剩 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `約剩 ${seconds} 秒`;
@@ -114,7 +115,7 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
           reached = progress.stage === "fonts"
             ? "載入字型"
             : progress.stage
-              ? `${LISTENING[progress.stage].title} ${Math.round((progress.fraction ?? 0) * 100)}%`
+              ? `${PREPARING[progress.stage].title} ${Math.round((progress.fraction ?? 0) * 100)}%`
               : `第 ${progress.frame}／${progress.frameCount} 格`;
           setStatus({
             kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs, stage: progress.stage, fraction: progress.fraction,
@@ -173,13 +174,13 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
 
       {status.kind === "rendering" ? (
         <div className="space-y-2 rounded-xl bg-slate-800/60 p-3" data-testid="render-progress">
-          {status.stage === "captions" || status.stage === "loudness" ? (
+          {status.stage && status.stage !== "fonts" ? (
             <>
               <div className="flex justify-between text-sm">
-                <p ref={announce} tabIndex={-1}>{LISTENING[status.stage].title} {Math.floor((status.fraction ?? 0) * 100)}%</p>
+                <p ref={announce} tabIndex={-1}>{PREPARING[status.stage].title} {Math.floor((status.fraction ?? 0) * 100)}%</p>
                 <span className="text-slate-400">{remaining(status)}</span>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={LISTENING[status.stage].bar} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((status.fraction ?? 0) * 100)}>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={PREPARING[status.stage].bar} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((status.fraction ?? 0) * 100)}>
                 <div className="h-full bg-sky-400 transition-[width]" style={{ width: `${(status.fraction ?? 0) * 100}%` }} />
               </div>
             </>

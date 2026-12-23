@@ -141,6 +141,16 @@ registerRoute(
   }),
   "GET",
 );
+// 去背、找人（在手機上跑的 AI）：背景執行緒、引擎（約 11 MB）、兩個模型（0.25 與 4.6 MB），用到才下載。
+// 檔名帶內容雜湊；每個版本 4 個檔，留最近兩版。
+registerRoute(
+  /\/assets\/(?:visionWorker-[^/]+\.js|litert_wasm_[^/]+\.wasm|[^/]+\.tflite)$/,
+  new CacheFirst({
+    cacheName: "vision",
+    plugins: [new ExpirationPlugin({ maxEntries: 8, purgeOnQuotaError: true }), new CacheableResponsePlugin({ statuses: [200] })],
+  }),
+  "GET",
+);
 // 字幕字型切成上百片、全部約 16 MB，不能預先全部快取；用到哪片才下載，下載過就留在手機上，
 // 沒網路時同樣的字照樣能預覽、輸出。四組字型（黑體／明體 × 一般／粗體）各 108 片；
 // 超過就先刪最久沒用的，空間不夠時整個快取可以被清掉。

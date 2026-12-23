@@ -2,13 +2,12 @@
 // 照它輸出影片時的順序（render/ffmpegComposite.ts compositorVideoFilters）組出調色濾鏡鏈，交給真的 ffmpeg 算一張色票，
 // 存成 tests/fixtures/color-reference.json。單元測試（apps/web/src/media/color.test.ts）拿手機的公式和它比，離線也能跑。
 // 只存 ffmpeg 算出來的顏色數字，不含 Editkin 的程式碼。
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { NEUTRAL_COLOR, type ColorPatch, type ColorValues } from "@cut/editor-core";
 import { FILTER_PRESETS } from "../../apps/web/src/media/color";
+import { ffmpegVersion, LEVELS, SIZE, withGrid } from "./referenceGrid";
 
 const editkinDir = process.env.ORACLE_EDITKIN_DIR;
 if (!editkinDir) throw new Error("請用 `npm run color:reference` 執行（它會先準備好 Editkin 原始碼）");
@@ -28,14 +27,6 @@ const { compositorSourceColorPlan } = await load<{
   compositorSourceColorPlan: (asset: unknown, width: number, height: number, rgba: string, grayMaximum: number, management: unknown, colorRoot: string | undefined, exposure: number, color: ColorValues) => { filters: string[]; exposureConsumed: boolean };
 }>("src/render/sourceColorFilters.ts");
 const { DEFAULT_COLOR_MANAGEMENT } = await load<{ DEFAULT_COLOR_MANAGEMENT: unknown }>("src/domain/types.ts");
-
-/** 色票：每個通道 9 階，共 729 色，每色 4×4 格（避免任何色度縮減把相鄰顏色混在一起），排成 27×27。 */
-const LEVELS = [0, 32, 64, 96, 128, 159, 191, 223, 255];
-const BLOCK = 4;
-const SIDE = 27;
-const SIZE = SIDE * BLOCK;
-const colors: [number, number, number][] = [];
-for (const red of LEVELS) for (const green of LEVELS) for (const blue of LEVELS) colors.push([red, green, blue]);
 
 /** 一般 SDR 影片（Rec.709 標記）：白平衡的線性路徑要有明確的 Rec.709 標記才肯算。 */
 const ASSET = { id: "reference", name: "reference.mp4", kind: "video", uri: "reference.mp4", duration: 1, width: SIZE, height: SIZE, color: { transfer: "bt709", primaries: "bt709", matrix: "bt709", range: "tv" } };
@@ -67,45 +58,22 @@ const GRADES: { name: string; color: ColorPatch }[] = [
   { name: "亮度 0.02（ffmpeg 以 float 存參數）", color: { brightness: 0.02 } },
 ];
 
-const work = mkdtempSync(join(tmpdir(), "cut-color-"));
-try {
-  const grid = new Uint8Array(SIZE * SIZE * 4);
-  colors.forEach(([red, green, blue], index) => {
-    const top = Math.floor(index / SIDE) * BLOCK;
-    const left = (index % SIDE) * BLOCK;
-    for (let y = top; y < top + BLOCK; y += 1) {
-      for (let x = left; x < left + BLOCK; x += 1) grid.set([red, green, blue, 255], (y * SIZE + x) * 4);
-    }
-  });
-  const input = join(work, "grid.rgba");
-  writeFileSync(input, grid);
-  const version = execFileSync("ffmpeg", ["-hide_banner", "-version"], { encoding: "utf8" }).split("\n")[0]!.replace(/ Copyright.*$/, "");
-
+withGrid((apply) => {
   const grades = GRADES.map(({ name, color }) => {
-    const full: ColorValues = { ...NEUTRAL_COLOR, ...color };
-    const filters = chain(full);
-    const output = execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${SIZE}x${SIZE}`, "-i", input, "-vf", filters, "-f", "rawvideo", "-pix_fmt", "rgba", "-"], { maxBuffer: 64 * 1024 * 1024 });
-    // 取每一格中間的點（不在格子邊上）。
-    const rgb = Buffer.alloc(colors.length * 3);
-    colors.forEach((_, index) => {
-      const at = ((Math.floor(index / SIDE) * BLOCK + 1) * SIZE + (index % SIDE) * BLOCK + 1) * 4;
-      rgb.set(output.subarray(at, at + 3), index * 3);
-    });
+    const filters = chain({ ...NEUTRAL_COLOR, ...color });
+    const rgba = apply(filters);
     console.log(`${name}：${filters.length} 字元的濾鏡鏈`);
     // 只存顏色數字：濾鏡字串是 Editkin 程式產生的，不放進本 repo。
-    return { name, color, rgb: rgb.toString("base64") };
+    return { name, color, rgb: Buffer.from(rgba.filter((_, index) => index % 4 !== 3)).toString("base64") };
   });
-
   const target = join(process.cwd(), "tests", "fixtures", "color-reference.json");
   const fixture = {
     note: "由 npm run color:reference 產生：Editkin 0.15 輸出用的調色濾鏡鏈交給 ffmpeg 算的色票（rgb 是 levels³ 個顏色的 RGB，紅色變化最慢）。不要手改。",
     editkinCommit: commit,
-    ffmpeg: version,
+    ffmpeg: ffmpegVersion(),
     levels: LEVELS,
     grades,
   };
   writeFileSync(target, `${JSON.stringify(fixture, null, 2)}\n`);
   console.log(`寫好 ${target}（${grades.length} 組，${(readFileSync(target).length / 1024).toFixed(0)} KB）`);
-} finally {
-  rmSync(work, { recursive: true, force: true });
-}
+});

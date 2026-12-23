@@ -20,6 +20,7 @@ import { BeatCut } from "./BeatCut";
 import { ClipOrder } from "./ClipOrder";
 import { ClipPanel, placeOfClip, type ClipTool } from "./ClipPanel";
 import { CoverPhoto } from "./CoverPhoto";
+import { FollowAll } from "./FollowPeople";
 import { CanvasPicker } from "./FramePicker";
 import { MyStyles } from "./MyStyles";
 import { OverlayTools } from "./OverlayTools";
@@ -247,6 +248,7 @@ export function TimelineTab(props: TimelineProps) {
         </div>
         <div className="space-y-2" hidden={group !== "whole"}>
           {hasClips ? <CanvasPicker controller={controller} view={view} /> : null}
+          {hasClips && linkedAny ? <FollowAll controller={controller} view={view} /> : null}
           {hasClips ? <SlowZoomAll controller={controller} view={view} /> : null}
           <MyStyles controller={controller} view={view} />
           {linkedAny ? <CoverPhoto sessionKey={session.key} view={view} doc={session.history.present} playhead={aligned} /> : null}

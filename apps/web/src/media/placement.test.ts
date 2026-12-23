@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  coverScale, cssPlacementOf, fillScale, fitMatches, fitModeOf, fitScale, framingPatch, isNeutralTransform, normalizeDegrees, overallFitMode, placementOf, reframe,
-  type FramedClip, type Placement,
+  coverScale, cssPlacementOf, fillScale, fitMatches, fitModeOf, fitScale, followed, framingPatch, hasRoom, inverseOf, isNeutralTransform, normalizeDegrees, overallFitMode,
+  pictureMapping, placementOf, reframe, type FramedClip, type Placement,
 } from "./placement";
 import { NO_EFFECT } from "./transitions";
 
@@ -149,6 +149,91 @@ describe("填滿畫面／完整顯示的倍數", () => {
 
   it("角度換到 (−180, 180]", () => {
     expect([0, 90, 180, 270, 360, -90, -180, 450].map(normalizeDegrees)).toEqual([0, 90, 180, -90, 0, -90, 180, 90]);
+  });
+});
+
+describe("畫面跟著人", () => {
+  const LANDSCAPE = { width: 1920, height: 1080 };
+  const FULL = { x: 0, y: 0, width: PORTRAIT.width, height: PORTRAIT.height };
+  /** 原本畫面裡的一點（0～1）在輸出畫布的哪裡。 */
+  const land = (placement: Placement, x: number, y: number) => {
+    const wide = PORTRAIT.width;
+    const tall = (wide * 1080) / 1920;
+    return apply(placement, x * wide, (PORTRAIT.height - tall) / 2 + y * tall);
+  };
+  /** 畫布四個角都落在畫面裡 = 沒有黑邊。 */
+  const covered = (placement: Placement) => {
+    const { a, b, c, d, e, f } = placement;
+    const area = a * d - b * c;
+    const tall = (PORTRAIT.width * 1080) / 1920;
+    return [[0, 0], [FULL.width, 0], [0, FULL.height], [FULL.width, FULL.height]].every(([px, py]) => {
+      const x = (d * (px! - e) - c * (py! - f)) / area;
+      const y = (a * (py! - f) - b * (px! - e)) / area;
+      return x >= -0.5 && x <= FULL.width + 0.5 && y >= (FULL.height - tall) / 2 - 0.5 && y <= (FULL.height + tall) / 2 + 0.5;
+    });
+  };
+  const fill = (rotation: number) => ({ ...neutral, rotation, scale: fillScale(LANDSCAPE, PORTRAIT, rotation)! });
+
+  it("橫的填滿直的：人移到正中間；人靠邊時移到沒有黑邊為止；上下本來就剛好，不動", () => {
+    for (const x of [0.5, 0.35, 0.7]) {
+      const place = followed(fill(0), { x, y: 0.2 }, LANDSCAPE, PORTRAIT);
+      expect(land(placementOf(NO_EFFECT, place, PORTRAIT, PORTRAIT)!, x, 0.5)[0]).toBeCloseTo(540, 3);
+      expect(Math.abs(place.y)).toBeLessThan(0.2);
+    }
+    for (const x of [0, 0.05, 1]) {
+      const placement = placementOf(NO_EFFECT, followed(fill(0), { x, y: 0.5 }, LANDSCAPE, PORTRAIT), PORTRAIT, PORTRAIT)!;
+      expect(covered(placement)).toBe(true);
+      // 已經移到底了：邊剛好貼著畫布。
+      expect(land(placement, x < 0.5 ? 0 : 1, 0.5)[0]).toBeCloseTo(x < 0.5 ? 0 : 1080, 0);
+    }
+  });
+
+  it("轉過的畫面、慢慢推近時一樣對得準、不露黑邊", () => {
+    for (const rotation of [90, -90, 180, 12, -30]) {
+      for (const point of [{ x: 0.5, y: 0.5 }, { x: 0.3, y: 0.6 }, { x: 0, y: 1 }, { x: 0.9, y: 0.1 }]) {
+        for (const zoom of [1, 1.2]) {
+          const placement = placementOf({ ...NO_EFFECT, scale: zoom }, followed(fill(rotation), point, LANDSCAPE, PORTRAIT, zoom), PORTRAIT, PORTRAIT)!;
+          expect(covered(placement), `${rotation} 度、${JSON.stringify(point)}、${zoom} 倍`).toBe(true);
+        }
+      }
+    }
+    const center = placementOf({ ...NO_EFFECT, scale: 1.5 }, followed(fill(0), { x: 0.4, y: 0.45 }, LANDSCAPE, PORTRAIT, 1.5), PORTRAIT, PORTRAIT)!;
+    close(land(center, 0.4, 0.45), [540, 960]);
+  });
+
+  it("完整顯示（有黑邊）的方向不移；使用者自己移的位置照樣加上去", () => {
+    expect(followed(neutral, { x: 0.1, y: 0.9 }, LANDSCAPE, PORTRAIT)).toEqual(neutral);
+    expect(followed(undefined, { x: 0.1, y: 0.9 }, LANDSCAPE, PORTRAIT)).toEqual(neutral);
+    const moved = followed({ ...fill(0), x: 100 }, { x: 0.5, y: 0.5 }, LANDSCAPE, PORTRAIT);
+    expect(moved.x).toBeCloseTo(100, 6);
+  });
+
+  it("有沒有被裁掉的部分：填滿的橫片放直式才有；比例一樣、完整顯示都沒有；放大、轉過的照實際算", () => {
+    const room = (scale: number, rotation: number, source = LANDSCAPE) => hasRoom({ scale, rotation }, source, PORTRAIT);
+    expect([room(fill(0).scale, 0), room(1, 0), room(1, 0, PORTRAIT), room(1.3, 0, PORTRAIT), room(1.01, 0, PORTRAIT)]).toEqual([true, false, false, true, false]);
+    // 橫的轉 90 度剛好放滿直式：沒有東西被裁掉。
+    expect([room(fill(90).scale, 90), room(fill(90).scale * 1.2, 90)]).toEqual([false, true]);
+  });
+});
+
+describe("從畫布換回畫面（去背的遮罩要對準）", () => {
+  it("反矩陣：擺過去再換回來是同一點；縮成一個點時沒有", () => {
+    const at = placementOf({ ...NO_EFFECT, scale: 1.2 }, { x: 130, y: -70, scale: 1.7, rotation: 33, opacity: 1 }, PORTRAIT, PORTRAIT)!;
+    const back = inverseOf(at)!;
+    for (const [x, y] of [[0, 0], [300, 1200], [1080, 1920]] as const) close(apply({ ...back, alpha: 1 }, ...apply(at, x, y)), [x, y]);
+    expect(inverseOf({ a: 0, b: 0, c: 0, d: 0, e: 5, f: 5 })).toBeNull();
+  });
+
+  it("看得到的那一塊的 0～1，換成畫面內容的 0～1", () => {
+    const content = { x: 0, y: 656.25, width: 1080, height: 607.5 };
+    // 橫的填滿直的：左右各被裁掉三分之一多，看得到的是中間那一條，上下剛好。
+    const at = placementOf(NO_EFFECT, { ...neutral, scale: 1920 / 607.5 }, PORTRAIT, PORTRAIT)!;
+    const mapping = pictureMapping(at, content, { x: 0, y: 0, ...PORTRAIT });
+    const land = (x: number, y: number) => apply({ ...mapping, alpha: 1 }, x, y);
+    const shown = 607.5 / 1920;
+    close(land(0, 0), [(1 - shown) / 2, 0]);
+    close(land(1, 1), [(1 + shown) / 2, 1]);
+    close(land(0.5, 0.5), [0.5, 0.5]);
   });
 });
 

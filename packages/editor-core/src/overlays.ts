@@ -1,5 +1,5 @@
 import {
-  alignTime, asObjects, clipOwnProblem, externalReferences, graphicProblem, GRAPHIC_SCHEMA, isFiniteNumber, isObject, isWhole, OWN_KEY, projectOwnProblem,
+  alignTime, asObjects, behindOf, behindProblem, clipOwnProblem, externalReferences, graphicProblem, GRAPHIC_SCHEMA, isFiniteNumber, isObject, isWhole, OWN_KEY, projectOwnProblem,
   withOwn, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import { EditError, type ClipOwnPatch, type GraphicInput, type GraphicPatch, type ProjectOwnPatch, type TrackInput } from "./commands";
@@ -80,9 +80,9 @@ export function addTrack(doc: JsonObject, input: TrackInput): JsonObject {
   return { ...doc, tracks: [...(doc.tracks as JsonValue[]), { ...input }] };
 }
 
-const CLIP_OWN_KEYS: ReadonlySet<string> = new Set<keyof ClipOwnPatch>(["motion", "shape", "whole", "loop", "duck"]);
+const CLIP_OWN_KEYS: ReadonlySet<string> = new Set<keyof ClipOwnPatch>(["motion", "shape", "whole", "loop", "duck", "cutout", "behind", "follow"]);
 
-/** 片段自己的設定：畫面的（慢慢推近、形狀、整支都顯示）和聲音的（自動接到片尾、講話時影片變小聲）。變速存在同一個欄位，不會被動到。 */
+/** 片段自己的設定：畫面的（慢慢推近、形狀、整支都顯示、去背、跟著人走）和聲音的（自動接到片尾、講話時影片變小聲）。變速存在同一個欄位，不會被動到。 */
 export function setClipOwn(doc: JsonObject, clipId: string, patch: ClipOwnPatch): JsonObject {
   const { trackIndex, track, clip, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canMove);
@@ -98,13 +98,15 @@ export function setClipOwn(doc: JsonObject, clipId: string, patch: ClipOwnPatch)
   if (Object.keys(picture).length && track.kind !== "video") throw new EditError("只有畫面可以這樣設定，聲音不行。", "BLOCKED", "track-kind");
   if (duck !== undefined && track.kind !== "audio") throw new EditError("只有聲音軌上的聲音（旁白）可以讓影片變小聲。", "BLOCKED", "track-kind");
   const animated = analysis.blockers.find((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
-  if (patch.motion && animated) throw new EditError("這段有電腦版的動畫，畫面已經會跟著動：請在電腦上用 Editkin 調。", "BLOCKED", animated.code);
+  if ((patch.motion || patch.follow) && animated) throw new EditError("這段有電腦版的動畫，畫面已經會跟著動：請在電腦上用 Editkin 調。", "BLOCKED", animated.code);
   if ((patch.shape || patch.whole) && track.id === MAIN_TRACK) throw new EditError("這個設定只給疊在上面的畫面用，主畫面不行。", "BLOCKED", "main-track");
   const asset = asObjects(doc.assets).find((item) => item.id === clip.assetId);
   if (patch.whole && asset?.kind !== "image") throw new EditError("只有圖片可以整支都顯示；影片播完就沒有了。", "BLOCKED", "not-still");
   const updated = withOwn(clip, patch as unknown as Record<string, JsonValue | undefined>);
   const problem = clipOwnProblem(updated);
   if (problem) throw new EditError(problem, "OUT_OF_RANGE");
+  const missing = behindProblem(doc, behindOf(updated));
+  if (missing) throw new EditError(missing, "NOT_FOUND");
   return replaceTrackClips(doc, trackIndex, asObjects(track.clips).map((item) => (item === clip ? updated : item)));
 }
 

@@ -1,3 +1,4 @@
+import { isBehind, isFollowPath, type Behind, type FollowPath } from "./cutout";
 import { isFiniteNumber, isObject, type JsonObject, type JsonValue } from "./json";
 import { OWN_KEY } from "./timing";
 
@@ -61,12 +62,15 @@ export function ownOf(target: JsonObject): JsonObject {
 
 /** 片段的畫面設定哪裡不合法（null = 沒有設定，或合法）。 */
 export function clipOwnProblem(clip: JsonObject): string | null {
-  const { motion, shape, whole, loop, duck } = ownOf(clip);
+  const { motion, shape, whole, loop, duck, cutout, behind, follow } = ownOf(clip);
   if (motion !== undefined && (!isObject(motion) || !zoomOk(motion.from) || !zoomOk(motion.to))) return `推近、拉遠的倍數要在 ${ZOOM_RANGE.min}～${ZOOM_RANGE.max} 之間`;
   if (shape !== undefined && !SHAPES.has(shape)) return "畫面的形狀不對";
   if (whole !== undefined && typeof whole !== "boolean") return "「整支都顯示」的設定不對";
   if (loop !== undefined && !isLoopPart(loop)) return "「自動接到片尾」的設定不對";
   if (duck !== undefined && !duckOk(duck)) return "「講話時影片原聲多大聲」要在 0～1 之間";
+  if (cutout !== undefined && cutout !== "person") return "去背的設定不對";
+  if (behind !== undefined && !isBehind(behind)) return "去背之後「後面放什麼」的設定不對";
+  if (follow !== undefined && !(isObject(follow) && isFollowPath(follow.path))) return "「畫面跟著人」的資料不對";
   return null;
 }
 
@@ -104,6 +108,23 @@ function duckOk(value: unknown): value is number {
 export function duckOf(clip: JsonObject): number | null {
   const { duck } = ownOf(clip);
   return duckOk(duck) ? duck : null;
+}
+
+/** 只留人（手機上的 AI 去背）。 */
+export function isPersonOnly(clip: JsonObject): boolean {
+  return ownOf(clip).cutout === "person";
+}
+
+/** 去背之後，後面放什麼；沒設定是 null（不放）。 */
+export function behindOf(clip: JsonObject): Behind | null {
+  const { behind } = ownOf(clip);
+  return isBehind(behind) ? behind : null;
+}
+
+/** 畫面跟著人走的路徑；沒開是 null。 */
+export function followOf(clip: JsonObject): FollowPath | null {
+  const { follow } = ownOf(clip);
+  return isObject(follow) && isFollowPath(follow.path) ? follow.path : null;
 }
 
 /** 專案的背景設定哪裡不合法。 */

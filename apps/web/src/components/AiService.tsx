@@ -4,7 +4,7 @@ import {
   AI_SETUP_DOC, builtInServiceUrl, checkService, normalizeServiceUrl, saveServiceSettings, ServiceError, usageText,
   type PartFailure, type PartProgress, type ServiceSettings,
 } from "../media/aiService";
-import { Button, Help } from "./ui";
+import { Button, FoldArrow, Help } from "./ui";
 
 /** 用到 AI 服務的功能（剪輯導演、翻譯）共用的介面：設定、進度、失敗的段落、會送出什麼。 */
 
@@ -95,9 +95,9 @@ export function AiServiceSettings({ settings, onSaved }: { settings: ServiceSett
   };
 
   return (
-    <details className="group rounded-xl bg-slate-900/60 px-3" data-testid="ai-service-settings">
+    <details className="rounded-xl bg-slate-900/60 px-3" data-testid="ai-service-settings">
       <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+        <FoldArrow />
         AI 服務設定{settings.url && settings.passcode ? "（已設定）" : ""}
       </summary>
       <div className="space-y-3 pb-3">

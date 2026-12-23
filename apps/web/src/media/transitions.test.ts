@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  containRect, frameEffectAt, heldTransitionAt, isHeldKind, isOwnTransition, joints, needsPrevious, NO_EFFECT, segmentTransitions, transitionKind, transitionLabel,
+  containRect, frameEffectAt, heldTransitionAt, isHeldKind, isOwnTransition, joints, needsPrevious, NO_EFFECT, outward, segmentTransitions, transitionKind, transitionLabel,
   TRANSITION_CHOICES, type SegmentTransitions, type TransitionKind,
 } from "./transitions";
 
@@ -137,6 +137,12 @@ describe("heldTransitionAt（前後兩段同時出現）", () => {
 });
 
 describe("containRect", () => {
+  it("往外對齊到整數：每一邊都蓋得到原本的範圍；本來就是整數（或只差浮點誤差）的不變", () => {
+    expect(outward(containRect(1280, 720, { width: 141, height: 252 }))).toEqual({ x: 0, y: 86, width: 141, height: 80 });
+    expect(outward({ x: 10, y: 20, width: 30, height: 40 })).toEqual({ x: 10, y: 20, width: 30, height: 40 });
+    expect(outward({ x: 9.9999999, y: 0.1 + 0.2 - 0.3, width: 30.0000002, height: 40 })).toEqual({ x: 10, y: 0, width: 30, height: 40 });
+  });
+
   it("直式影片放進橫式畫面：左右留黑邊；尺寸未知時當作佔滿", () => {
     expect(containRect(1080, 1920, { width: 1920, height: 1080 })).toEqual({ x: (1920 - 607.5) / 2, y: 0, width: 607.5, height: 1080 });
     expect(containRect(1920, 1080, { width: 1920, height: 1080 })).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });

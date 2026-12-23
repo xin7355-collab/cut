@@ -5,7 +5,7 @@ import type { StorageLike } from "./pickGuard";
  * 網頁被 iPhone 關掉時，下次打開要說清楚當時在做什麼、可以怎麼做（CLAUDE.md：不要默默失敗），也留診斷資訊給開發者。
  *
  * iPhone 記憶體不夠時會直接關掉網頁再重新載入（加到主畫面的 App 可能整個重開），網頁收不到任何事件或錯誤。
- * 所以開始做吃記憶體的事（預覽大影片、存副本、輸出、分析聲音）時在 localStorage 記一筆，做完拿掉；
+ * 所以開始做吃記憶體的事（預覽大影片、存副本、輸出、分析聲音、看畫面找人）時在 localStorage 記一筆，做完拿掉；
  * 下次打開還在，就代表上次是做這件事的時候被關掉的。
  * - 用 localStorage：App 整個重開時 sessionStorage 也會清空，那正是最需要說明的情況。
  * - 切到背景、離開網頁時先拿掉，回到畫面再記回去：自己重新整理、換新版、系統收掉背景網頁都不算「做到一半跳掉」；
@@ -25,8 +25,8 @@ const MAX_DETAIL_LENGTH = 300;
 const MAX_WHAT_LENGTH = 4;
 const MAX_VERSION_LENGTH = 32;
 
-export type StepKind = "preview" | "copy" | "export" | "silence";
-const KINDS: readonly StepKind[] = ["preview", "copy", "export", "silence"];
+export type StepKind = "preview" | "copy" | "export" | "silence" | "vision";
+const KINDS: readonly StepKind[] = ["preview", "copy", "export", "silence", "vision"];
 
 export interface StepRecord {
   kind: StepKind;
@@ -190,8 +190,8 @@ export function takeCrashedSteps(storage: StorageLike | null, now: number): Step
     .filter((record) => record.seen <= now + CLOCK_SKEW_MS && now - record.seen <= STALE_MS && record.seen - record.busy <= BUSY_WINDOW_MS);
 }
 
-/** 哪一件最可能是原因（建議照它講）：輸出、分析聲音最吃記憶體；存副本已經一塊一塊讀，最不可能。 */
-const ORDER: readonly StepKind[] = ["export", "silence", "preview", "copy"];
+/** 哪一件最可能是原因（建議照它講）：輸出、分析最吃記憶體；存副本已經一塊一塊讀，最不可能。 */
+const ORDER: readonly StepKind[] = ["export", "silence", "vision", "preview", "copy"];
 
 function byLikelihood(steps: readonly StepRecord[]): StepRecord[] {
   return [...steps].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
@@ -207,6 +207,8 @@ function label(step: StepRecord): string {
       return "輸出影片";
     case "silence":
       return "分析聲音";
+    case "vision":
+      return "看畫面找人";
   }
 }
 

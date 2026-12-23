@@ -8,7 +8,7 @@ import { useMedia } from "../media/library";
 import { isAnimated, mainVideoTrack } from "../media/plan";
 import { toast } from "../lib/toast";
 import type { ClipPlace } from "./ClipPanel";
-import { Button, Help, panelSelectClass, RangeSlider } from "./ui";
+import { Button, FoldArrow, Help, panelSelectClass, RangeSlider } from "./ui";
 
 interface Slider {
   key: ColorKey;
@@ -85,10 +85,10 @@ export function ColorPicker({ controller, view, clip, place }: { controller: Ses
       {disabled ? (
         <p className="text-xs text-slate-400">{isAnimated(clip) ? "這段有動畫，調色會跟著動畫變：請在電腦上用 Editkin 調。" : "這段鎖住了，不能調色。"}</p>
       ) : null}
-      <details className="group rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="color-adjust">
+      <details className="rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="color-adjust">
         {/* 和 Help 一樣的展開箭頭：看得出這一列可以點開。 */}
         <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-          <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+          <FoldArrow />
           微調（曝光、對比、色溫…）
         </summary>
         <div className="space-y-3 pb-3">

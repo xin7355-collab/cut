@@ -1,5 +1,6 @@
 import type { TransformView } from "@cut/project-adapter";
-import { NO_EFFECT, type FrameEffect } from "./transitions";
+import { SAME_PLACE, type Mapping } from "./cutout";
+import { NO_EFFECT, type FrameEffect, type Rect } from "./transitions";
 
 export interface Size {
   width: number;
@@ -112,6 +113,65 @@ export function fitScale(source: Size | null | undefined, project: Size, rotatio
   const sin = Math.abs(Math.sin(angle));
   const scale = Math.min(project.width / 2 / (a * cos + b * sin), project.height / 2 / (a * sin + b * cos));
   return Math.floor(scale * 10_000 + 1e-6) / 10_000;
+}
+
+/** 反過來的矩陣：畫布上的位置換回擺好之前的位置；縮成一條線、一個點時沒有，是 null。 */
+export function inverseOf({ a, b, c, d, e, f }: Omit<Placement, "alpha">): Mapping | null {
+  const area = a * d - b * c;
+  if (!area) return null;
+  return { a: d / area, b: -b / area, c: -c / area, d: a / area, e: (c * f - d * e) / area, f: (b * e - a * f) / area };
+}
+
+/** 去背的遮罩要對準：工作畫布（畫布上的 visible 那一塊）的 0～1，換成畫面內容（擺好之前佔 content）的 0～1。 */
+export function pictureMapping(at: Placement, content: Rect, visible: Rect): Mapping {
+  const back = inverseOf(at) ?? SAME_PLACE;
+  return {
+    a: (back.a * visible.width) / content.width, c: (back.c * visible.height) / content.width,
+    e: (back.a * visible.x + back.c * visible.y + back.e - content.x) / content.width,
+    b: (back.b * visible.width) / content.height, d: (back.d * visible.height) / content.height,
+    f: (back.b * visible.x + back.d * visible.y + back.f - content.y) / content.height,
+  };
+}
+
+/**
+ * 畫面跟著人：把 point（畫面裡的位置，0～1）移到畫布中間，但不會移到露出黑邊。
+ * 在畫面自己的方向上算（轉過的畫面也對）：畫面的半寬 a × 倍數，要蓋得住轉過的畫布 A|cos| + B|sin|，多出來的才能移。
+ * 某個方向本來就蓋不滿（完整顯示、縮小），那個方向就不動。使用者自己調的位移照樣加上去。
+ * zoom：慢慢推近、轉場放大的倍數；放大之後人還是要在中間。
+ */
+export function followed(transform: TransformView | undefined, point: { x: number; y: number }, source: Size, project: Size, zoom = 1): TransformView {
+  const place = transform ?? NEUTRAL;
+  const scale = place.scale * zoom;
+  const { a, b, across, down, cos, sin } = spare(place, source, project, zoom);
+  const aim = (moved: number, share: number, half: number, room: number) =>
+    (room <= 0 ? moved : Math.max(-room, Math.min(room, moved - (share - 0.5) * 2 * half * scale)));
+  const x = aim(place.x * cos + place.y * sin, point.x, a, across);
+  const y = aim(place.y * cos - place.x * sin, point.y, b, down);
+  return { ...place, x: x * cos - y * sin, y: x * sin + y * cos };
+}
+
+/** 畫面蓋過畫布之後，左右（across）、上下（down）各還多出多少可以移（畫面自己的方向，專案像素）；蓋不滿是負的。 */
+function spare({ scale, rotation }: Pick<TransformView, "scale" | "rotation">, source: Size, project: Size, zoom = 1) {
+  const { a, b } = fittedHalf(source, project);
+  const angle = (rotation * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const A = project.width / 2;
+  const B = project.height / 2;
+  return {
+    a, b, cos, sin,
+    across: a * scale * zoom - (A * Math.abs(cos) + B * Math.abs(sin)),
+    down: b * scale * zoom - (A * Math.abs(sin) + B * Math.abs(cos)),
+  };
+}
+
+/** 被裁掉的不到畫布的這麼多，跟著人移也看不出來。 */
+const LEAST_ROOM = 0.02;
+
+/** 這種擺法有沒有被裁掉的部分：沒有的話（比例一樣、完整顯示），跟著人走也不會動。 */
+export function hasRoom(transform: Pick<TransformView, "scale" | "rotation">, source: Size, project: Size): boolean {
+  const { across, down } = spare(transform, source, project);
+  return Math.max(across / project.width, down / project.height) > LEAST_ROOM;
 }
 
 export type FitMode = "fit" | "fill" | "custom";

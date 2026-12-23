@@ -47,10 +47,15 @@ SOFTWARE.`;
 
 const MIT_MICROSOFT = `MIT License\n\nCopyright (c) Microsoft Corporation\n\n${MIT_BODY}`;
 
+/** google-ai-edge/LiteRT 的 LICENSE 原文（標準的 Apache 2.0 全文）。 */
+const APACHE_2 = readFileSync(new URL("./apache-2.0.txt", import.meta.url), "utf8").trim();
+/** 著作權行照上游原始碼的檔頭；模型檔本身沒有寫，只附授權全文。 */
+const LITERT_LICENSE = `Copyright 2025 Google LLC\n\n${APACHE_2}`;
+
 /**
- * npm 套件裡沒附 LICENSE 檔的套件：授權條文照上游 repo（microsoft/onnxruntime）的 LICENSE，
- * 著作權人照套件檔頭的「Copyright (c) Microsoft Corporation」。
- * ONNX Runtime 的 npm 套件也沒附它 wasm 裡其他元件的授權，只能附上游的完整清單網址。
+ * npm 套件裡沒附 LICENSE 檔的套件：授權條文照上游 repo 的 LICENSE（microsoft/onnxruntime、google-ai-edge/LiteRT），
+ * 著作權人照套件檔頭的「Copyright (c) Microsoft Corporation」「Copyright 2025 Google LLC」。
+ * 這兩個的 npm 套件都沒附它們 wasm 裡其他元件的授權，只能附上游的網址。
  */
 export const FALLBACK_LICENSES: Readonly<Record<string, { identifier: string; text: string }>> = {
   "onnxruntime-web": {
@@ -58,6 +63,8 @@ export const FALLBACK_LICENSES: Readonly<Record<string, { identifier: string; te
     text: `${MIT_MICROSOFT}\n\nThe bundled WebAssembly binary contains third-party components; see\nhttps://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt`,
   },
   "onnxruntime-common": { identifier: "MIT", text: MIT_MICROSOFT },
+  "@litertjs/core": { identifier: "Apache-2.0", text: LITERT_LICENSE },
+  "@litertjs/wasm-utils": { identifier: "Apache-2.0", text: LITERT_LICENSE },
 };
 
 /** RNNoise 原始碼每個檔頭的著作權人與條款（rnnoise-sys 0.1.3 收錄的 xiph/rnnoise 原始碼，條款一字不改）。 */
@@ -105,6 +112,33 @@ export const ASSET_NOTICES: ReadonlyArray<{ asset: RegExp; entry: LicenseEntry }
   {
     asset: /(?:^|\/)rnnoise_simd-[\w-]+\.wasm$/,
     entry: { name: "rnnoise (WebAssembly build)", version: "2022.2.0", identifier: "BSD", text: RNNOISE_NOTICE },
+  },
+  {
+    asset: /(?:^|\/)litert_wasm_compat_internal-[\w-]+\.wasm$/,
+    entry: {
+      name: "LiteRT (WebAssembly build)",
+      version: "2.6.0",
+      identifier: "Apache-2.0",
+      text: `Distributed in @litertjs/core 2.6.0, built from https://github.com/google-ai-edge/LiteRT\nIt also contains third-party components (TensorFlow Lite, XNNPACK, Eigen and others); their licenses are listed in\nhttps://github.com/google-ai-edge/LiteRT/tree/main/third_party and\nhttps://github.com/tensorflow/tensorflow/tree/master/third_party\n\n${LITERT_LICENSE}`,
+    },
+  },
+  {
+    asset: /(?:^|\/)selfie_segmenter-[\w-]+\.tflite$/,
+    entry: {
+      name: "MediaPipe Selfie Segmentation (model)",
+      version: "float16",
+      identifier: "Apache-2.0",
+      text: `Unmodified model file by Google, licensed under the Apache License 2.0 as stated in its model card.\n\n${APACHE_2}`,
+    },
+  },
+  {
+    asset: /(?:^|\/)efficientdet_lite0_int8-[\w-]+\.tflite$/,
+    entry: {
+      name: "EfficientDet-Lite0 (model)",
+      version: "int8",
+      identifier: "Apache-2.0",
+      text: `Unmodified model file by Google (https://github.com/google/automl/tree/master/efficientdet).\nCopyright 2020 Google Research. All Rights Reserved.\n\n${APACHE_2}`,
+    },
   },
 ];
 
@@ -188,23 +222,21 @@ function sectionKey(section: string): string {
 }
 
 /**
- * 把新的套件插進 Vite 產生的授權清單：格式和排序（套件名@版本）照 Vite 的，已經有的不重複加。
- * 沒有新的就原樣回傳，不改動 Vite 的輸出。
+ * 把新的套件插進 Vite 產生的授權清單：格式和排序（套件名@版本）照 Vite 的，已經有的不重複加；
+ * 已經有、但沒有全文的（套件沒附 LICENSE 檔，主程式又直接用到它）換成有全文的。沒有要改的就原樣回傳，不改動 Vite 的輸出。
  */
 export function mergeLicenseMarkdown(existing: string, entries: readonly LicenseEntry[]): string {
   const first = existing.search(/^## /m);
   const intro = first < 0 ? existing : existing.slice(0, first);
   const sections = first < 0 ? [] : existing.slice(first).split(/^(?=## )/m);
-  const keys = new Set(sections.map(sectionKey));
-  let added = false;
+  let changed = false;
   for (const entry of entries) {
-    const key = `${entry.name}@${entry.version}`;
-    if (keys.has(key)) continue;
-    keys.add(key);
-    added = true;
-    sections.push(`${heading(entry)}\n${entry.text ? `\n${entry.text}\n` : ""}\n`);
+    const known = sections.findIndex((section) => sectionKey(section) === `${entry.name}@${entry.version}`);
+    if (known >= 0 && (!entry.text || sections[known]!.trim().includes("\n"))) continue;
+    changed = true;
+    sections.splice(known >= 0 ? known : sections.length, known >= 0 ? 1 : 0, `${heading(entry)}\n${entry.text ? `\n${entry.text}\n` : ""}\n`);
   }
-  if (!added) return existing;
+  if (!changed) return existing;
   // Vite 的清單「沒有任何套件」時是另一句開頭，有套件以後要換成一般的說法。
   const header = intro.includes("does not bundle any dependencies")
     ? "# Licenses\n\nThe app bundles dependencies which contain the following licenses:\n\n"
