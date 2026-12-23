@@ -5,7 +5,8 @@ import { describeError, toast } from "../lib/toast";
 import { copyText } from "../lib/share";
 import { setFlushBeforeReload } from "../lib/pwa";
 import {
-  applyToSession, markExported as markSessionExported, openSession, redoSession, resetSession, undoSession, type Session, type SessionOrigin,
+  applyToSession, markExported as markSessionExported, openSession, redoSession, resetSession, restoreVersion as restoreSessionVersion, undoSession,
+  type Session, type SessionOrigin,
 } from "./session";
 import { createProject, deleteProject, findByHash, loadProject, requestPersistence, saveState, sha256 } from "./storage";
 
@@ -24,6 +25,8 @@ export interface SessionController {
   undo: () => void;
   redo: () => void;
   reset: () => void;
+  /** 回到存過的版本（可以復原）；成功是 true。 */
+  restoreVersion: (name: string, text: string) => boolean;
 }
 
 const SAVE_DELAY_MS = 400;
@@ -183,13 +186,24 @@ export function useSessionController(): SessionController {
     if (latest.current) commit(resetSession(latest.current));
   }, [commit]);
 
+  const restoreVersion = useCallback((name: string, text: string) => {
+    if (!latest.current) return false;
+    const next = restoreSessionVersion(latest.current, name, text);
+    if (!("history" in next)) {
+      toast(`這個版本讀不出來：${next.message}`, "error");
+      return false;
+    }
+    commit(next);
+    return true;
+  }, [commit]);
+
   const markExported = useCallback((doc: JsonObject, fileName: string) => {
     if (latest.current) commit(markSessionExported(latest.current, doc, fileName));
   }, [commit]);
 
   const present = session?.history.present;
   const view = useMemo(() => (present ? buildView(present) : null), [present]);
-  return { session, view, storageOk, persisted, openText, resume, close, edit, markExported, undo, redo, reset };
+  return { session, view, storageOk, persisted, openText, resume, close, edit, markExported, undo, redo, reset, restoreVersion };
 }
 
 /** 認不出格式時，讓使用者一鍵複製「只有欄位路徑與型別」的報告，方便回報新版 Editkin 的結構。 */

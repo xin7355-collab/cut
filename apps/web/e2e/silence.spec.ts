@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, openTool } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, openProjectTool, openTool } from "./helpers";
 import { downloadVideo, exportVideo, makeTalkVideo, probe, test, tone } from "./media";
 
 /** 0～1 秒安靜、1～3 秒有聲音（440Hz）、3～4.5 秒安靜、4.5～6 秒有聲音：像「講一句、停一下、再講一句」。 */
@@ -16,6 +16,7 @@ test("自動剪掉空白：先用紅色標出來、改設定立刻重算；剪�
   await page.getByTestId("video-input").setInputFiles([talk]);
   await expect(clipButtons(page)).toHaveCount(1);
 
+  await openProjectTool(page, "自動");
   const panel = page.getByTestId("silence-cut");
   await panel.getByText("自動剪掉沒講話的空白").click();
   await panel.getByRole("button", { name: "找出空白" }).click();
@@ -61,6 +62,7 @@ async function findGaps(page: Page, file: string) {
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([file]);
   await expect(clipButtons(page)).toHaveCount(1);
+  await openProjectTool(page, "自動");
   const panel = page.getByTestId("silence-cut");
   await panel.getByText("自動剪掉沒講話的空白").click();
   await panel.getByRole("button", { name: "找出空白" }).click();
@@ -94,6 +96,7 @@ test("自動剪掉空白：有轉場的片段照樣剪，轉場留在頭尾、�
   await picker.getByLabel("轉場樣式").selectOption("prism_flash_cut");
   await expect(page.getByRole("button", { name: "復原：轉場：閃白" })).toBeVisible();
 
+  await openProjectTool(page, "自動");
   const panel = page.getByTestId("silence-cut");
   await panel.getByText("自動剪掉沒講話的空白").click();
   await panel.getByRole("button", { name: "找出空白" }).click();
@@ -121,4 +124,32 @@ test("自動剪掉空白：有轉場的片段照樣剪，轉場留在頭尾、�
   await expect(clipButtons(page)).toHaveCount(3);
   await clipButtons(page).nth(1).click();
   await expect(picker.getByLabel("轉場樣式")).toHaveValue("prism_flash_cut");
+});
+
+test("自動剪掉空白：選「後一段放大一點」時剪開的地方一大一小，和剪是同一筆；下次記得這個選擇", async ({ page, media }) => {
+  test.setTimeout(90_000);
+  await page.goto("./");
+  await page.getByTestId("video-input").setInputFiles([makeTalkVideo(media.dir, "talk-3.mp4", 6, TALK)]);
+  await expect(clipButtons(page)).toHaveCount(1);
+  await openProjectTool(page, "自動");
+  const panel = page.getByTestId("silence-cut");
+  await panel.getByText("自動剪掉沒講話的空白").click();
+  await panel.getByLabel("剪開的地方").selectOption("on");
+  await panel.getByRole("button", { name: "找出空白" }).click();
+  await page.getByRole("button", { name: "剪掉這 2 段空白（可復原）" }).click();
+  await expect(clipButtons(page)).toHaveCount(2);
+
+  const layer = page.getByTestId("preview-layer");
+  await expect(layer).not.toHaveAttribute("style", /scale\(1\.15\)/);
+  await page.getByRole("button", { name: "下一個剪接點" }).click();
+  await expect(layer).toHaveAttribute("style", /scale\(1\.15\)/);
+  await page.getByRole("button", { name: "復原：自動剪掉空白" }).click();
+  await expect(clipButtons(page)).toHaveCount(1);
+  await expect(layer).not.toHaveAttribute("style", /scale\(1\.15\)/);
+
+  await page.reload();
+  await page.getByRole("button", { name: /^手機剪輯/ }).click();
+  await openProjectTool(page, "自動");
+  await panel.getByText("自動剪掉沒講話的空白").click();
+  await expect(panel.getByLabel("剪開的地方")).toHaveValue("on");
 });

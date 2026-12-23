@@ -7,13 +7,17 @@ import type { TimeRange } from "../media/silence";
 import { CopyProgress, MediaNotice } from "./media";
 import { AIDirector } from "./AIDirector";
 import { AddMedia } from "./AddMedia";
+import { ClipOrder } from "./ClipOrder";
 import { ColorPicker } from "./ColorPicker";
+import { CoverPhoto } from "./CoverPhoto";
 import { CanvasPicker, ClipFramePicker } from "./FramePicker";
+import { MyStyles } from "./MyStyles";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { SilenceCut } from "./SilenceCut";
 import { speedBadge, SpeedPicker } from "./SpeedPicker";
 import { TransitionPicker } from "./TransitionPicker";
 import { Button, Card, Help, ToolTabs, useNativeChange } from "./ui";
+import { Versions } from "./Versions";
 
 const RULER_HEIGHT = 22;
 const ROW_HEIGHT = 48;
@@ -31,6 +35,9 @@ const CLIP_TOOLS = [
 ] as const;
 export type ClipTool = (typeof CLIP_TOOLS)[number]["id"];
 
+/** 沒有選片段時的工具：對整支影片做的事。 */
+export type ProjectTool = "add" | "order" | "whole" | "auto";
+
 interface TimelineProps {
   controller: SessionController;
   view: ProjectView;
@@ -40,6 +47,8 @@ interface TimelineProps {
   setSelectedClipId: (id: string | null) => void;
   clipTool: ClipTool;
   setClipTool: (tool: ClipTool) => void;
+  projectTool: ProjectTool;
+  setProjectTool: (tool: ProjectTool) => void;
   openCaption: (id: string) => void;
 }
 
@@ -97,6 +106,16 @@ export function TimelineTab(props: TimelineProps) {
   const previewDirector = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, director: ranges })), []);
   const cutPreview = useMemo(() => [...(previews.director ?? []), ...(previews.silence ?? [])], [previews]);
 
+  const hasClips = Boolean(mainVideoTrack(view)?.clips.length);
+  // 電腦專案沒連結影片時不能加素材（加進來也沒有檔案可以帶回電腦），整組不顯示。
+  const groups: Array<{ id: ProjectTool; label: string }> = [
+    ...(linkedAny ? [{ id: "add" as const, label: "加入" }] : []),
+    { id: "order", label: "順序" },
+    { id: "whole", label: "整支" },
+    ...(hasClips ? [{ id: "auto" as const, label: "自動" }] : []),
+  ];
+  const group = groups.some((item) => item.id === props.projectTool) ? props.projectTool : groups[0]!.id;
+
   return (
     <Card className="space-y-3 px-0 pb-3">
       {/* 有連結影片才顯示預覽；電腦專案沒有影片時不佔版面。手機專案重新整理後提示重新選影片。 */}
@@ -129,8 +148,8 @@ export function TimelineTab(props: TimelineProps) {
         <span className="text-xs text-slate-400">左右滑動時間軸移動播放頭</span>
         <Button tone="ghost" aria-label="放大時間軸" disabled={zoomIndex >= ZOOM_LEVELS.length - 1} onClick={() => setZoom(ZOOM_LEVELS[zoomIndex + 1] ?? zoom)}>＋</Button>
       </div>
-      <div className="px-4">
-        {selected ? (
+      {selected ? (
+        <div className="px-4">
           <ClipPanel
             key={selected.clip.id}
             controller={controller}
@@ -139,20 +158,38 @@ export function TimelineTab(props: TimelineProps) {
             playhead={alignTime(playhead, fps)}
             tool={props.clipTool}
             setTool={props.setClipTool}
-            onDeleted={() => props.setSelectedClipId(null)}
+            onClose={() => props.setSelectedClipId(null)}
           />
-        ) : (
-          <p className="rounded-xl bg-slate-800/50 p-3 text-sm text-slate-300">點時間軸上的片段來分割、修剪、變速、加轉場；點紫色字幕方塊可以改字幕。</p>
-        )}
+        </div>
+      ) : null}
+      {/* 選了片段、換到別組時只是藏起來、不拆掉：分析到一半的聲音、AI 已經給的建議（用掉了免費次數）才不會不見。 */}
+      <div className="space-y-3 px-4" hidden={selected !== null} data-testid="project-tools">
+        <p className="text-sm text-slate-400">點時間軸上的片段，可以分割、變速、加轉場和濾鏡；點紫色方塊改字幕。</p>
+        <ToolTabs label="整支影片的工具" tools={groups} value={group} onChange={props.setProjectTool} />
+        {linkedAny ? <div hidden={group !== "add"}><AddMedia controller={controller} view={view} playhead={alignTime(playhead, fps)} /></div> : null}
+        <div hidden={group !== "order"}>
+          <ClipOrder
+            controller={controller}
+            view={view}
+            onSelect={(clip) => {
+              props.setSelectedClipId(clip.id);
+              setPlayhead(clip.start);
+            }}
+          />
+        </div>
+        <div className="space-y-2" hidden={group !== "whole"}>
+          {hasClips ? <CanvasPicker controller={controller} view={view} /> : null}
+          <MyStyles controller={controller} view={view} />
+          {linkedAny ? <CoverPhoto sessionKey={session.key} view={view} doc={session.history.present} playhead={alignTime(playhead, fps)} /> : null}
+          <Versions controller={controller} view={view} />
+        </div>
+        <div className="space-y-2" hidden={group !== "auto"}>
+          {/* 看字幕挑句子不需要影片：電腦專案也能用（剪完帶回電腦用 Editkin 輸出）。先挑句子、再剪空白，所以排在前面。 */}
+          {hasClips ? <AIDirector controller={controller} view={view} onPreview={previewDirector} /> : null}
+          {/* 要有連結的影片才量得到聲音。 */}
+          {linkedAny ? <SilenceCut controller={controller} view={view} onPreview={previewSilence} /> : null}
+        </div>
       </div>
-      {/* 畫面比例不需要影片：電腦專案沒連結影片也能改（接力回電腦用 Editkin 輸出）。 */}
-      {mainVideoTrack(view)?.clips.length ? <div className="px-4"><CanvasPicker controller={controller} view={view} /></div> : null}
-      {/* 看字幕挑句子不需要影片：電腦專案也能用（剪完帶回電腦用 Editkin 輸出）。先挑句子、再剪空白，所以排在前面。 */}
-      {mainVideoTrack(view)?.clips.length ? <div className="px-4"><AIDirector controller={controller} view={view} onPreview={previewDirector} /></div> : null}
-      {/* 要有連結的影片才量得到聲音；電腦專案沒連結影片時不佔版面。 */}
-      {linkedAny ? <div className="px-4"><SilenceCut controller={controller} view={view} onPreview={previewSilence} /></div> : null}
-      {/* 先剪空白再加音樂（有音樂的地方不能自動剪），所以排在自動剪的下面。 */}
-      {linkedAny ? <div className="px-4"><AddMedia controller={controller} view={view} playhead={alignTime(playhead, fps)} /></div> : null}
       {!view.editable.timeline ? <p className="px-4 text-sm text-amber-300">⛔ {view.editable.reasons[0]}</p> : null}
     </Card>
   );
@@ -324,14 +361,14 @@ function ClipBlock({ clip, pps, kind, photo, locked, name, selected, onSelect }:
   );
 }
 
-function ClipPanel({ controller, view, clip, playhead, tool, setTool, onDeleted }: {
+function ClipPanel({ controller, view, clip, playhead, tool, setTool, onClose }: {
   controller: SessionController;
   view: ProjectView;
   clip: ClipView;
   playhead: number;
   tool: ClipTool;
   setTool: (tool: ClipTool) => void;
-  onDeleted: () => void;
+  onClose: () => void;
 }) {
   const fps = view.fps;
   const analysis = clip.analysis;
@@ -342,14 +379,17 @@ function ClipPanel({ controller, view, clip, playhead, tool, setTool, onDeleted 
 
   return (
     <div className="space-y-3" data-testid="clip-panel">
-      <div>
-        <div className="font-medium">{asset?.name ?? clip.assetId}</div>
-        <div className="font-mono text-xs text-slate-400 tabular-nums">
-          {formatTimecode(clip.start, fps)} → {formatTimecode(clip.end, fps)}（{formatClock(clip.duration)}）・素材 {formatClock(clip.sourceStart)} 起
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{asset?.name ?? clip.assetId}</div>
+          <div className="font-mono text-xs text-slate-400 tabular-nums">
+            {formatTimecode(clip.start, fps)} → {formatTimecode(clip.end, fps)}（{formatClock(clip.duration)}）・素材 {formatClock(clip.sourceStart)} 起
+          </div>
         </div>
+        <Button onClick={onClose}>完成</Button>
       </div>
       <ToolTabs label="片段工具" tools={tools} value={active} onChange={setTool} />
-      {active === "cut" ? <CutTools controller={controller} view={view} clip={clip} playhead={playhead} onDeleted={onDeleted} /> : null}
+      {active === "cut" ? <CutTools controller={controller} view={view} clip={clip} playhead={playhead} onDeleted={onClose} /> : null}
       {active === "speed" ? <SpeedPicker controller={controller} view={view} clip={clip} playhead={playhead} /> : null}
       {active === "transition" ? <TransitionPicker controller={controller} view={view} clip={clip} /> : null}
       {active === "color" ? <ColorPicker controller={controller} view={view} clip={clip} /> : null}
@@ -365,7 +405,7 @@ function ClipPanel({ controller, view, clip, playhead, tool, setTool, onDeleted 
   );
 }
 
-/** 分割、修剪、移動、刪除、音量。 */
+/** 分割、修剪、對調、複製、刪除、音量；少用的（一格一格移、留空隙刪除）收在下面。 */
 function CutTools({ controller, view, clip, playhead, onDeleted }: { controller: SessionController; view: ProjectView; clip: ClipView; playhead: number; onDeleted: () => void }) {
   const fps = view.fps;
   const analysis = clip.analysis;
@@ -377,17 +417,25 @@ function CutTools({ controller, view, clip, playhead, onDeleted }: { controller:
   });
   useLayoutEffect(() => setVolume(Math.round(clip.volume * 100)), [clip.volume]);
   const outside = "把播放頭移到片段中間";
+  // 換順序只有主畫面軌：其他軌道（音樂、音效）沒有「前一段、後一段」的意思。
+  const order = [...(mainVideoTrack(view)?.clips ?? [])].sort((a, b) => a.start - b.start).map((item) => item.id);
+  const index = order.indexOf(clip.id);
 
   const run = (command: Parameters<SessionController["edit"]>[0]) => controller.edit(command);
   const remove = (ripple: boolean) => {
     if (run({ type: ripple ? "ripple_delete_clip" : "delete_clip", clipId: clip.id })) onDeleted();
+  };
+  const swap = (direction: -1 | 1) => {
+    const next = [...order];
+    [next[index], next[index + direction]] = [next[index + direction]!, next[index]!];
+    run({ type: "batch", label: direction < 0 ? "和前一段對調" : "和後一段對調", commands: [{ type: "reorder_clips", order: next }] });
   };
 
   return (
     <div className="space-y-3" data-testid="cut-tools">
       <div className="grid grid-cols-2 gap-2">
         <Button tone="primary" disabled={!analysis.canRetime || !inside} title={inside ? undefined : outside} onClick={() => run({ type: "split_clip", clipId: clip.id, at: playhead })}>在播放頭分割</Button>
-        <Button disabled={!analysis.canMove} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: playhead })}>移到播放頭</Button>
+        <Button disabled={!analysis.canRetime} onClick={() => run({ type: "duplicate_clip", clipId: clip.id })}>複製這一段</Button>
         <Button
           disabled={!analysis.canRetime || !inside}
           onClick={() => run({
@@ -400,17 +448,26 @@ function CutTools({ controller, view, clip, playhead, onDeleted }: { controller:
           })}
         >剪掉播放頭之前</Button>
         <Button disabled={!analysis.canRetime || !inside} onClick={() => run({ type: "trim_clip_end", clipId: clip.id, seconds: clip.end - playhead })}>剪掉播放頭之後</Button>
-        <Button disabled={!analysis.canMove || frameOf(clip.start, fps) < 1} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: (frameOf(clip.start, fps) - 1) / fps })}>往前 1 格</Button>
-        <Button disabled={!analysis.canMove} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: (frameOf(clip.start, fps) + 1) / fps })}>往後 1 格</Button>
-        <Button tone="danger" disabled={!analysis.canDelete} onClick={() => remove(false)}>刪除（留空隙）</Button>
-        <Button tone="danger" disabled={!analysis.canDelete} onClick={() => remove(true)}>刪除並補位</Button>
+        {index >= 0 ? (
+          <>
+            <Button disabled={!analysis.canMove || index === 0} onClick={() => swap(-1)}>和前一段對調</Button>
+            <Button disabled={!analysis.canMove || index === order.length - 1} onClick={() => swap(1)}>和後一段對調</Button>
+          </>
+        ) : null}
+        <Button tone="danger" className="col-span-2" disabled={!analysis.canDelete} onClick={() => remove(true)}>刪除並補位</Button>
       </div>
       <label className="block text-sm">
         <span className="flex justify-between text-slate-300"><span>音量</span><span className="tabular-nums">{volume}%</span></span>
         <input ref={volumeRef} type="range" min={0} max={200} step={5} value={volume} disabled={!analysis.canMove} onChange={(event) => setVolume(Number(event.target.value))} className="w-full accent-amber-400" aria-label="音量" />
       </label>
-      <Help summary="「刪除（留空隙）」和「刪除並補位」差在哪？">
-        <p>留空隙：只拿掉這個片段，後面的東西位置不變。</p>
+      <Help summary="一格一格移、刪掉但留空隙">
+        <div className="grid grid-cols-2 gap-2">
+          <Button disabled={!analysis.canMove || frameOf(clip.start, fps) < 1} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: (frameOf(clip.start, fps) - 1) / fps })}>往前移 1 格</Button>
+          <Button disabled={!analysis.canMove} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: (frameOf(clip.start, fps) + 1) / fps })}>往後移 1 格</Button>
+          <Button disabled={!analysis.canMove} onClick={() => run({ type: "move_clip", clipId: clip.id, timelineStart: playhead })}>移到播放頭</Button>
+          <Button tone="danger" disabled={!analysis.canDelete} onClick={() => remove(false)}>刪除（留空隙）</Button>
+        </div>
+        <p>留空隙：只拿掉這個片段，後面的東西位置不變（中間會是黑畫面）。</p>
         <p>補位：後面的片段往前補上；如果是主畫面軌，字幕、動態圖卡、導演台註記也會一起往前移（和 Editkin 的波紋刪除相同）。</p>
       </Help>
     </div>

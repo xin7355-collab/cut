@@ -3,7 +3,7 @@ import { useSessionController } from "./state/useSession";
 import { needsExport } from "./state/session";
 import { dismissToast, toast, useToast } from "./lib/toast";
 import { ProjectTab } from "./components/ProjectTab";
-import { TimelineTab, type ClipTool } from "./components/TimelineTab";
+import { TimelineTab, type ClipTool, type ProjectTool } from "./components/TimelineTab";
 import { CaptionsTab } from "./components/CaptionsTab";
 import { ExportTab } from "./components/ExportTab";
 import { Button, Icon } from "./components/ui";
@@ -35,6 +35,7 @@ function Editor() {
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   /** 片段面板停在哪個工具：換選別的片段、切到別的分頁再回來都留著，一段一段設轉場時不用每次重選。 */
   const [clipTool, setClipTool] = useState<ClipTool>("cut");
+  const [projectTool, setProjectTool] = useState<ProjectTool>("add");
   const sessionKey = session?.key;
 
   // 用 layout effect：畫面出現之前就清好。用一般的 effect 會晚一步，手機忙的時候剛點的片段會被洗掉（E2E 在很忙的機器上遇過）。
@@ -108,6 +109,8 @@ function Editor() {
             setSelectedClipId={setSelectedClipId}
             clipTool={clipTool}
             setClipTool={setClipTool}
+            projectTool={projectTool}
+            setProjectTool={setProjectTool}
             openCaption={(id) => {
               setSelectedCaptionId(id);
               setTab("captions");

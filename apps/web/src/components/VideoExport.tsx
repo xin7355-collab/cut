@@ -2,15 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatClock, safeFileStem, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { useMedia } from "../media/library";
 import { blockedNote, guardPlayback, playbackUrl, releasePlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
-import { buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
+import { AUDIO_BITRATE, buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
 import type { SoundMode } from "../media/exportAudio";
-import type { RenderResult } from "../media/render";
+import type { ExportOptions, RenderResult } from "../media/exportFile";
 import { shareFile } from "../lib/share";
 import { startStep } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
 import { holdScreen } from "../lib/wakeLock";
 import { MediaNotice } from "./media";
-import { Button } from "./ui";
+import { Button, panelSelectClass } from "./ui";
 
 type Status =
   | { kind: "idle" }
@@ -24,6 +24,9 @@ function formatBytes(bytes: number): string {
 
 const FADE_CHOICES = [0, 0.5, 1, 2] as const;
 
+/** video：MP4 影片；audio：只要聲音（M4A，不能壓縮時是 WAV）。 */
+type OutputKind = "video" | "audio";
+
 function remaining(status: Extract<Status, { kind: "rendering" }>): string {
   if (status.stage === "fonts") return "下載字幕字型中…";
   if (status.stage === "loudness") return "拉平音量要先聽過整支";
@@ -35,6 +38,7 @@ function remaining(status: Extract<Status, { kind: "rendering" }>): string {
 export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; view: ProjectView; doc: JsonObject }) {
   const media = useMedia(sessionKey);
   const plan = useMemo(() => buildRenderPlan(doc, view, new Set(media.keys())), [doc, view, media]);
+  const [output, setOutput] = useState<OutputKind>("video");
   const [quality, setQuality] = useState<QualityId>("1080p");
   const [sound, setSound] = useState<SoundMode>("level");
   const [fade, setFade] = useState<number>(0);
@@ -76,7 +80,6 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
   }, [status.kind]);
 
   const ready = plan.frameCount > 0 && plan.video.length > 0 && plan.missingVideo.length === 0;
-  const fileName = `${safeFileStem(view.name)}.mp4`;
 
   const start = async () => {
     setStatus({ kind: "rendering", done: 0, total: plan.frameCount, elapsedMs: 0 });
@@ -86,15 +89,13 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
     // 萬一輸出到一半網頁被 iPhone 關掉，下次打開說清楚，診斷資訊裡有停在哪一步（lib/stepGuard.ts）。
     let reached = "準備中";
     const step = startStep("export", Math.max(0, ...[...media.values()].map((linked) => linked.file.size)), {
-      detail: () => `畫質 ${quality}；聲音 ${sound}；${plan.frameCount} 格、${plan.video.length} 段影片；${reached}`,
+      detail: () => `${output === "audio" ? "只輸出聲音" : `畫質 ${quality}`}；聲音 ${sound}；${plan.frameCount} 格、${plan.video.length} 段影片；${reached}`,
     });
     try {
-      const { renderVideo } = await import("../media/render");
-      const result = await renderVideo({
+      const options: ExportOptions = {
         plan,
         media,
-        quality,
-        fileName,
+        fileStem: safeFileStem(view.name),
         signal: controller.signal,
         sound,
         fade,
@@ -108,7 +109,10 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
             kind: "rendering", done: progress.frame, total: progress.frameCount, elapsedMs: progress.elapsedMs, stage: progress.stage, fraction: progress.fraction,
           });
         },
-      });
+      };
+      const result = output === "audio"
+        ? await (await import("../media/renderAudio")).renderAudio(options)
+        : await (await import("../media/render")).renderVideo({ ...options, quality });
       setStatus({ kind: "done", result });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -127,23 +131,23 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
   // 分享必須在點擊當下同步呼叫（中間不能 await），Safari 才承認是使用者操作。
   const save = (result: RenderResult) => {
     void shareFile(result.file).then((outcome) => {
-      if (outcome === "shared") toast("已交給分享選單：選「儲存影片」就會存進相簿。", "success");
+      if (outcome === "shared") toast(result.size ? "已交給分享選單：選「儲存影片」就會存進相簿。" : "已交給分享選單：選「儲存到檔案」就會存進手機的「檔案」App。", "success");
       else if (outcome === "downloaded") toast(`已下載「${result.file.name}」。`, "success");
     });
   };
 
   const discard = async () => {
     setStatus({ kind: "idle" });
-    const { clearExportCache } = await import("../media/render");
+    const { clearExportCache } = await import("../media/exportFile");
     await clearExportCache();
   };
 
-  const estimate = estimateBytes(plan, quality, true);
+  const estimate = output === "audio" ? (plan.duration * AUDIO_BITRATE) / 8 : estimateBytes(plan, quality, true);
   return (
     <section className="space-y-3" aria-labelledby="video-export-title" data-testid="video-export">
       <div>
-        <h2 id="video-export-title" className="text-lg font-semibold">輸出影片（MP4）</h2>
-        <p className="text-sm text-slate-400">直接在這支手機上做成影片，可以存進相簿。影片不會上傳到任何地方。</p>
+        <h2 id="video-export-title" className="text-lg font-semibold">輸出影片</h2>
+        <p className="text-sm text-slate-400">直接在這支手機上做成影片（或只要聲音），可以存進相簿。影片不會上傳到任何地方。</p>
       </div>
       {plan.video.length === 0 ? (
         <p className="rounded-xl bg-slate-800/50 p-3 text-sm text-slate-300">主畫面軌上沒有影片片段，沒有東西可以輸出。</p>
@@ -185,32 +189,42 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
         </div>
       ) : status.kind === "done" ? (
         <div className="space-y-2 rounded-xl bg-emerald-950/40 p-3" data-testid="render-done">
-          <p ref={announce} tabIndex={-1} className="text-sm text-emerald-100">✅ 完成：{status.result.file.name}・{formatClock(status.result.duration)}・{status.result.width}×{status.result.height}・{formatBytes(status.result.file.size)}{status.result.audioCodec ? "" : "・沒有聲音"}</p>
+          <p ref={announce} tabIndex={-1} className="text-sm text-emerald-100">✅ 完成：{status.result.file.name}・{formatClock(status.result.duration)}{status.result.size ? `・${status.result.size.width}×${status.result.size.height}` : ""}・{formatBytes(status.result.file.size)}{status.result.audioCodec ? "" : "・沒有聲音"}</p>
           {/* 沒聲音、少了背景音樂這類說明留在畫面上（不用會消失的通知），使用者存檔前一定看得到。 */}
           {status.result.notes.map((note) => <p key={note} className="text-sm text-amber-200">⚠️ {note}</p>)}
           {resultUrl ? (
-            <video ref={resultVideo} src={resultUrl} controls playsInline preload="metadata" className="max-h-[40vh] w-full rounded-lg bg-black" data-testid="render-preview" />
+            // 只有聲音也用 <video>：同一套防當機的看守（guardPlayback），控制列一樣能播。
+            <video ref={resultVideo} src={resultUrl} controls playsInline preload="metadata" className={`w-full rounded-lg bg-black ${status.result.size ? "max-h-[40vh]" : "h-16"}`} data-testid="render-preview" />
           ) : (
             <div className="space-y-2 text-sm text-amber-200" data-testid="render-preview-blocked">
               <p>{blockedNote(status.result.file, "video")?.text}</p>
               {blockedNote(status.result.file, "video")?.retry ? <Button className="w-full" onClick={retryPreview}>再試一次預覽</Button> : null}
             </div>
           )}
-          <Button tone="primary" className="w-full" onClick={() => save(status.result)}>存到相簿／分享</Button>
+          <Button tone="primary" className="w-full" onClick={() => save(status.result)}>{status.result.size ? "存到相簿／分享" : "存到檔案／分享"}</Button>
           <Button tone="ghost" className="w-full" onClick={() => void discard()}>重新輸出</Button>
         </div>
       ) : (
         <div className="space-y-2">
           <label className="block text-sm">
-            <span className="mb-1 block text-slate-300">畫質</span>
-            <select value={quality} onChange={(event) => setQuality(event.target.value as QualityId)} className="min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px]" aria-label="輸出畫質">
-              <option value="1080p">1080p（畫質好，輸出比較久）</option>
-              <option value="720p">720p（比較快、檔案比較小）</option>
+            <span className="mb-1 block text-slate-300">輸出什麼</span>
+            <select value={output} onChange={(event) => setOutput(event.target.value as OutputKind)} className={panelSelectClass} aria-label="輸出什麼">
+              <option value="video">影片（MP4）</option>
+              <option value="audio">只要聲音（M4A）</option>
             </select>
           </label>
+          {output === "video" ? (
+            <label className="block text-sm">
+              <span className="mb-1 block text-slate-300">畫質</span>
+              <select value={quality} onChange={(event) => setQuality(event.target.value as QualityId)} className={panelSelectClass} aria-label="輸出畫質">
+                <option value="1080p">1080p（畫質好，輸出比較久）</option>
+                <option value="720p">720p（比較快、檔案比較小）</option>
+              </select>
+            </label>
+          ) : null}
           <label className="block text-sm">
             <span className="mb-1 block text-slate-300">聲音</span>
-            <select value={sound} onChange={(event) => setSound(event.target.value as SoundMode)} className="min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px]" aria-label="聲音處理">
+            <select value={sound} onChange={(event) => setSound(event.target.value as SoundMode)} className={panelSelectClass} aria-label="聲音處理">
               <option value="level">拉平音量（建議，和電腦版 Editkin 一樣）</option>
               <option value="level-denoise">拉平音量＋人聲降噪</option>
               <option value="original">原音（只防止爆音）</option>
@@ -218,7 +232,7 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
           </label>
           <label className="block text-sm">
             <span className="mb-1 block text-slate-300">開頭與結尾</span>
-            <select value={fade} onChange={(event) => setFade(Number(event.target.value))} className="min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px]" aria-label="開頭結尾淡入淡出">
+            <select value={fade} onChange={(event) => setFade(Number(event.target.value))} className={panelSelectClass} aria-label="開頭結尾淡入淡出">
               {FADE_CHOICES.map((seconds) => <option key={seconds} value={seconds}>{seconds ? `從黑畫面淡入、淡出到黑（${seconds} 秒）` : "不要淡入淡出"}</option>)}
             </select>
           </label>
@@ -233,7 +247,7 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
               <li>預覽播的是原本的聲音；這些效果只會出現在輸出的影片。</li>
             </ul>
           </details>
-          <Button ref={startButton} tone="primary" className="w-full" disabled={!ready} onClick={() => void start()}>開始輸出影片</Button>
+          <Button ref={startButton} tone="primary" className="w-full" disabled={!ready} onClick={() => void start()}>{output === "audio" ? "開始輸出聲音" : "開始輸出影片"}</Button>
           <p className="text-xs text-slate-400">長度 {formatClock(plan.duration)}，檔案約 {formatBytes(estimate)}。手機會發熱、比較耗電，建議接上充電器。</p>
           {status.kind === "error" ? <p className="rounded-xl bg-rose-950/60 p-3 text-sm text-rose-100" role="alert">{status.message}</p> : null}
         </div>

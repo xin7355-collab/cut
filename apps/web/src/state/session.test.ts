@@ -3,7 +3,7 @@ import { parseEditkinText, serializeEditkin } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import {
   applyToSession, exportSession, hasChanges, markExported, MAX_REPLAY, needsExport, needsReview, openSession, redoSession, resetSession, restoreSession,
-  snapshot, undoSession, type Session,
+  restoreVersion, sessionText, snapshot, undoSession, type Session,
 } from "./session";
 
 const TEXT = fixtureText("penghu-trip.editkin.json");
@@ -41,6 +41,29 @@ describe("工作階段", () => {
     expect(reset.history.present).toBe(reset.original.doc);
     expect(hasChanges(undoSession(reset))).toBe(true);
     expect(resetSession(open())).toEqual(open());
+  });
+
+  it("回到存過的版本：一筆可以復原的動作；重新開啟後復原紀錄還在（那個版本刪掉了也一樣）", () => {
+    const short = edited();
+    const saved = sessionText(short);
+    const longer = applyToSession(short, { type: "update_caption", captionId: "caption-2", patch: { text: "又改了" } }, 30);
+    const back = restoreVersion(longer, "短版", saved, 40);
+    if (!("history" in back)) throw new Error(back.message);
+    expect(sessionText(back)).toBe(saved);
+    expect(back.log.at(-1)).toMatchObject({ label: "回到版本「短版」", command: null });
+    expect(sessionText(undoSession(back))).toBe(sessionText(longer));
+
+    const restored = restoreSession({ key: "key-1", fileName: "a", createdAt: 1 }, TEXT, snapshot(back));
+    if (!("history" in restored)) throw new Error(restored.message);
+    expect(restored.historyRestored).toBe(true);
+    expect(sessionText(restored)).toBe(saved);
+    expect(sessionText(undoSession(restored))).toBe(sessionText(longer));
+  });
+
+  it("回到和現在一樣的版本：不多一筆紀錄；內容壞掉：回傳錯誤、現在的內容不動", () => {
+    const session = edited();
+    expect(restoreVersion(session, "一樣", sessionText(session))).toBe(session);
+    expect(restoreVersion(session, "壞掉", "{")).toMatchObject({ ok: false });
   });
 
   it("重新開啟：重播紀錄後完全一致，復原與重做都能用", () => {

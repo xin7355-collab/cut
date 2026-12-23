@@ -1,24 +1,15 @@
 import { useState } from "react";
-import type { EditCommand } from "@cut/editor-core";
 import type { ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { mainVideoTrack } from "../media/plan";
 import {
-  DEFAULT_TRANSITION_SECONDS, isOwnTransition, joints, TRANSITION_CHOICES, TRANSITION_GROUPS, TRANSITION_SECONDS, transitionKind, transitionLabel,
+  DEFAULT_TRANSITION_SECONDS, isOwnTransition, jointCommands, joints, TRANSITION_CHOICES, TRANSITION_GROUPS, TRANSITION_SECONDS, transitionKind, transitionLabel,
   type Joint,
 } from "../media/transitions";
 import { toast } from "../lib/toast";
 import { Button, Help, panelSelectClass } from "./ui";
 
 type Choice = { presetId: string; duration: number } | null;
-
-/** 一個接點的轉場要改兩邊：前一段的離場、後一段的入場，同一個樣式與長度。 */
-function jointCommands({ left, right }: Joint<ClipView>, value: Choice): EditCommand[] {
-  return [
-    { type: "set_clip_creative", clipId: left.id, patch: { transitionOut: value } },
-    { type: "set_clip_creative", clipId: right.id, patch: { transitionIn: value } },
-  ];
-}
 
 const movable = ({ left, right }: Joint<ClipView>) => left.analysis.canMove && right.analysis.canMove;
 
@@ -41,7 +32,7 @@ export function TransitionPicker({ controller, view, clip }: { controller: Sessi
   const apply = (presetId: string, duration: number) => {
     if (!joint) return;
     const value = presetId ? { presetId, duration } : null;
-    controller.edit({ type: "batch", label: value ? `轉場：${transitionLabel(presetId)}` : "移除轉場", commands: jointCommands(joint, value) });
+    controller.edit({ type: "batch", label: value ? `轉場：${transitionLabel(presetId)}` : "移除轉場", commands: jointCommands(joint.left.id, joint.right.id, value) });
   };
 
   const applyToAll = () => {
@@ -49,7 +40,7 @@ export function TransitionPicker({ controller, view, clip }: { controller: Sessi
     const skipped = all.length - targets.length;
     const value: Choice = current ? { presetId: current.presetId, duration: current.duration } : null;
     const label = value ? `所有接點：${transitionLabel(value.presetId)}` : "移除所有轉場";
-    if (controller.edit({ type: "batch", label, commands: targets.flatMap((item) => jointCommands(item, value)) })) {
+    if (controller.edit({ type: "batch", label, commands: targets.flatMap(({ left, right }) => jointCommands(left.id, right.id, value)) })) {
       toast(`${value ? "已套用到" : "已拿掉"} ${targets.length} 個接點${value ? "" : "的轉場"}${skipped ? `；${skipped} 個鎖住了，沒有改` : ""}。`, "success");
     }
   };

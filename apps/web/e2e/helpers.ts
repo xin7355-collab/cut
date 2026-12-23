@@ -46,6 +46,15 @@ export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" 
   await expect(tab).toHaveAttribute("aria-selected", "true");
 }
 
+/** 對整支影片的工具一次只看一組，而且沒選片段時才看得到：先放開選著的片段，再切過去。 */
+export async function openProjectTool(page: Page, name: "加入" | "順序" | "整支" | "自動") {
+  const done = page.getByTestId("clip-panel").getByRole("button", { name: "完成", exact: true });
+  if (await done.isVisible()) await done.click();
+  const tab = page.getByRole("tablist", { name: "整支影片的工具" }).getByRole("tab", { name, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
 export async function expectNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow, "畫面不應左右溢出").toBeLessThanOrEqual(0);

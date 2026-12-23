@@ -1,70 +1,28 @@
-import {
-  AudioSample, AudioSampleSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output,
-  Quality, StreamTarget, canEncodeVideo, getFirstEncodableAudioCodec, type AudioCodec,
-} from "mediabunny";
+import { AudioSampleSource, CanvasSource, Mp4OutputFormat, Quality, canEncodeVideo, type AudioCodec } from "mediabunny";
 import { isFrozen } from "@cut/project-adapter";
-import { OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE } from "./audio";
+import { OUTPUT_SAMPLE_RATE } from "./audio";
 import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
 import { gradeKey } from "./color";
 import { FrameGrader } from "./colorGl";
-import { openAsset, type OpenedAsset } from "./decode";
-import { prepareExportAudio, type ExportAudio, type SoundMode } from "./exportAudio";
+import type { OpenedAsset } from "./decode";
+import { prepareExportAudio, type ExportAudio } from "./exportAudio";
+import {
+  audibleSegments, encodableAudio, MEMORY_LIMIT_BYTES, minutes, NO_AUDIO_SUPPORT, openAssets, openOutputFile, RenderError, requireLinked, toUserError, watchInterruption, writeAudio,
+  type ExportOptions, type OutputFile, type RenderResult,
+} from "./exportFile";
 import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } from "./fonts";
 import { forwardFrames, rasterizeFrame, rasterSource, reverseFrames, stillFrames, type FrameReader } from "./frames";
-import { gradeRaster, ImageError, rasterizeImage, releaseCanvas, type Raster } from "./image";
-import type { LinkedMedia } from "./library";
+import { gradeRaster, rasterizeImage, releaseCanvas, type Raster } from "./image";
 import { edgeFade, programFade } from "./mastering";
-import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, sourceTimeAt, videoBitrate, type QualityId, type RenderPlan, type Segment, type VisualSegment } from "./plan";
+import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, sourceTimeAt, videoBitrate, type QualityId, type Segment, type VisualSegment } from "./plan";
 import { Stage } from "./stage";
 import { needsPrevious } from "./transitions";
 import { holdReload } from "../lib/updateGate";
 
-/** 給使用者看的輸出錯誤（訊息裡有可以怎麼做）。 */
-export class RenderError extends Error {
-  override name = "RenderError";
-}
-
-export interface RenderProgress {
-  frame: number;
-  frameCount: number;
-  elapsedMs: number;
-  /** fonts：還在下載字幕字型；loudness：先把整支的聲音量一遍（拉平要先知道響度）。兩者都還沒開始做畫面。 */
-  stage?: "fonts" | "loudness";
-  /** loudness 階段的進度 0～1。 */
-  fraction?: number;
-}
-
-export interface RenderOptions {
-  plan: RenderPlan;
-  media: ReadonlyMap<string, LinkedMedia>;
+export interface RenderOptions extends ExportOptions {
   quality: QualityId;
-  fileName: string;
-  signal: AbortSignal;
-  onProgress?: (progress: RenderProgress) => void;
-  /** 聲音後製（預設 level：和電腦版 Editkin 一樣拉平到 −18 LUFS）。 */
-  sound?: SoundMode;
-  /** 整支影片開頭結尾淡入淡出（畫面從黑、聲音從無）的秒數；0 或不給 = 不淡。 */
-  fade?: number;
 }
 
-export interface RenderResult {
-  file: File;
-  width: number;
-  height: number;
-  duration: number;
-  audioCodec: AudioCodec | null;
-  /** disk：邊做邊寫進手機暫存空間；memory：整支放在記憶體（舊版 iOS 沒有寫檔功能時）。 */
-  storage: "disk" | "memory";
-  notes: string[];
-}
-
-/**
- * 只能放記憶體輸出時的上限：iPhone 上一個分頁吃到數百 MB 就可能被系統直接關掉。
- * 收尾時封裝好的資料會再複製一份成 Blob（短暫佔兩倍），加上解碼／編碼的緩衝約 100～200 MB，
- * 200 MB 讓 2 GB 記憶體的舊 iPhone 也留得住；以 estimateBytes 估（舊版 iOS 沒有聲音），1080p 約 2.7 分鐘、720p 約 6 分鐘。
- */
-export const MEMORY_LIMIT_BYTES = 200 * 1024 * 1024;
-const DISK_FILE = "cut-export.mp4";
 /** 影像與聲音以 1 秒為一段交錯送進封裝器：只送影像不送聲音的話，封裝器會把影像整段留在記憶體等聲音。 */
 const WINDOW_SECONDS = 1;
 /** 取格時往後偏一點點：避免 2.9999999 秒這種浮點誤差拿到上一格。比 240 fps 的一格（4 毫秒）小很多。 */
@@ -86,43 +44,10 @@ function* frameTimestamps(segment: Segment, asset: OpenedAsset, fps: number, fir
   }
 }
 
-/**
- * 支援就邊做邊寫進手機的暫存空間（OPFS，iOS 26 起的 Safari 可以），輸出多長都不吃記憶體；
- * 只保留最近一次的輸出，下一次輸出會覆蓋。
- */
-async function openDisk(): Promise<{ root: FileSystemDirectoryHandle; handle: FileSystemFileHandle } | null> {
-  try {
-    if (!navigator.storage?.getDirectory || typeof FileSystemFileHandle === "undefined" || !("createWritable" in FileSystemFileHandle.prototype)) return null;
-    const root = await navigator.storage.getDirectory();
-    return { root, handle: await root.getFileHandle(DISK_FILE, { create: true }) };
-  } catch {
-    return null;
-  }
-}
-
-function minutes(seconds: number): string {
-  return seconds >= 90 ? `${Math.floor(seconds / 60)} 分鐘` : `${Math.round(seconds)} 秒`;
-}
-
-function toUserError(error: unknown, interrupted: boolean, signal: AbortSignal): Error {
-  if (signal.aborted) return new DOMException("已取消輸出", "AbortError");
-  if (error instanceof RenderError) return error;
-  if (error instanceof ImageError) return new RenderError(error.message);
-  const name = error instanceof DOMException ? error.name : "";
-  const message = error instanceof Error ? error.message : String(error);
-  if (name === "QuotaExceededError") return new RenderError("手機空間不夠放輸出的影片：清出一些空間（或改用 720p）後再試一次。");
-  if (interrupted) return new RenderError("輸出被中斷了：iPhone 切到別的 App 或鎖定螢幕時會停掉網頁的影片編碼。請留在這個畫面、不要鎖定螢幕，再輸出一次。");
-  if (name === "NotReadableError" || name === "NotFoundError") return new RenderError("讀不到影片檔（手機可能清掉了暫存）：請到「專案」重新選擇影片後再輸出。");
-  return new RenderError(`輸出失敗：${message}。可以先改用 720p 再試一次；還是不行，請把這段訊息回報給開發者。`);
-}
-
 /** 依照輸出規劃，在手機上把影片逐格畫出來、混好聲音，編碼成 MP4。 */
 export async function renderVideo(options: RenderOptions): Promise<RenderResult> {
   const { plan, media, signal } = options;
-  if (plan.frameCount < 1) throw new RenderError("時間軸是空的，沒有東西可以輸出。");
-  if (plan.missingVideo.length) {
-    throw new RenderError(`還有 ${plan.missingVideo.length} 個影片或照片沒有連結：${plan.missingVideo.map((asset) => asset.name).join("、")}。請先到「專案」選它們。`);
-  }
+  requireLinked(plan);
   const size = outputSize(plan.width, plan.height, options.quality);
   const bitrate = videoBitrate(size, plan.fps);
   if (!(await canEncodeVideo("avc", { width: size.width, height: size.height, quality: new Quality({ bitrate }) }))) {
@@ -131,7 +56,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
 
   const opened = new Map<string, OpenedAsset>();
   const notes: string[] = [];
-  let output: Output | null = null;
+  let target: OutputFile | null = null;
   let audio: ExportAudio | null = null;
   let reader: FrameReader | null = null;
   let stage: Stage | null = null;
@@ -142,12 +67,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   // 寫成 as：只在 graderFor 裡建立，TypeScript 看不到那邊的指定，finally 裡會誤以為一定是 null。
   let grader = null as FrameGrader | null;
   const graderFor = () => (grader ??= new FrameGrader(() => notes.push(CPU_GRADE_NOTE)));
-  let disk: Awaited<ReturnType<typeof openDisk>> = null;
-  let interrupted = false;
-  const onVisibility = () => {
-    if (document.visibilityState === "hidden") interrupted = true;
-  };
-  document.addEventListener("visibilitychange", onVisibility);
+  const watch = watchInterruption();
   // 輸出到一半換新版會整段白做：輸出完才換（見 updateGate）。
   const releaseUpdate = holdReload();
 
@@ -157,36 +77,17 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       ...plan.video.filter((segment) => segment.kind === "video").map((segment) => segment.assetId),
       ...plan.audio.map((segment) => segment.assetId),
     ]);
-    for (const assetId of used) {
-      const linked = media.get(assetId);
-      if (!linked) continue;
-      try {
-        opened.set(assetId, await openAsset(linked));
-      } catch (error) {
-        throw new RenderError(`讀不到「${linked.file.name}」（${error instanceof Error ? error.message : String(error)}）：請到「專案」重新選擇這支影片。`);
-      }
-      signal.throwIfAborted();
-    }
+    await openAssets(used, media, signal, opened);
     for (const segment of plan.video) {
       if (segment.kind !== "video") continue;
       const asset = opened.get(segment.assetId)!;
       if (!asset.videoSink) throw new RenderError(`「${asset.name}」的影片格式這個瀏覽器解不開：請用 iPhone 的 Safari；還是不行就到「設定 > 相機 > 格式」改成「最相容」後重拍。`);
     }
 
-    const withSound = plan.audio.filter((segment) => opened.get(segment.assetId)?.hasAudio);
-    const audioSegments = withSound.filter((segment) => opened.get(segment.assetId)?.audioSink);
-    let audioCodec: AudioCodec | null = null;
-    if (audioSegments.length) {
-      audioCodec = await getFirstEncodableAudioCodec(["aac", "opus"], { numberOfChannels: OUTPUT_CHANNELS, sampleRate: OUTPUT_SAMPLE_RATE, quality: new Quality({ bitrate: AUDIO_BITRATE }) });
-    }
+    const { segments: audioSegments, hasSound } = audibleSegments(plan, opened, notes);
+    const audioCodec: AudioCodec | null = audioSegments.length ? await encodableAudio(["aac", "opus"]) : null;
     // iOS 16.4～18 的 Safari 連聲音解碼都沒有（iOS 26 才同時加上解碼與編碼）：影片有聲音卻輸出不了，要講清楚原因。
-    if (withSound.length && (!audioSegments.length || !audioCodec)) {
-      notes.push("這支手機的瀏覽器還不能在網頁裡處理聲音（iOS 26 起的 Safari 才支援），所以這次輸出的影片沒有聲音。更新 iOS 後再輸出一次就會有聲音。");
-    } else if (audioSegments.length < withSound.length) {
-      const names = [...new Set(withSound.filter((segment) => !opened.get(segment.assetId)?.audioSink).map((segment) => opened.get(segment.assetId)!.name))];
-      notes.push(`${names.join("、")} 的聲音格式這個瀏覽器解不開，那幾段會沒有聲音。`);
-    }
-    if (plan.missingAudio.length) notes.push(`沒連結的聲音素材不會出現在影片裡：${plan.missingAudio.map((asset) => asset.name).join("、")}。`);
+    if (hasSound && !audioCodec) notes.push(`${NO_AUDIO_SUPPORT}，所以這次輸出的影片沒有聲音。更新 iOS 後再輸出一次就會有聲音。`);
 
     // 畫布不會等網頁字型：先把字幕用到的字型下載好，否則畫出來的是備援字型，而且使用者不會知道。
     let captionStyle = plan.captionStyle;
@@ -215,18 +116,14 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
     }
 
-    disk = await openDisk();
-    if (!disk) {
-      const estimate = estimateBytes(plan, options.quality, Boolean(audioCodec));
-      if (estimate > MEMORY_LIMIT_BYTES) {
-        const limit = (MEMORY_LIMIT_BYTES / estimate) * plan.duration;
-        throw new RenderError(`影片太長：這支手機的瀏覽器要把整支影片放在記憶體裡輸出，${options.quality} 最多約 ${minutes(limit)}（這支約 ${Math.round(estimate / 1024 / 1024)} MB）。可以改用 720p、把影片剪短，或更新到 iOS 26 再試。`);
-      }
-    }
-    const writable = disk ? await disk.handle.createWritable() : null;
-    const target = writable ? new StreamTarget(writable, { chunked: true, chunkSize: 4 * 1024 * 1024 }) : new BufferTarget();
     // 寫進暫存檔時影像索引放最後（不必整支留在記憶體）；放記憶體時移到最前面，相簿與播放器開得比較快。
-    output = new Output({ format: new Mp4OutputFormat({ fastStart: writable ? false : "in-memory" }), target });
+    target = await openOutputFile((toDisk) => new Mp4OutputFormat({ fastStart: toDisk ? false : "in-memory" }), () => {
+      const estimate = estimateBytes(plan, options.quality, Boolean(audioCodec));
+      if (estimate <= MEMORY_LIMIT_BYTES) return;
+      const limit = (MEMORY_LIMIT_BYTES / estimate) * plan.duration;
+      throw new RenderError(`影片太長：這支手機的瀏覽器要把整支影片放在記憶體裡輸出，${options.quality} 最多約 ${minutes(limit)}（這支約 ${Math.round(estimate / 1024 / 1024)} MB）。可以改用 720p、把影片剪短，或更新到 iOS 26 再試。`);
+    });
+    const { output } = target;
 
     const canvas = document.createElement("canvas");
     canvas.width = size.width;
@@ -317,14 +214,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
         // 每一段緊接著上一段（reader 只能依序往後讀）：最後一段補到整支的長度。
         const from = Math.round((windowStart / plan.fps) * OUTPUT_SAMPLE_RATE);
         const to = windowEnd === plan.frameCount ? totalSamples : Math.round((windowEnd / plan.fps) * OUTPUT_SAMPLE_RATE);
-        if (to > from) {
-          const channels = await audio.reader.read(to - from);
-          const data = new Float32Array((to - from) * OUTPUT_CHANNELS);
-          channels.forEach((channel, plane) => data.set(channel, plane * (to - from)));
-          const sample = new AudioSample({ data, format: "f32-planar", numberOfChannels: OUTPUT_CHANNELS, sampleRate: OUTPUT_SAMPLE_RATE, timestamp: from / OUTPUT_SAMPLE_RATE });
-          await audioSource.add(sample);
-          sample.close();
-        }
+        await writeAudio(audioSource, audio.reader, from, to);
       }
       options.onProgress?.({ frame: windowEnd, frameCount: plan.frameCount, elapsedMs: performance.now() - started });
     }
@@ -336,29 +226,18 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     stage.dispose();
     await audio?.close();
     audio = null;
-    await output.finalize();
-    const data: Blob = disk ? await disk.handle.getFile() : new Blob([(target as BufferTarget).buffer!], { type: "video/mp4" });
-    return {
-      // 用 File 包一層換成好認的檔名；不會複製內容（同一塊資料）。
-      file: new File([data], options.fileName, { type: "video/mp4" }),
-      width: size.width,
-      height: size.height,
-      duration: plan.frameCount / plan.fps,
-      audioCodec,
-      storage: disk ? "disk" : "memory",
-      notes,
-    };
+    const file = await target.finish(`${options.fileStem}.mp4`, "video/mp4");
+    return { file, size, duration: plan.frameCount / plan.fps, audioCodec, storage: target.storage, notes };
   } catch (error) {
     await reader?.close().catch(() => undefined);
-    if (output && output.state !== "finalized" && output.state !== "canceled") await output.cancel().catch(() => undefined);
-    if (disk) await disk.root.removeEntry(DISK_FILE).catch(() => undefined);
-    throw toUserError(error, interrupted, signal);
+    await target?.discard();
+    throw toUserError(error, watch.interrupted(), signal);
   } finally {
     releaseUpdate();
     releaseCanvas(still?.raster.canvas ?? null);
     stage?.dispose();
     grader?.dispose();
-    document.removeEventListener("visibilitychange", onVisibility);
+    watch.stop();
     await audio?.close().catch(() => undefined);
     for (const asset of opened.values()) asset.input.dispose();
   }
@@ -372,10 +251,4 @@ function isStill(segment: VisualSegment): boolean {
 /** 同一張畫面、同一個大小、同一組濾鏡才能沿用已經縮放、套好色的畫布。 */
 function stillKey(segment: VisualSegment): string {
   return [segment.assetId, segment.kind === "image" ? "" : segment.sourceStart, segment.transform?.scale ?? 1, segment.grade ? gradeKey(segment.grade) : ""].join("|");
-}
-
-/** 下一次輸出前、或使用者按「清除」時，把上一次的暫存影片刪掉，不佔手機空間。 */
-export async function clearExportCache(): Promise<void> {
-  const disk = await openDisk();
-  await disk?.root.removeEntry(DISK_FILE).catch(() => undefined);
 }

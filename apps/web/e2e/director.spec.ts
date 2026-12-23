@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { openAutoCaptions } from "./autocaptions-steps";
-import { clipButtons, expect, expectNoHorizontalOverflow, nav } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, nav, openProjectTool } from "./helpers";
 import { makeTalkVideo, test } from "./media";
 
 /**
@@ -42,6 +42,7 @@ async function openDirector(page: Page, dir: string) {
   await done.getByRole("button", { name: "加到字幕（可復原）" }).click();
   await expect(done).toContainText("已加入 4 句字幕");
   await nav(page, "時間軸").click();
+  await openProjectTool(page, "自動");
   const panel = page.getByTestId("ai-director");
   await panel.getByText("AI 剪輯導演").click();
   return panel;
@@ -220,6 +221,7 @@ test("AI 剪輯導演：還沒有字幕時說要先產生字幕", async ({ page,
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([media.red]);
   await expect(clipButtons(page)).toHaveCount(1);
+  await openProjectTool(page, "自動");
   const panel = page.getByTestId("ai-director");
   await panel.getByText("AI 剪輯導演").click();
   await expect(page.getByTestId("ai-director-no-captions")).toContainText("先到「字幕」分頁用「自動字幕」產生");

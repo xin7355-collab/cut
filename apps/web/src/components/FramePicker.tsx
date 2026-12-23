@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { NEUTRAL_TRANSFORM, type TransformPatch } from "@cut/editor-core";
 import type { ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
@@ -9,7 +8,7 @@ import {
   type FitMode, type FramedClip, type Size,
 } from "../media/placement";
 import { toast } from "../lib/toast";
-import { Button, Help, panelSelectClass, RangeSlider } from "./ui";
+import { Button, Help, panelSelectClass, RangeSlider, Section } from "./ui";
 
 type Mode = Exclude<FitMode, "custom">;
 
@@ -44,7 +43,6 @@ const samePlace = (patch: { x: number; y: number; scale: number }, clip: FramedC
  */
 export function CanvasPicker({ controller, view }: { controller: SessionController; view: ProjectView }) {
   const media = useMedia(controller.session?.key);
-  const [open, setOpen] = useState(false);
   const main = mainVideoTrack(view);
   if (!main || !main.clips.length) return null;
 
@@ -91,33 +89,27 @@ export function CanvasPicker({ controller, view }: { controller: SessionControll
   };
 
   return (
-    <details className="group rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="canvas-picker">
-      <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
-        畫面比例（直式、方形）：{format ? shortName(format.label) : `${view.width}×${view.height}`}
-      </summary>
-      <div className="space-y-3 pb-3 leading-relaxed">
-        <p>直式適合 Reels、Shorts、限時動態。換比例時，原本完整顯示或填滿的片段會照新比例重算；自己微調過位置的片段不動。</p>
-        <div className="grid gap-2">
-          <label className="block">
-            <span className="mb-1 block text-xs text-slate-400">畫面比例</span>
-            <select value={format?.id ?? "current"} disabled={locked} onChange={(event) => changeFormat(event.target.value)} className={sectionSelectClass} aria-label="畫面比例">
-              {format ? null : <option value="current" disabled>目前：{view.width}×{view.height}（電腦版設定）</option>}
-              {CANVAS_FORMATS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs text-slate-400">所有片段怎麼擺</span>
-            <select value={overall} disabled={locked} onChange={(event) => changeMode(event.target.value as Mode)} className={sectionSelectClass} aria-label="所有片段怎麼擺">
-              <option value="fit">{MODE_LABELS.fit}</option>
-              <option value="fill">{MODE_LABELS.fill}</option>
-              {overall === "mixed" ? <option value="mixed" disabled>各段不同</option> : null}
-            </select>
-          </label>
-        </div>
-        <p className="text-xs text-slate-400">標題、字卡會跟著畫面高度等比例縮放，字幕的字級不變（都和電腦版 Editkin 一樣）。單一片段的擺法、旋轉在點選片段後的「這段的畫面」調。</p>
+    <Section title={`畫面比例（直式、方形）：${format ? shortName(format.label) : `${view.width}×${view.height}`}`} testId="canvas-picker">
+      <p>直式適合 Reels、Shorts、限時動態。換比例時，原本完整顯示或填滿的片段會照新比例重算；自己微調過位置的片段不動。</p>
+      <div className="grid gap-2">
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-400">畫面比例</span>
+          <select value={format?.id ?? "current"} disabled={locked} onChange={(event) => changeFormat(event.target.value)} className={sectionSelectClass} aria-label="畫面比例">
+            {format ? null : <option value="current" disabled>目前：{view.width}×{view.height}（電腦版設定）</option>}
+            {CANVAS_FORMATS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-400">所有片段怎麼擺</span>
+          <select value={overall} disabled={locked} onChange={(event) => changeMode(event.target.value as Mode)} className={sectionSelectClass} aria-label="所有片段怎麼擺">
+            <option value="fit">{MODE_LABELS.fit}</option>
+            <option value="fill">{MODE_LABELS.fill}</option>
+            {overall === "mixed" ? <option value="mixed" disabled>各段不同</option> : null}
+          </select>
+        </label>
       </div>
-    </details>
+      <p className="text-xs text-slate-400">標題、字卡會跟著畫面高度等比例縮放，字幕的字級不變（都和電腦版 Editkin 一樣）。單一片段的擺法、旋轉在點選片段後的「這段的畫面」調。</p>
+    </Section>
   );
 }
 

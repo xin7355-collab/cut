@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomFillSync } from "node:crypto";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -30,6 +30,8 @@ interface VideoSpec {
   sampleRate?: number;
   /** 再畫上去的 ffmpeg 濾鏡（例如右半邊換顏色）：測旋轉、裁切時分得出哪邊是哪邊。 */
   draw?: string;
+  /** 寫進檔案的拍攝時間（ISO 8601）；不給就像通訊軟體傳來的影片一樣沒有。 */
+  takenAt?: string;
 }
 
 export function makeVideo(dir: string, name: string, spec: VideoSpec): string {
@@ -39,7 +41,7 @@ export function makeVideo(dir: string, name: string, spec: VideoSpec): string {
     "-hide_banner", "-loglevel", "error", "-y",
     "-f", "lavfi", "-i", `color=c=${spec.color}:s=${size}:r=30:d=${spec.seconds}`,
     "-f", "lavfi", "-i", `sine=frequency=${spec.tone}:sample_rate=${spec.sampleRate ?? 44100}:duration=${spec.seconds}`,
-    ...(spec.draw ? ["-vf", spec.draw] : []),
+    ...(spec.draw ? ["-vf", spec.draw] : []), ...(spec.takenAt ? ["-metadata", `creation_time=${spec.takenAt}`] : []),
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path,
   ]);
   return path;
@@ -114,6 +116,31 @@ export function makeSoundVideo(dir: string, name: string, samples: Float32Array)
 export function makePhoto(dir: string, name: string, color: string, width: number, height: number): string {
   const path = join(dir, name);
   run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}`, "-frames:v", "1", path]);
+  return path;
+}
+
+/** 在 JPEG 裡加上拍攝時間（EXIF 的 DateTimeOriginal，例如「2026:12:02 10:00:00」），像相機拍的照片。 */
+export function stampPhoto(path: string, takenAt: string): string {
+  const jpeg = readFileSync(path);
+  const tiff = Buffer.alloc(64);
+  tiff.write("MM\0*", 0, "latin1");
+  tiff.writeUInt32BE(8, 4);
+  // 主目錄只有一項：指到 26 的 EXIF 子目錄；子目錄也只有一項：20 個字元的時間放在 44。
+  tiff.writeUInt16BE(1, 8);
+  tiff.writeUInt16BE(0x8769, 10);
+  tiff.writeUInt16BE(4, 12);
+  tiff.writeUInt32BE(1, 14);
+  tiff.writeUInt32BE(26, 18);
+  tiff.writeUInt16BE(1, 26);
+  tiff.writeUInt16BE(0x9003, 28);
+  tiff.writeUInt16BE(2, 30);
+  tiff.writeUInt32BE(20, 32);
+  tiff.writeUInt32BE(44, 36);
+  tiff.write(takenAt, 44, "latin1");
+  const body = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), tiff]);
+  const header = Buffer.from([0xff, 0xe1, 0, 0]);
+  header.writeUInt16BE(body.length + 2, 2);
+  writeFileSync(path, Buffer.concat([jpeg.subarray(0, 2), header, body, jpeg.subarray(2)]));
   return path;
 }
 
@@ -198,6 +225,25 @@ export async function downloadVideo(page: Page): Promise<string> {
   await page.getByRole("button", { name: "存到相簿／分享" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^手機剪輯 .+\.mp4$/);
+  return download.path();
+}
+
+/** 匯出頁改成「只要聲音」。 */
+export async function exportAudio(page: Page) {
+  await nav(page, "匯出").click();
+  await page.getByLabel("輸出什麼").selectOption("audio");
+  await expect(page.getByLabel("輸出畫質")).toHaveCount(0);
+  await page.getByRole("button", { name: "開始輸出聲音" }).click();
+  const done = page.getByTestId("render-done");
+  await expect(done).toBeVisible({ timeout: RENDER_TIMEOUT });
+  return done;
+}
+
+export async function downloadAudio(page: Page): Promise<string> {
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "存到檔案／分享" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^手機剪輯 .+\.(m4a|wav)$/);
   return download.path();
 }
 

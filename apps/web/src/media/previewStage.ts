@@ -33,7 +33,7 @@ function elementSource(element: PictureElement | null): FrameSource | null {
 }
 
 /** 影片或照片某一刻的靜止畫面。影音函式庫用到才下載：不用這種轉場的人不必多等。 */
-async function grabStill(linked: LinkedMedia, segment: VisualSegment, time: number, frame: number, box: Size): Promise<Raster | null> {
+export async function grabStill(linked: LinkedMedia, segment: VisualSegment, time: number, frame: number, box: Size): Promise<Raster | null> {
   const zoom = segment.transform?.scale ?? 1;
   if (segment.kind === "image") return rasterizeImage(linked.file, linked.file.name, box, zoom);
   const [{ openAsset }, { rasterizeFrame }] = await Promise.all([import("./decode"), import("./frames")]);

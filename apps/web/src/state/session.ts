@@ -6,11 +6,13 @@ import {
   type EditCommand, type History,
 } from "@cut/editor-core";
 
-/** 一筆修改紀錄。command 為 null 代表「還原到原始檔」。存進 IndexedDB，重新開啟時用來重建復原紀錄。 */
+/** 一筆修改紀錄。command 為 null 代表「整份換掉」：回到存過的版本（text），沒有 text 就是還原到原始檔。存進 IndexedDB，重新開啟時用來重建復原紀錄。 */
 export interface LoggedEdit {
   label: string;
   at: number;
   command: EditCommand | null;
+  /** 換成哪一份內容。整份記下來：那個版本之後被刪掉，復原紀錄照樣重建得出來。 */
+  text?: string;
 }
 
 /** file：開電腦存的專案檔；phone：在手機上用影片建立（沒有「原始檔」可以另存，沒改過也能存出）。 */
@@ -115,6 +117,20 @@ export function resetSession(session: Session, now = Date.now()): Session {
   };
 }
 
+/** 回到存過的版本，算一個可以復原的動作。和現在一模一樣時不動；內容讀不懂（資料壞掉）回傳錯誤。 */
+export function restoreVersion(session: Session, name: string, text: string, now = Date.now()): Session | ParseFailure {
+  if (sessionText(session) === text) return session;
+  const parsed = parseEditkinText(text);
+  if (!parsed.ok) return parsed;
+  const label = `回到版本「${name}」`;
+  return { ...session, history: pushHistory(session.history, parsed.doc, label), log: [...session.log, { label, at: now, command: null, text }], redo: [] };
+}
+
+/** 目前內容的文字（和存進手機的一樣）：存版本用。 */
+export function sessionText(session: Session): string {
+  return serializeEditkin(session.history.present, session.original.formatting);
+}
+
 export function undoSession(session: Session): Session {
   const last = session.log.at(-1);
   if (!session.history.past.length || !last) return session;
@@ -129,11 +145,15 @@ export function redoSession(session: Session): Session {
 
 export function snapshot(session: Session): StoredState {
   const exportedFileName = session.exported?.doc === session.history.present ? session.exported.fileName : null;
-  return { currentText: serializeEditkin(session.history.present, session.original.formatting), log: session.log, redo: session.redo, exportedFileName };
+  return { currentText: sessionText(session), log: session.log, redo: session.redo, exportedFileName };
 }
 
 function replay(original: ParsedEditkin, from: JsonObject, entry: LoggedEdit): JsonObject {
-  return entry.command ? applyEdit(from, entry.command).doc : original.doc;
+  if (entry.command) return applyEdit(from, entry.command).doc;
+  if (entry.text === undefined) return original.doc;
+  const parsed = parseEditkinText(entry.text);
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.doc;
 }
 
 /**

@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
-import type { ProjectView } from "@cut/project-adapter";
+import { formatClock, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
-import { MUSIC_VOLUMES, PHOTO_SECONDS, planAppend, planMusic, type Problem } from "../media/addMedia";
+import { MUSIC_VOLUMES, PHOTO_SECONDS, planMusic, planVisual, type Problem } from "../media/addMedia";
 import { linkMedia, type LinkedMedia } from "../media/library";
 import { saveMediaCopies } from "../media/mediaCopies";
 import { toast } from "../lib/toast";
 import { FilePickButton } from "./media";
-import { Help } from "./ui";
+import { Choice, Help, Section } from "./ui";
 
 /** iPhone 的「檔案」App 有時給不出音樂檔的類型：副檔名也列上，才選得到。 */
 const MUSIC_ACCEPT = "audio/*,.mp3,.m4a,.aac,.wav";
@@ -28,8 +28,8 @@ function seconds(value: number): string {
  */
 export function AddMedia({ controller, view, playhead }: { controller: SessionController; view: ProjectView; playhead: number }) {
   const session = controller.session!;
-  const [open, setOpen] = useState(false);
   const [photoSeconds, setPhotoSeconds] = useState<number>(3);
+  const [place, setPlace] = useState<"end" | "playhead">("end");
   const [volume, setVolume] = useState<number>(0.3);
   const [from, setFrom] = useState<"start" | "playhead">("start");
   const [busy, setBusy] = useState<string | null>(null);
@@ -56,7 +56,8 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
   const addVisual = async (files: File[], what: string) => {
     try {
       const { usable, failed } = await read(files, what);
-      const plan = planAppend(latest.current.view, usable.map(({ file, info }) => ({ name: file.name, info })), { photoSeconds });
+      const { view: current, playhead: head } = latest.current;
+      const plan = planVisual(current, usable.map(({ file, info }) => ({ name: file.name, info })), { photoSeconds, at: place === "playhead" ? head : null });
       const problems = [...failed, ...plan.problems];
       if (!plan.command) {
         toast(`沒有可以加的檔案。${describe(problems)}`, "error");
@@ -66,7 +67,8 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
       if (!controller.edit(plan.command)) return;
       remember(plan.added.map(({ assetId, index }) => [assetId, { file: usable[index]!.file, info: usable[index]!.info }] as const));
       const parts = [plan.videos ? `${plan.videos} 支影片` : "", plan.photos ? `${plan.photos} 張照片` : ""].filter(Boolean).join("、");
-      toast(`已加入 ${parts}，接在最後面。${describe(problems)}`, problems.length ? "error" : "success");
+      const where = plan.insertedAt === null ? "接在最後面" : `插在 ${formatClock(plan.insertedAt)}，後面的往後移`;
+      toast(`已加入 ${parts}，${where}。${describe(problems)}`, problems.length ? "error" : "success");
     } catch (error) {
       toast(`加入${what}時出錯：${error instanceof Error ? error.message : String(error)}。請重新整理後再試一次。`, "error");
     } finally {
@@ -102,50 +104,31 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
   const disabled = busy !== null || !view.editable.timeline;
 
   return (
-    <details className="group rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="add-media">
-      <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
-        加入影片、照片、背景音樂
-      </summary>
-      <div className="space-y-3 pb-3 leading-relaxed">
-        <p>影片和照片照選的順序接在最後面；要換位置，加好後點片段用「移到播放頭」。</p>
-        <div className="grid grid-cols-2 gap-2">
-          <FilePickButton accept="video/*" what="影片" disabled={disabled} onFiles={(files) => addVisual(files, "影片")} testId="add-video-input">＋ 影片</FilePickButton>
-          <FilePickButton accept="image/*" what="照片" disabled={disabled} onFiles={(files) => addVisual(files, "照片")} testId="add-photo-input">＋ 照片</FilePickButton>
-        </div>
-        <label className="block">
-          <span className="mb-1 block text-xs text-slate-400">每張照片顯示</span>
-          <select value={photoSeconds} disabled={disabled} onChange={(event) => setPhotoSeconds(Number(event.target.value))} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="每張照片顯示">
-            {PHOTO_SECONDS.map((value) => <option key={value} value={value}>{value} 秒</option>)}
-          </select>
-        </label>
-
-        <div className="grid grid-cols-2 gap-2 border-t border-slate-700/60 pt-3">
-          <label className="block">
-            <span className="mb-1 block text-xs text-slate-400">音樂從哪裡開始</span>
-            <select value={from} disabled={disabled} onChange={(event) => setFrom(event.target.value === "playhead" ? "playhead" : "start")} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="音樂從哪裡開始">
-              <option value="start">影片開頭</option>
-              <option value="playhead">播放頭的位置</option>
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs text-slate-400">音樂音量</span>
-            <select value={volume} disabled={disabled} onChange={(event) => setVolume(Number(event.target.value))} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="音樂音量">
-              {MUSIC_VOLUMES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </label>
-        </div>
-        <FilePickButton accept={MUSIC_ACCEPT} what="音樂檔" multiple={false} disabled={disabled} onFiles={addMusic} testId="add-music-input" className="w-full">＋ 背景音樂</FilePickButton>
-        {busy ? <p className="text-slate-400" role="status">{busy}</p> : null}
-        {!view.editable.timeline ? <p className="text-amber-200">⛔ {view.editable.reasons[0] ?? "這個專案只能檢視。"}</p> : null}
-
-        <Help summary="音樂要放在哪裡？會放多長？">
-          <p>音樂要先存在「檔案」App（例如從電腦傳過來的 MP3、M4A）。Apple Music 下載的歌有版權保護，網頁讀不到。</p>
-          <p>音樂放到影片結尾為止，比影片長的部分切掉；比影片短就放完為止。要調大小聲，點時間軸上的綠色片段。</p>
-          <p>要用「自動剪掉沒講話的空白」的話，先剪空白再加音樂：同一段時間有音樂時不能自動剪（剪完音樂會對不上畫面）。</p>
-          <p>加進來的檔案只在這支手機上處理、不會上傳；和建立專案時一樣會存一份在這支手機，重新整理後不用重選。</p>
-        </Help>
+    <Section title="加入影片、照片、背景音樂" testId="add-media">
+      <p>影片和照片照選的順序加進去；可以接在最後面，也可以插在播放頭的位置（會把那一段切開，後面的往後移）。</p>
+      <div className="grid grid-cols-2 gap-2">
+        <Choice label="影片、照片加在哪裡" value={place} disabled={disabled} onChange={setPlace} options={[{ value: "end", label: "最後面" }, { value: "playhead", label: `播放頭 ${formatClock(playhead)}` }]} />
+        <Choice label="每張照片顯示" value={photoSeconds} disabled={disabled} onChange={setPhotoSeconds} options={PHOTO_SECONDS.map((value) => ({ value, label: `${value} 秒` }))} />
       </div>
-    </details>
+      <div className="grid grid-cols-2 gap-2">
+        <FilePickButton accept="video/*" what="影片" disabled={disabled} onFiles={(files) => addVisual(files, "影片")} testId="add-video-input">＋ 影片</FilePickButton>
+        <FilePickButton accept="image/*" what="照片" disabled={disabled} onFiles={(files) => addVisual(files, "照片")} testId="add-photo-input">＋ 照片</FilePickButton>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 border-t border-slate-700/60 pt-3">
+        <Choice label="音樂從哪裡開始" value={from} disabled={disabled} onChange={setFrom} options={[{ value: "start", label: "影片開頭" }, { value: "playhead", label: "播放頭的位置" }]} />
+        <Choice label="音樂音量" value={volume} disabled={disabled} onChange={setVolume} options={MUSIC_VOLUMES} />
+      </div>
+      <FilePickButton accept={MUSIC_ACCEPT} what="音樂檔" multiple={false} disabled={disabled} onFiles={addMusic} testId="add-music-input" className="w-full">＋ 背景音樂</FilePickButton>
+      {busy ? <p className="text-slate-400" role="status">{busy}</p> : null}
+      {!view.editable.timeline ? <p className="text-amber-200">⛔ {view.editable.reasons[0] ?? "這個專案只能檢視。"}</p> : null}
+
+      <Help summary="音樂要放在哪裡？會放多長？">
+        <p>音樂要先存在「檔案」App（例如從電腦傳過來的 MP3、M4A）。Apple Music 下載的歌有版權保護，網頁讀不到。</p>
+        <p>音樂放到影片結尾為止，比影片長的部分切掉；比影片短就放完為止。要調大小聲，點時間軸上的綠色片段。</p>
+        <p>要用「自動剪掉沒講話的空白」的話，先剪空白再加音樂：同一段時間有音樂時不能自動剪（剪完音樂會對不上畫面）。</p>
+        <p>加進來的檔案只在這支手機上處理、不會上傳；和建立專案時一樣會存一份在這支手機，重新整理後不用重選。</p>
+      </Help>
+    </Section>
   );
 }

@@ -351,6 +351,8 @@ const SCENARIOS: Scenario[] = [
   },
   { name: "刪除字幕", base: "penghu-trip", commands: [{ type: "delete_caption", captionId: "caption-3" }], expect: "same" },
   { name: "字幕樣式", base: "penghu-trip", commands: [{ type: "set_caption_style", patch: { fontSize: 60, color: "#FFEE00", bold: false } }], expect: "same" },
+  { name: "改專案名稱（去掉頭尾空白）", base: "penghu-trip", commands: [{ type: "rename_project", name: "  澎湖 v2 " }], expect: "same" },
+  { name: "專案名稱空白", base: "penghu-trip", commands: [{ type: "rename_project", name: "  " }], expect: "both-refuse" },
   { name: "有關鍵影格的片段不在手機切", base: "advanced", commands: [{ type: "split_clip", clipId: "clip-animated", at: 6, newClipId: "s-1" }], expect: "ours-stricter" },
   { name: "鎖定軌不在手機改", base: "advanced", commands: [{ type: "delete_clip", clipId: "clip-locked" }], expect: "ours-stricter" },
   { name: "移動造成重疊", base: "penghu-trip", commands: [{ type: "move_clip", clipId: "clip-sunset", timelineStart: 10 }], expect: "both-refuse" },

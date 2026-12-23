@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from "dexie";
 import type { ParseFailure } from "@cut/project-adapter";
+import type { StyleParts } from "../media/myStyle";
 import { restoreSession, snapshot, type Session, type SessionOrigin, type StoredState } from "./session";
 
 /** 最近專案清單只讀這張小表；大字串（原檔、目前內容）分開放，列清單時不會整批載進記憶體。 */
@@ -26,12 +27,40 @@ interface StateRecord extends StoredState {
   key: string;
 }
 
+/** 使用者自己存的版本：清單只讀這張小表，內容（可能好幾 MB）另外放。 */
+export interface VersionMeta {
+  id: string;
+  projectKey: string;
+  name: string;
+  createdAt: number;
+  duration: number;
+  clips: number;
+  captions: number;
+}
+
+interface VersionText {
+  id: string;
+  projectKey: string;
+  text: string;
+}
+
+/** 「我的風格」：所有專案共用，刪專案不會刪。 */
+export interface SavedStyle extends StyleParts {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
 export const db = new Dexie("cut-relay") as Dexie & {
   projects: EntityTable<ProjectMeta, "key">;
   originals: EntityTable<OriginalRecord, "key">;
   states: EntityTable<StateRecord, "key">;
+  versions: EntityTable<VersionMeta, "id">;
+  versionTexts: EntityTable<VersionText, "id">;
+  styles: EntityTable<SavedStyle, "id">;
 };
 db.version(1).stores({ projects: "key, updatedAt, originalHash", originals: "key", states: "key" });
+db.version(2).stores({ versions: "id, projectKey", versionTexts: "id, projectKey", styles: "id" });
 
 function metaOf(session: Session, previous?: ProjectMeta): ProjectMeta {
   const name = typeof session.history.present.name === "string" ? session.history.present.name : session.fileName;
@@ -74,10 +103,40 @@ export async function loadProject(key: string): Promise<Session | ParseFailure |
 }
 
 export async function deleteProject(key: string): Promise<void> {
-  await db.transaction("rw", db.projects, db.originals, db.states, async () => {
+  await db.transaction("rw", [db.projects, db.originals, db.states, db.versions, db.versionTexts], async () => {
     await db.projects.delete(key);
     await db.originals.delete(key);
     await db.states.delete(key);
+    await db.versions.where("projectKey").equals(key).delete();
+    await db.versionTexts.where("projectKey").equals(key).delete();
+  });
+}
+
+/** 一個專案最多存幾個版本：每個都是完整的專案內容，無限存會吃光手機給網站的空間。 */
+export const MAX_VERSIONS = 20;
+
+/** 存一個版本。內容和上一個版本一模一樣時不重複存，回傳那個版本的名稱。 */
+export async function saveVersion(meta: Omit<VersionMeta, "id">, text: string): Promise<{ saved: true } | { saved: false; reason: "same" | "full"; name: string }> {
+  return db.transaction("rw", db.versions, db.versionTexts, async () => {
+    const existing = (await db.versions.where("projectKey").equals(meta.projectKey).toArray()).sort((a, b) => b.createdAt - a.createdAt);
+    const latest = existing[0];
+    if (latest && (await db.versionTexts.get(latest.id))?.text === text) return { saved: false as const, reason: "same" as const, name: latest.name };
+    if (existing.length >= MAX_VERSIONS) return { saved: false as const, reason: "full" as const, name: existing.at(-1)!.name };
+    const id = globalThis.crypto.randomUUID();
+    await db.versions.put({ ...meta, id });
+    await db.versionTexts.put({ id, projectKey: meta.projectKey, text });
+    return { saved: true as const };
+  });
+}
+
+export async function versionText(id: string): Promise<string | null> {
+  return (await db.versionTexts.get(id))?.text ?? null;
+}
+
+export async function deleteVersion(id: string): Promise<void> {
+  await db.transaction("rw", db.versions, db.versionTexts, async () => {
+    await db.versions.delete(id);
+    await db.versionTexts.delete(id);
   });
 }
 

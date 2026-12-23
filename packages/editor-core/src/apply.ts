@@ -2,6 +2,7 @@ import {
   alignTime, asObjects, captionIsReferenced, editabilityOf, EDITKIN_DEFAULT_LAYER, isFiniteNumber, isObject, newErrors, validateEditable,
   type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
+import { duplicateClip, insertGap, renameProject, reorderClips } from "./arrange";
 import {
   COLOR_KEYS, EditError, TRANSFORM_KEYS, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type ColorKey,
   type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
@@ -103,6 +104,10 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   set_clip_speed: "full",
   freeze_frame: "full",
   set_still_duration: "full",
+  reorder_clips: "full",
+  insert_gap: "full",
+  duplicate_clip: "full",
+  rename_project: "none",
   add_caption: "none",
   update_caption: "none",
   delete_caption: "none",
@@ -160,6 +165,16 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
     }
     case "set_still_duration":
       return { doc: setStillDuration(doc, command.clipId, command.seconds), command };
+    case "reorder_clips":
+      return { doc: reorderClips(doc, command.order), command };
+    case "insert_gap":
+      return { doc: insertGap(doc, command.at, command.seconds), command };
+    case "duplicate_clip": {
+      const newClipId = command.newClipId ?? idFactory("clip");
+      return { doc: duplicateClip(doc, command.clipId, newClipId), command: { ...command, newClipId } };
+    }
+    case "rename_project":
+      return { doc: renameProject(doc, command.name), command };
     case "add_caption": {
       const caption = { ...command.caption, id: command.caption.id ?? idFactory("caption") };
       return { doc: addCaption(doc, caption), command: { type: "add_caption", caption } };

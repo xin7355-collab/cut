@@ -37,6 +37,48 @@ export function Help({ summary, children }: { summary: string; children: ReactNo
   );
 }
 
+/** 時間軸下面可以展開的一列工具：收起來只佔一行，手機上才看得到全部有什麼。busy：正在忙的時候不讓它收起來。 */
+export function Section({ title, testId, busy = false, children }: { title: ReactNode; testId: string; busy?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="group rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open || busy} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid={testId}>
+      <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
+        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+        {title}
+      </summary>
+      <div className="space-y-3 pb-3 leading-relaxed">{children}</div>
+    </details>
+  );
+}
+
+/** Section 裡的一個選單：上面一行小字說明。 */
+export function Choice<T extends string | number>({ label, value, options, disabled = false, onChange }: {
+  label: string;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  disabled?: boolean;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-xs text-slate-400">{label}</span>
+      <select
+        value={value}
+        disabled={disabled}
+        onChange={(event) => {
+          // 選單只會給字串：照字串找回原本的值（可能是數字）。
+          const picked = options.find((option) => String(option.value) === event.target.value);
+          if (picked) onChange(picked.value);
+        }}
+        className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px] disabled:opacity-50"
+        aria-label={label}
+      >
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
 export function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-xl bg-slate-800/60 px-3 py-2">

@@ -1,3 +1,4 @@
+import type { EditCommand, TransitionInput } from "@cut/editor-core";
 import type { TransitionView } from "@cut/project-adapter";
 
 /**
@@ -119,6 +120,14 @@ export interface Joint<T> {
 export function joints<T extends { start: number; end: number }>(clips: readonly T[], fps: number): Joint<T>[] {
   const ordered = [...clips].sort((a, b) => a.start - b.start);
   return ordered.slice(1).flatMap((right, index) => (Math.abs(ordered[index]!.end - right.start) <= 0.5 / fps ? [{ left: ordered[index]!, right }] : []));
+}
+
+/** 一個接點的轉場要改兩邊：前一段的離場、後一段的入場，同一個樣式與長度；null 是拿掉。 */
+export function jointCommands(leftId: string, rightId: string, value: TransitionInput | null): [EditCommand, EditCommand] {
+  return [
+    { type: "set_clip_creative", clipId: leftId, patch: { transitionOut: value } },
+    { type: "set_clip_creative", clipId: rightId, patch: { transitionIn: value } },
+  ];
 }
 
 export interface SegmentTransition {

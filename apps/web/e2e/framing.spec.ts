@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openTool, seekSeconds } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openProjectTool, openTool, seekSeconds } from "./helpers";
 import { areaColor, downloadVideo, exportVideo, makeVideo, probe, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
@@ -41,6 +41,7 @@ test("畫面比例：橫的影片改直式、全部填滿、轉 90°、往下移
   const frame = layer.locator("..");
 
   // 第一支是橫的：畫布是 16:9。改成 9:16 直式：預覽框跟著變直，片段還是完整顯示（上下黑邊）。
+  await openProjectTool(page, "整支");
   const canvas = page.getByTestId("canvas-picker");
   await expect(canvas.locator("summary")).toContainText("16:9 橫式");
   await canvas.locator("summary").click();
@@ -137,6 +138,7 @@ test("電腦專案（沒連結影片）也能改畫面比例；有動畫的片�
   // 格式、欄位都認得，不用先看相容性說明：直接進時間軸（「開始剪輯」只會閃一下，不能拿來等）。
   await expect(page.getByTestId("timecode")).toBeVisible();
 
+  await openProjectTool(page, "整支");
   const canvas = page.getByTestId("canvas-picker");
   await canvas.locator("summary").click();
   await canvas.getByLabel("畫面比例", { exact: true }).selectOption("9:16");

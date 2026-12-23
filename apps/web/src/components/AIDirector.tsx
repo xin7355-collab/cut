@@ -7,10 +7,12 @@ import {
   AI_SETUP_DOC, ServiceError, askDirector, builtInServiceUrl, checkService, loadServiceSettings, normalizeServiceUrl, saveServiceSettings,
   type DirectorProgress, type PartFailure, type ServiceSettings,
 } from "../media/directorService";
+import { loadPunchIn, savePunchIn, withPunchIn } from "../media/punch";
 import type { TimeRange } from "../media/silence";
 import { toast } from "../lib/toast";
 import { holdScreen } from "../lib/wakeLock";
-import { Button, Help } from "./ui";
+import { PunchChoice } from "./PunchChoice";
+import { Button, Choice, Help, Section } from "./ui";
 
 type Method = "ai" | "local";
 
@@ -22,8 +24,14 @@ interface Prefs {
 
 const PREFS_KEY = "cut.director";
 const STYLES = Object.keys(STYLE_TEXT) as DirectorStyle[];
-const TARGETS: Array<{ value: number | null; label: string }> = [
-  { value: null, label: "不指定（只剪明顯多餘的）" },
+const METHODS: Array<{ value: Method; label: string }> = [
+  { value: "ai", label: "AI＋本機規則（只送字幕文字）" },
+  { value: "local", label: "本機整理（不上網）" },
+];
+const STYLE_CHOICES = STYLES.map((style) => ({ value: style, label: STYLE_TEXT[style].label }));
+/** 秒；0 是不指定。 */
+const TARGETS: Array<{ value: number; label: string }> = [
+  { value: 0, label: "不指定（只剪明顯多餘的）" },
   { value: 30, label: "約 30 秒" },
   { value: 60, label: "約 1 分鐘" },
   { value: 90, label: "約 1 分半" },
@@ -37,7 +45,7 @@ function loadPrefs(): Prefs {
     return {
       method: saved?.method === "local" ? "local" : "ai",
       style: STYLES.includes(saved?.style as DirectorStyle) ? (saved!.style as DirectorStyle) : "highlights",
-      target: TARGETS.some((option) => option.value === saved?.target) ? (saved!.target ?? null) : null,
+      target: TARGETS.some((option) => option.value === saved?.target) ? saved!.target || null : null,
     };
   } catch {
     return { method: "ai", style: "highlights", target: null };
@@ -77,7 +85,7 @@ function usageText(used: DayMonth, limits: DayMonth): string {
 export function AIDirector({ controller, view, onPreview }: { controller: SessionController; view: ProjectView; onPreview: (ranges: TimeRange[] | null) => void }) {
   const session = controller.session!;
   const doc = session.history.present;
-  const [open, setOpen] = useState(false);
+  const [punch, setPunch] = useState(loadPunchIn);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [settings, setSettings] = useState<ServiceSettings>(() => loadServiceSettings());
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -154,7 +162,7 @@ export function AIDirector({ controller, view, onPreview }: { controller: Sessio
   const apply = () => {
     if (!cut?.command) return;
     // 失敗時 controller 會顯示原因（例如這份專案的字幕只能檢視）；畫面保留，讓使用者看完再決定。
-    if (!controller.edit(cut.command)) return;
+    if (!controller.edit(punch ? withPunchIn(doc, view, cut.command) : cut.command)) return;
     setStatus({ kind: "idle" });
     toast(`已剪掉 ${cut.lines.length} 句，共 ${seconds(cut.removedSeconds)}。不滿意可以按上方的「復原」。`, "success");
   };
@@ -169,126 +177,105 @@ export function AIDirector({ controller, view, onPreview }: { controller: Sessio
   }, [cut]);
 
   return (
-    <details className="group rounded-xl bg-slate-800/50 px-3 text-sm text-slate-300" open={open || running} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="ai-director">
-      <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
-        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
-        AI 剪輯導演（看字幕挑出要剪的句子）
-      </summary>
-      <div className="space-y-3 pb-3 leading-relaxed">
-        {!lines.length ? (
-          <p data-testid="ai-director-no-captions">這個專案還沒有字幕：先到「字幕」分頁用「自動字幕」產生，再回來這裡挑要剪的句子。</p>
-        ) : (
-          <>
-            <p>依字幕找出語助詞、重講的句子；用 AI 時還會挑離題、太長的部分。剪之前每一句都可以取消，時間軸上會先用紅色標出來。</p>
-            <div className="grid gap-2">
-              <label className="block">
-                <span className="mb-1 block text-xs text-slate-400">誰來挑</span>
-                <select value={prefs.method} disabled={running} onChange={(event) => choose({ method: event.target.value as Method })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="誰來挑">
-                  <option value="ai">AI＋本機規則（只送字幕文字）</option>
-                  <option value="local">本機整理（不上網）</option>
-                </select>
-              </label>
-              {prefs.method === "ai" ? (
-                <>
-                  <label className="block">
-                    <span className="mb-1 block text-xs text-slate-400">剪成什麼樣子</span>
-                    <select value={prefs.style} disabled={running} onChange={(event) => choose({ style: event.target.value as DirectorStyle })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="剪成什麼樣子">
-                      {STYLES.map((style) => <option key={style} value={style}>{STYLE_TEXT[style].label}</option>)}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-xs text-slate-400">剪完大約多長</span>
-                    <select value={prefs.target ?? ""} disabled={running} onChange={(event) => choose({ target: event.target.value ? Number(event.target.value) : null })} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px]" aria-label="剪完大約多長">
-                      {TARGETS.map((option) => <option key={option.label} value={option.value ?? ""}>{option.label}</option>)}
-                    </select>
-                  </label>
-                </>
-              ) : null}
+    <Section title="AI 剪輯導演（看字幕挑出要剪的句子）" testId="ai-director" busy={running}>
+      {!lines.length ? (
+        <p data-testid="ai-director-no-captions">這個專案還沒有字幕：先到「字幕」分頁用「自動字幕」產生，再回來這裡挑要剪的句子。</p>
+      ) : (
+        <>
+          <p>依字幕找出語助詞、重講的句子；用 AI 時還會挑離題、太長的部分。剪之前每一句都可以取消，時間軸上會先用紅色標出來。</p>
+          <div className="grid gap-2">
+            <Choice label="誰來挑" value={prefs.method} disabled={running} options={METHODS} onChange={(method) => choose({ method })} />
+            {prefs.method === "ai" ? (
+              <>
+                <Choice label="剪成什麼樣子" value={prefs.style} disabled={running} options={STYLE_CHOICES} onChange={(style) => choose({ style })} />
+                <Choice label="剪完大約多長" value={prefs.target ?? 0} disabled={running} options={TARGETS} onChange={(target) => choose({ target: target || null })} />
+              </>
+            ) : null}
+            <PunchChoice value={punch} disabled={running} onChange={(value) => { setPunch(value); savePunchIn(value); }} />
+          </div>
+
+          {status.kind === "running" ? (
+            <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="ai-director-progress">
+              <p role="status">
+                {status.progress
+                  ? `請 AI 看第 ${status.progress.part}／${status.progress.parts} 段${status.progress.retry ? `（連線不穩，重試第 ${status.progress.retry} 次）` : ""}…`
+                  : "準備中…"}
+              </p>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="AI 挑段落進度" aria-valuemin={0} aria-valuemax={status.progress?.parts ?? 1} aria-valuenow={(status.progress?.part ?? 1) - 1}>
+                <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${status.progress ? ((status.progress.part - 1) / status.progress.parts) * 100 : 0}%` }} />
+              </div>
+              <p className="text-xs text-slate-400">AI 忙的時候會排隊等一下，一段最多約 3 分鐘；畫面會保持亮著。</p>
+              <Button tone="ghost" className="w-full" onClick={() => abort.current?.abort()}>取消</Button>
             </div>
-
-            {status.kind === "running" ? (
-              <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="ai-director-progress">
-                <p role="status">
-                  {status.progress
-                    ? `請 AI 看第 ${status.progress.part}／${status.progress.parts} 段${status.progress.retry ? `（連線不穩，重試第 ${status.progress.retry} 次）` : ""}…`
-                    : "準備中…"}
+          ) : ready && status.kind === "done" && cut ? (
+            <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="ai-director-result">
+              {suggestions.length ? (
+                <p className="text-slate-100" data-testid="ai-director-summary">
+                  建議剪掉 {suggestions.length} 句；勾選的 {cut.lines.length} 句共 {seconds(cut.removedSeconds)}（時間軸上紅色的地方）。影片約 {seconds(view.duration)} → {seconds(Math.max(0, view.duration - cut.removedSeconds))}。
                 </p>
-                <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="AI 挑段落進度" aria-valuemin={0} aria-valuemax={status.progress?.parts ?? 1} aria-valuenow={(status.progress?.part ?? 1) - 1}>
-                  <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${status.progress ? ((status.progress.part - 1) / status.progress.parts) * 100 : 0}%` }} />
-                </div>
-                <p className="text-xs text-slate-400">AI 忙的時候會排隊等一下，一段最多約 3 分鐘；畫面會保持亮著。</p>
-                <Button tone="ghost" className="w-full" onClick={() => abort.current?.abort()}>取消</Button>
-              </div>
-            ) : ready && status.kind === "done" && cut ? (
-              <div className="space-y-2 rounded-xl bg-slate-900/70 p-3" data-testid="ai-director-result">
-                {suggestions.length ? (
-                  <p className="text-slate-100" data-testid="ai-director-summary">
-                    建議剪掉 {suggestions.length} 句；勾選的 {cut.lines.length} 句共 {seconds(cut.removedSeconds)}（時間軸上紅色的地方）。影片約 {seconds(view.duration)} → {seconds(Math.max(0, view.duration - cut.removedSeconds))}。
-                  </p>
-                ) : (
-                  <p className="text-slate-100" data-testid="ai-director-summary">沒有找到要剪的句子。{status.method === "local" ? "本機整理只找語助詞和重講的句子；想剪離題的部分可以改用 AI。" : ""}</p>
-                )}
-                {status.summaries.length ? <p className="text-slate-300">AI：{status.summaries.join("；")}</p> : null}
-                {status.failures.length ? (
-                  <ul className="list-disc space-y-1 pl-5 text-amber-200" data-testid="ai-director-failures">
-                    {status.failures.map((item) => (
-                      <li key={item.index}>第 {item.index} 段（{formatClock(item.start)}–{formatClock(item.end)}）沒有 AI 建議：{item.message}</li>
-                    ))}
-                  </ul>
-                ) : null}
-                {suggestions.length ? (
-                  <ul className="divide-y divide-slate-800" aria-label="建議剪掉的句子" data-testid="ai-director-lines">
-                    {suggestions.map((line) => {
-                      const verdict = status.verdicts.get(line.id)!;
-                      return (
-                        <li key={line.id}>
-                          <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
-                            <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400" checked={selected.has(line.id)} onChange={() => toggle(line.id)} aria-label={`剪掉 ${formatClock(line.start)} ${line.text}`} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-slate-100 [overflow-wrap:anywhere]">{line.text}</span>
-                              <span className="block text-xs text-slate-400">{formatClock(line.start)}・{verdict.reason}・{verdict.source === "ai" ? "AI" : "本機"}</span>
-                            </span>
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-                {blockedReasons.length ? (
-                  <ul className="list-disc space-y-1 pl-5 text-amber-200" data-testid="ai-director-blocked">
-                    {blockedReasons.map(([reason, count]) => <li key={reason}>{count} 句剪不了：{reason}</li>)}
-                  </ul>
-                ) : null}
-                {status.used && status.limits ? <p className="text-xs text-slate-400" data-testid="ai-director-usage">AI 次數：{usageText(status.used, status.limits)}</p> : null}
-                {!editable ? <p className="text-amber-200">⛔ {view.editable.reasons[0] ?? "這個專案只能檢視。"}</p> : null}
-                {cut.command ? <Button tone="primary" className="w-full" disabled={!editable} onClick={apply}>剪掉勾選的 {cut.lines.length} 句（可復原）</Button> : null}
-                <Button tone="ghost" className="w-full" onClick={() => setStatus({ kind: "idle" })}>不剪了</Button>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {stale ? <p className="text-amber-200">專案剛剛改過，剛才挑的句子位置對不上了，請重新產生一次。</p> : null}
-                {aiNotReady ? <p className="text-amber-200">{settings.url ? "還沒輸入通關密語：" : "還沒設定 AI 服務："}到下面的「AI 服務設定」設定好，或先改用「本機整理」。</p> : null}
-                <Button tone="primary" className="w-full" disabled={!editable || aiNotReady} onClick={() => void run()}>產生剪輯建議</Button>
-                {status.kind === "error" ? <p className="rounded-xl bg-rose-950/60 p-3 text-rose-100" role="alert" data-testid="ai-director-error">{status.message}</p> : null}
-              </div>
-            )}
-          </>
-        )}
+              ) : (
+                <p className="text-slate-100" data-testid="ai-director-summary">沒有找到要剪的句子。{status.method === "local" ? "本機整理只找語助詞和重講的句子；想剪離題的部分可以改用 AI。" : ""}</p>
+              )}
+              {status.summaries.length ? <p className="text-slate-300">AI：{status.summaries.join("；")}</p> : null}
+              {status.failures.length ? (
+                <ul className="list-disc space-y-1 pl-5 text-amber-200" data-testid="ai-director-failures">
+                  {status.failures.map((item) => (
+                    <li key={item.index}>第 {item.index} 段（{formatClock(item.start)}–{formatClock(item.end)}）沒有 AI 建議：{item.message}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {suggestions.length ? (
+                <ul className="divide-y divide-slate-800" aria-label="建議剪掉的句子" data-testid="ai-director-lines">
+                  {suggestions.map((line) => {
+                    const verdict = status.verdicts.get(line.id)!;
+                    return (
+                      <li key={line.id}>
+                        <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
+                          <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-amber-400" checked={selected.has(line.id)} onChange={() => toggle(line.id)} aria-label={`剪掉 ${formatClock(line.start)} ${line.text}`} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-slate-100 [overflow-wrap:anywhere]">{line.text}</span>
+                            <span className="block text-xs text-slate-400">{formatClock(line.start)}・{verdict.reason}・{verdict.source === "ai" ? "AI" : "本機"}</span>
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+              {blockedReasons.length ? (
+                <ul className="list-disc space-y-1 pl-5 text-amber-200" data-testid="ai-director-blocked">
+                  {blockedReasons.map(([reason, count]) => <li key={reason}>{count} 句剪不了：{reason}</li>)}
+                </ul>
+              ) : null}
+              {status.used && status.limits ? <p className="text-xs text-slate-400" data-testid="ai-director-usage">AI 次數：{usageText(status.used, status.limits)}</p> : null}
+              {!editable ? <p className="text-amber-200">⛔ {view.editable.reasons[0] ?? "這個專案只能檢視。"}</p> : null}
+              {cut.command ? <Button tone="primary" className="w-full" disabled={!editable} onClick={apply}>剪掉勾選的 {cut.lines.length} 句（可復原）</Button> : null}
+              <Button tone="ghost" className="w-full" onClick={() => setStatus({ kind: "idle" })}>不剪了</Button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {stale ? <p className="text-amber-200">專案剛剛改過，剛才挑的句子位置對不上了，請重新產生一次。</p> : null}
+              {aiNotReady ? <p className="text-amber-200">{settings.url ? "還沒輸入通關密語：" : "還沒設定 AI 服務："}到下面的「AI 服務設定」設定好，或先改用「本機整理」。</p> : null}
+              <Button tone="primary" className="w-full" disabled={!editable || aiNotReady} onClick={() => void run()}>產生剪輯建議</Button>
+              {status.kind === "error" ? <p className="rounded-xl bg-rose-950/60 p-3 text-rose-100" role="alert" data-testid="ai-director-error">{status.message}</p> : null}
+            </div>
+          )}
+        </>
+      )}
 
-        <ServiceSettingsPanel settings={settings} onSaved={setSettings} />
+      <ServiceSettingsPanel settings={settings} onSaved={setSettings} />
 
-        <Help summary="AI 會看到什麼？">
-          <p>只送字幕文字和每句的秒數（例如「3｜2.5 秒｜今天去澎湖」）；影片、聲音、檔名都不會離開手機。</p>
-          <p>先送到你自己的 AI 服務（Cloudflare），再轉給 AI 供應商（預設 Groq：不拿來訓練；在 Groq 後台開 Zero Data Retention 就完全不保留）。服務不記錄字幕內容。</p>
-          <p>字幕裡有不想讓別人看到的內容時，改用「本機整理」：完全不上網。</p>
-        </Help>
-        <Help summary="怎麼決定剪哪裡？">
-          <p>本機整理：整句只有「嗯、呃、那個、然後」這類語助詞的剪掉；8 秒內把同一句重講一次的，剪掉前面那次。</p>
-          <p>AI：只回答「第幾句到第幾句可以剪、為什麼」，不會改字幕文字；有指定長度時會挑到大約那個長度。</p>
-          <p>剪的時候連同這幾句前後的停頓一起剪，但會留 0.25 秒，接起來比較自然；疊了背景音樂、或片段太短的地方不剪，並說明原因。</p>
-        </Help>
-      </div>
-    </details>
+      <Help summary="AI 會看到什麼？">
+        <p>只送字幕文字和每句的秒數（例如「3｜2.5 秒｜今天去澎湖」）；影片、聲音、檔名都不會離開手機。</p>
+        <p>先送到你自己的 AI 服務（Cloudflare），再轉給 AI 供應商（預設 Groq：不拿來訓練；在 Groq 後台開 Zero Data Retention 就完全不保留）。服務不記錄字幕內容。</p>
+        <p>字幕裡有不想讓別人看到的內容時，改用「本機整理」：完全不上網。</p>
+      </Help>
+      <Help summary="怎麼決定剪哪裡？">
+        <p>本機整理：整句只有「嗯、呃、那個、然後」這類語助詞的剪掉；8 秒內把同一句重講一次的，剪掉前面那次。</p>
+        <p>AI：只回答「第幾句到第幾句可以剪、為什麼」，不會改字幕文字；有指定長度時會挑到大約那個長度。</p>
+        <p>剪的時候連同這幾句前後的停頓一起剪，但會留 0.25 秒，接起來比較自然；疊了背景音樂、或片段太短的地方不剪，並說明原因。</p>
+      </Help>
+    </Section>
   );
 }
 

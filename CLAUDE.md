@@ -91,6 +91,8 @@
   - `apps/web/src/media/stage.ts`：畫一格（位置 → 濾鏡 → 轉場），輸出（`render.ts`＋`frames.ts`）和預覽（`previewStage.ts`）共用：新的畫面效果加在這裡，不要兩邊各寫一次。
     平常預覽走 `<video>`＋CSS，`needsStage()` 說需要時才用畫布。
   - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
+  - 換順序、插入、複製：`packages/editor-core/src/arrange.ts`；`media/takenAt.ts`（拍攝時間，不用檔案修改時間）、`punch.ts`（剪開的地方一大一小）、`myStyle.ts`（我的風格）、
+    `cover.ts`（封面，`renderFrame` 畫任何一格）、`renderAudio.ts`（只輸出聲音）；三種輸出共用 `exportFile.ts`。風格與版本存 IndexedDB（`state/storage.ts`），不進專案檔。
   - 變速、倒轉、定格：`packages/project-adapter/src/timing.ts`（時間對應只在這裡算）＋`editor-core/src/retime.ts`（指令）＋`media/speed.ts`＋`media/timeStretch.ts`（維持音高）＋`components/SpeedPicker.tsx`。
   - 掌鏡自己的資料一律放 `cut` 欄位（格式在 `docs/editkin-compatibility/SCHEMA.md` §8）；Editkin 沒有的指令要加進 `OWN_COMMANDS`（對照測試會跳過）。
   - `apps/web/src/media/color.ts`（Editkin 調色公式＋3D 色彩表，Node 可測）＋`colorGl.ts`（WebGL2 查表、CPU 備援）＋`components/ColorPicker.tsx`：濾鏡（`set_clip_color`）。

@@ -128,6 +128,13 @@ export type EditCommand =
   | { type: "freeze_frame"; clipId: string; at: number; seconds: number; freezeId?: string; rightId?: string }
   /** 掌鏡自己的：照片、定格停留幾秒，後面跟著移。 */
   | { type: "set_still_duration"; clipId: string; seconds: number }
+  /** 掌鏡自己的：主畫面片段換順序（order 是全部片段的新順序）；字幕、音效跟著自己那一段走。 */
+  | { type: "reorder_clips"; order: string[] }
+  /** 掌鏡自己的：在主畫面的接縫空出幾秒，後面往後移（插入素材用）。 */
+  | { type: "insert_gap"; at: number; seconds: number }
+  /** 掌鏡自己的：複製一段接在後面；不給 newClipId 就自動產生。 */
+  | { type: "duplicate_clip"; clipId: string; newClipId?: string }
+  | { type: "rename_project"; name: string }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
   | { type: "delete_caption"; captionId: string }
@@ -152,6 +159,10 @@ const LABELS: Record<EditCommand["type"], string> = {
   set_clip_speed: "變速",
   freeze_frame: "定格",
   set_still_duration: "停留時間",
+  reorder_clips: "換順序",
+  insert_gap: "空出位置",
+  duplicate_clip: "複製片段",
+  rename_project: "改名稱",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
   delete_caption: "刪除字幕",
@@ -160,7 +171,9 @@ const LABELS: Record<EditCommand["type"], string> = {
 };
 
 /** Editkin 沒有的指令。 */
-export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set(["set_clip_speed", "freeze_frame", "set_still_duration"]);
+export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set([
+  "set_clip_speed", "freeze_frame", "set_still_duration", "reorder_clips", "insert_gap", "duplicate_clip",
+]);
 
 export function commandLabel(command: EditCommand): string {
   return command.type === "batch" ? command.label : LABELS[command.type];

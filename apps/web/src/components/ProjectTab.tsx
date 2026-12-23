@@ -166,7 +166,7 @@ function CurrentProject({ controller, view, onStart }: { controller: SessionCont
     <Card>
       <div className="mb-3">
         <div className="text-xs text-slate-400">目前專案</div>
-        <h2 className="text-xl font-semibold" data-testid="project-name">{view.name}</h2>
+        <ProjectName controller={controller} name={view.name} />
         <div className="text-sm text-slate-400">{view.width}×{view.height}・{Number(view.fps.toFixed(3))} fps・{formatClock(view.duration)}</div>
       </div>
       <div className="mb-3 grid grid-cols-3 gap-2 text-center">
@@ -220,6 +220,33 @@ function CurrentProject({ controller, view, onStart }: { controller: SessionCont
       </div>
       ) : null}
     </Card>
+  );
+}
+
+/** 專案名稱：輸出的影片、封面照片的檔名也用它，所以要改得到。 */
+function ProjectName({ controller, name }: { controller: SessionController; name: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft === null) {
+    return (
+      <div className="flex items-start gap-2">
+        <h2 className="min-w-0 flex-1 text-xl font-semibold [overflow-wrap:anywhere]" data-testid="project-name">{name}</h2>
+        <Button tone="ghost" onClick={() => setDraft(name)}>改名</Button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="flex gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        // 改名失敗（空白）時留在輸入框，讓使用者接著改。
+        if (draft.trim() === name || controller.edit({ type: "rename_project", name: draft })) setDraft(null);
+      }}
+    >
+      <input value={draft} onChange={(event) => setDraft(event.target.value)} autoFocus maxLength={80} className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-base" aria-label="專案名稱" />
+      <Button type="submit" tone="primary">好</Button>
+      <Button tone="ghost" onClick={() => setDraft(null)}>取消</Button>
+    </form>
   );
 }
 
