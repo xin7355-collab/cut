@@ -38,13 +38,13 @@ describe("cssColor／fontString", () => {
   });
 
   it("字型：粗體、斜體、引號包起來、後面接手機有的中文字型；字型名稱裡的引號拿掉", () => {
-    expect(fontString({ fontFamily: "Noto Sans TC", fontSize: 54, color: "#fff", bold: true, italic: true }, 36)).toBe(
+    expect(fontString({ fontFamily: "Noto Sans TC", bold: true, italic: true }, 36)).toBe(
       'italic bold 36px "Noto Sans TC", "PingFang TC", "Noto Sans CJK TC", "Heiti TC", "Microsoft JhengHei", sans-serif',
     );
-    expect(fontString({ fontFamily: 'Evil", serif; x', fontSize: 54, color: "#fff", bold: false, italic: false }, 20)).toBe(
+    expect(fontString({ fontFamily: 'Evil", serif; x', bold: false, italic: false }, 20)).toBe(
       '20px "Evil, serif; x", "PingFang TC", "Noto Sans CJK TC", "Heiti TC", "Microsoft JhengHei", sans-serif',
     );
-    expect(fontString({ fontFamily: "PingFang TC", fontSize: 54, color: "#fff", bold: false, italic: false }, 20).match(/PingFang TC/g)).toHaveLength(1);
+    expect(fontString({ fontFamily: "PingFang TC", bold: false, italic: false }, 20).match(/PingFang TC/g)).toHaveLength(1);
   });
 
   it("字型清單：備援只放系統字型（網頁字型輸出到一半才下載完會換字型）；選的字型是空字串時只用系統字型", () => {

@@ -1,6 +1,8 @@
 import { asObjects, isFiniteNumber, isObject, num, str, type JsonObject } from "./json";
-import { analyzeClip, captionIsReferenced, type ClipAnalysis } from "./analysis";
+import { analyzeClip, externalReferences, type ClipAnalysis } from "./analysis";
 import { schemaStatusOf, type SchemaStatus } from "./format";
+import { graphicsOf, type GraphicView } from "./graphics";
+import { backdropOf, isWhole, motionOf, shapeOf, type Backdrop, type ClipShape, type SlowZoom } from "./own";
 import { timingOf, type ClipTiming } from "./timing";
 
 export type AssetKind = "video" | "audio" | "image" | "other";
@@ -57,6 +59,14 @@ export interface ClipView {
   /** 調色值（Editkin 的 ColorAdjustments，只收數字）；片段沒有調色資料是 null。缺的值由使用的一方照 Editkin 補預設。 */
   color: Readonly<Record<string, number>> | null;
   transform: TransformView;
+  /** 鏡頭慢慢推近、拉遠；不動是 null。 */
+  motion: SlowZoom | null;
+  /** 疊加畫面的形狀；長方形是 null。 */
+  shape: ClipShape | null;
+  /** 整支都顯示（圖片、浮水印）：時間跟著主畫面走。 */
+  whole: boolean;
+  /** 在電腦上關掉的圖層，或只用來控制別的圖層的（調整、控制圖層）：Editkin 不畫它本身、也不出聲。 */
+  hidden: boolean;
   analysis: ClipAnalysis;
 }
 
@@ -117,6 +127,10 @@ export interface ProjectView {
   tracks: TrackView[];
   captions: CaptionView[];
   captionStyle: CaptionStyleView | null;
+  /** 標題字卡、貼圖（Editkin 的 motionGraphics），照存檔的順序：後面的畫在上面。 */
+  graphics: GraphicView[];
+  /** 畫面蓋不滿時後面放什麼；null 是黑色。 */
+  backdrop: Backdrop | null;
   editable: Editability;
 }
 
@@ -176,6 +190,11 @@ function transformOf(value: unknown): TransformView {
   return { x: pick("x"), y: pick("y"), scale: pick("scale", (value) => value > 0), rotation: pick("rotation"), opacity: pick("opacity", (value) => value >= 0 && value <= 1) };
 }
 
+/** Editkin 0.15 的輸出：layer.enabled 不是 false、role 是 content（或沒寫）才是看得到、聽得到的內容。 */
+function isHidden(layer: unknown): boolean {
+  return isObject(layer) && (layer.enabled === false || (layer.role !== undefined && layer.role !== "content"));
+}
+
 /** 和剪輯核心同一個判斷（isObject）：不是物件的值不算轉場。 */
 function transitionOf(value: unknown): TransitionView | null {
   if (!isObject(value)) return null;
@@ -231,6 +250,10 @@ export function buildView(doc: JsonObject): ProjectView {
         transitionOut: transitionOf(creative?.transitionOut),
         color: colorOf(clip.color),
         transform: transformOf(clip.transform),
+        motion: motionOf(clip),
+        shape: shapeOf(clip),
+        whole: isWhole(clip),
+        hidden: isHidden(clip.layer),
         analysis: analyzeClip(doc, trackIndex, clipIndex),
       };
     }),
@@ -252,7 +275,7 @@ export function buildView(doc: JsonObject): ProjectView {
       end: start + duration,
       translation,
       templateOwned: isObject(caption.templateOwner),
-      deletable: editable.captions && captionIsReferenced(doc, id).length === 0,
+      deletable: editable.captions && externalReferences(doc, id).length === 0,
     };
   });
 
@@ -273,10 +296,11 @@ export function buildView(doc: JsonObject): ProjectView {
     };
   }
 
+  const graphics = graphicsOf(doc);
   const ends = [
     ...tracks.flatMap((track) => track.clips.map((clip) => clip.end)),
     ...captions.map((caption) => caption.end),
-    ...asObjects(doc.motionGraphics).map((graphic) => (num(graphic.timelineStart) ?? 0) + (num(graphic.duration) ?? 0)),
+    ...graphics.map((graphic) => graphic.end),
   ].filter(isFiniteNumber);
 
   return {
@@ -294,6 +318,8 @@ export function buildView(doc: JsonObject): ProjectView {
     tracks,
     captions,
     captionStyle,
+    graphics,
+    backdrop: backdropOf(doc),
     editable,
   };
 }

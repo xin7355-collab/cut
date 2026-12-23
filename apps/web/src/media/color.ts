@@ -117,7 +117,7 @@ export function splineTable(points: readonly [number, number][]): Uint8Array {
 }
 
 /** Rec.709 相機 OETF（Editkin 線性白平衡用的轉換）。 */
-const decode709 = (value: number) => (value < 0.081 ? value / 4.5 : ((value + 0.099) / 1.099) ** (1 / 0.45));
+export const decode709 = (value: number) => (value < 0.081 ? value / 4.5 : ((value + 0.099) / 1.099) ** (1 / 0.45));
 const encode709 = (value: number) => (value < 0.018 ? value * 4.5 : 1.099 * value ** 0.45 - 0.099);
 
 /** ffmpeg eq 的整數公式（vf_eq.c process_c）：contrast、brightness 都是 float。回傳 null 代表這個平面不動。 */

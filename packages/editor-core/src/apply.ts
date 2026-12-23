@@ -1,5 +1,5 @@
 import {
-  alignTime, asObjects, captionIsReferenced, editabilityOf, EDITKIN_DEFAULT_LAYER, isFiniteNumber, isObject, newErrors, validateEditable,
+  alignTime, asObjects, editabilityOf, EDITKIN_DEFAULT_LAYER, externalReferences, isFiniteNumber, isObject, isWhole, newErrors, validateEditable,
   type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import { duplicateClip, insertGap, renameProject, reorderClips } from "./arrange";
@@ -7,6 +7,7 @@ import {
   COLOR_KEYS, EditError, TRANSFORM_KEYS, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type ColorKey,
   type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
 } from "./commands";
+import { addMotionGraphic, addTrack, deleteMotionGraphic, releaseWhole, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
 import { freezeFrame, setClipSpeed, setStillDuration, sliceFields } from "./retime";
 import {
   clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
@@ -68,6 +69,7 @@ export function applyEdit(doc: JsonObject, command: EditCommand, options: ApplyO
     resolved = result.command;
     next = settleTransitions(doc, result.doc, SETTLE_MODE[command.type]);
   }
+  next = settleWhole(next);
   const problems = newErrors(issuesOf(doc), issuesOf(next));
   if (problems.length) throw new EditError(`這樣改 Editkin 會打不開：${problems[0]!.message}`, "WOULD_BREAK_EDITKIN");
   return { doc: next, command: resolved };
@@ -98,8 +100,12 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   set_clip_color: "none",
   // 和調色同一條快速路徑：只換片段的位置值。
   update_clip_transform: "none",
-  // Editkin 沒有快速路徑：走完整路徑整理轉場（軌道沒有被換掉，實際上不會改到轉場）。
+  // 下面這些 Editkin 沒有快速路徑：走完整路徑整理轉場（原本的軌道沒有被換掉，實際上不會改到轉場）。
   set_project_resolution: "full",
+  add_track: "full",
+  add_motion_graphic: "full",
+  update_motion_graphic: "full",
+  delete_motion_graphic: "full",
   // 掌鏡自己的指令：長度會變，轉場可能比片段長，要完整整理。
   set_clip_speed: "full",
   freeze_frame: "full",
@@ -107,6 +113,8 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   reorder_clips: "full",
   insert_gap: "full",
   duplicate_clip: "full",
+  set_clip_own: "none",
+  set_project_own: "none",
   rename_project: "none",
   add_caption: "none",
   update_caption: "none",
@@ -122,7 +130,11 @@ function batchSettleMode(commands: readonly EditCommand[]): SettleMode {
   return "full";
 }
 
-function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch" }>, idFactory: IdFactory): ApplyResult {
+/** 直接改片段時間的動作：對「整支都顯示」的圖片做，就是不要它再跟著整支走了。 */
+const RETIMING: ReadonlySet<EditCommand["type"]> = new Set(["split_clip", "move_clip", "trim_clip_start", "trim_clip_end", "set_still_duration"]);
+
+function applyRaw(before: JsonObject, command: Exclude<EditCommand, { type: "batch" }>, idFactory: IdFactory): ApplyResult {
+  const doc = "clipId" in command && RETIMING.has(command.type) ? releaseWhole(before, command.clipId) : before;
   switch (command.type) {
     case "split_clip": {
       const newClipId = command.newClipId ?? idFactory("clip");
@@ -156,6 +168,14 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
       return { doc: updateClipTransform(doc, command.clipId, command.patch), command };
     case "set_project_resolution":
       return { doc: setProjectResolution(doc, command.width, command.height), command };
+    case "add_track":
+      return { doc: addTrack(doc, command.track), command };
+    case "add_motion_graphic":
+      return { doc: addMotionGraphic(doc, command.graphic), command };
+    case "update_motion_graphic":
+      return { doc: updateMotionGraphic(doc, command.graphicId, command.patch), command };
+    case "delete_motion_graphic":
+      return { doc: deleteMotionGraphic(doc, command.graphicId), command };
     case "set_clip_speed":
       return { doc: setClipSpeed(doc, command.clipId, command.speed), command };
     case "freeze_frame": {
@@ -173,6 +193,10 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
       const newClipId = command.newClipId ?? idFactory("clip");
       return { doc: duplicateClip(doc, command.clipId, newClipId), command: { ...command, newClipId } };
     }
+    case "set_clip_own":
+      return { doc: setClipOwn(doc, command.clipId, command.patch), command };
+    case "set_project_own":
+      return { doc: setProjectOwn(doc, command.patch), command };
     case "rename_project":
       return { doc: renameProject(doc, command.name), command };
     case "add_caption": {
@@ -427,7 +451,8 @@ function smartCutClip(doc: JsonObject, clipId: string, keepRanges: readonly Keep
   const clipStart = num(clip.timelineStart);
   const clipEnd = clipStart + duration;
   for (const other of asObjects(doc.tracks).flatMap((track) => asObjects(track.clips))) {
-    if (other.id !== clipId && startOf(other) < clipEnd - EPSILON && clipStart < endOf(other) - EPSILON) {
+    // 「整支都顯示」的圖片剪完會自己對齊新的長度，不會對不上。
+    if (other.id !== clipId && !isWhole(other) && startOf(other) < clipEnd - EPSILON && clipStart < endOf(other) - EPSILON) {
       throw new EditError("同一段時間還有其他片段（例如背景音樂）：先移開它再自動剪，不然剪完會對不上畫面。", "OVERLAPPING_CLIPS");
     }
   }
@@ -851,7 +876,7 @@ function updateCaption(doc: JsonObject, captionId: string, patch: CaptionPatch):
 function deleteCaption(doc: JsonObject, captionId: string): JsonObject {
   const captions = editableCaptions(doc);
   if (!captions.some((item) => item.id === captionId)) throw new EditError(`找不到字幕：${captionId}`, "NOT_FOUND");
-  if (captionIsReferenced(doc, captionId).length) throw new EditError("這句字幕被其他新版元素參照，請在電腦上刪除。", "BLOCKED");
+  if (externalReferences(doc, captionId).length) throw new EditError("這句字幕被其他新版元素參照，請在電腦上刪除。", "BLOCKED");
   return { ...doc, captions: captions.filter((item) => item.id !== captionId) };
 }
 

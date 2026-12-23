@@ -44,6 +44,22 @@ describe("buildView", () => {
       { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 },
     ]);
   });
+
+  it("在電腦上關掉的圖層、調整與控制圖層標成 hidden；沒有圖層資料的照常顯示", () => {
+    const result = parseEditkinText(fixtureText("penghu-trip.editkin.json"));
+    if (!result.ok) throw new Error(result.message);
+    const hiddenWith = (layer: unknown) => {
+      const doc = {
+        ...result.doc,
+        tracks: (result.doc.tracks as Record<string, unknown>[]).map((track, index) => index ? track : {
+          ...track, clips: (track.clips as Record<string, unknown>[]).map((clip) => ({ ...clip, layer })),
+        }),
+      } as typeof result.doc;
+      return buildView(doc).tracks[0]!.clips[0]!.hidden;
+    };
+    expect([undefined, { enabled: true }, { enabled: true, role: "content" }].map(hiddenWith)).toEqual([false, false, false]);
+    expect([{ enabled: false }, { enabled: true, role: "adjustment" }, { enabled: true, role: "controller" }].map(hiddenWith)).toEqual([true, true, true]);
+  });
 });
 
 describe("time", () => {

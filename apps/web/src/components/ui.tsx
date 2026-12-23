@@ -51,12 +51,16 @@ export function Section({ title, testId, busy = false, children }: { title: Reac
   );
 }
 
-/** Section 裡的一個選單：上面一行小字說明。 */
-export function Choice<T extends string | number>({ label, value, options, disabled = false, onChange }: {
+/**
+ * 一個選單：上面一行小字說明。panel：直接放在深色卡片上（片段、字卡的面板），底色要亮一點才看得出是可以點的框。
+ * 選項的 disabled 用在「目前是這樣，但不能選回來」的狀態（例如自己微調過）。
+ */
+export function Choice<T extends string | number>({ label, value, options, disabled = false, panel = false, onChange }: {
   label: string;
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; disabled?: boolean }[];
   disabled?: boolean;
+  panel?: boolean;
   onChange: (value: T) => void;
 }) {
   return (
@@ -70,10 +74,10 @@ export function Choice<T extends string | number>({ label, value, options, disab
           const picked = options.find((option) => String(option.value) === event.target.value);
           if (picked) onChange(picked.value);
         }}
-        className="min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px] disabled:opacity-50"
+        className={`min-h-11 w-full rounded-xl px-3 text-[15px] disabled:opacity-50 ${panel ? "bg-slate-800 text-slate-100" : "bg-slate-900"}`}
         aria-label={label}
       >
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        {options.map((option) => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
       </select>
     </label>
   );
@@ -174,6 +178,28 @@ export function RangeSlider({ label, value, min, max, step, format, disabled = f
         className="w-full accent-amber-400"
         aria-label={label}
       />
+    </label>
+  );
+}
+
+/** 顏色：選色器關閉時才送出一次。手機選色器只改得了 RGB，原本的透明度（#RRGGBBAA 的 AA）留著。 */
+export function ColorField({ label, value, disabled = false, onCommit }: { label: string; value: string; disabled?: boolean; onCommit: (value: string) => void }) {
+  const [draft, setDraft] = useState(value.slice(0, 7));
+  useLayoutEffect(() => setDraft(value.slice(0, 7)), [value]);
+  const ref = useNativeChange<HTMLInputElement>((rgb) => onCommit(`${rgb.toUpperCase()}${value.length === 9 ? value.slice(7) : ""}`));
+  return (
+    <label className="flex items-center justify-between gap-2 text-sm">
+      {label}
+      <input ref={ref} type="color" value={draft} disabled={disabled} onChange={(event) => setDraft(event.target.value)} className="h-11 w-14 rounded disabled:opacity-50" aria-label={label} />
+    </label>
+  );
+}
+
+export function CheckField({ label, checked, disabled = false, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className={`flex min-h-11 items-center gap-2 text-sm ${disabled ? "opacity-50" : ""}`}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} className="h-5 w-5 shrink-0 accent-amber-400" />
+      {label}
     </label>
   );
 }

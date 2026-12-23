@@ -256,7 +256,7 @@ test("電腦專案：同樣的影片也在手機上時，連結後能預覽、�
   await expectNoHorizontalOverflow(page);
 
   await nav(page, "匯出").click();
-  await expect(page.getByRole("list", { name: "手機輸出做不到的效果" })).toContainText("手機輸出時這些效果不會出現");
+  await expect(page.getByRole("list", { name: "輸出前要知道的事" })).toContainText("手機輸出時這些效果不會出現");
   await expect(page.getByRole("button", { name: "開始輸出影片" })).toBeEnabled();
   await expectNoHorizontalOverflow(page);
 });

@@ -98,13 +98,20 @@
    - 版本：把目前內容整份存起來（最多 20 個），換回去是一筆可以復原的修改；
    - 封面照片（`cover.ts`）：用和輸出同一套畫法畫一格，1080p JPEG；
    - 只輸出聲音（`renderAudio.ts`）：M4A，手機不能壓 AAC 時改存 WAV 並說明。檔案寫入、量聲音、錯誤訊息和輸出影片共用 `exportFile.ts`。
+18. 疊在畫面上的東西與背景（0.14.0；「疊加」「整支」兩組，和片段的「畫面」「濾鏡」）：
+   - 字卡、貼圖、文字浮水印＝Editkin 的動態圖卡；圖片、Logo、子母畫面＝另一條影片軌上的片段。範本、九宮格位置、在預覽上按住拖動（`PreviewHandle.tsx`，放開手指才存成一筆）；
+   - 「整支都顯示」（`cut.whole`）：每次修改後由剪輯核心重新對齊主畫面的長度；
+   - 黑邊換成模糊的同一個畫面或一個顏色（`cut.backdrop`）；片段慢慢推近、拉遠（`cut.motion`）；
+   - 自動亮度與色彩（`autoColor.ts`）：平均挑幾格算出三個白平衡數值，和濾鏡分開存；
+   - 自動剪（剪空白、AI 剪輯導演）之後，字卡跟著內容往前移（`cutShift.ts`；Editkin 的 `smart_cut_clip` 不會移動它）。
 
 ### 畫面怎麼畫（0.12.0 起預覽與輸出共用）
 
-- `stage.ts` 的 `Stage`：一格 = 塗黑 → 等比放進畫面 → 位置（`placement.ts`）→ 濾鏡（`colorGl.ts`）→ 轉場。
+- `stage.ts` 的 `Stage`：一格 = 塗黑（或模糊背景）→ 等比放進畫面 → 位置（`placement.ts`）→ 濾鏡（`colorGl.ts`）→ 轉場；
+  再疊上其他影片軌（後面的在上面）→ 字幕 → 字卡（`titles.ts`）。
   輸出時來源是解碼的影格（`frames.ts`），預覽時是 `<video>` 目前的畫面（`previewStage.ts`）。
 - 濾鏡在「擺好位置之後」才套，照輸出的大小算。0.9.0～0.11.4 是先縮到完整顯示的大小、調色、再放大，填滿畫面時會變糊（0.12.0 修）。
-- 預覽平常用 `<video>`＋CSS（最省電）；專案裡有「兩段同時出現」、模糊、故障感的轉場才改用畫布。
+- 預覽平常用 `<video>`＋CSS（最省電）；專案裡有「兩段同時出現」、模糊、故障感的轉場，或黑邊換成別的背景時才改用畫布。疊加的畫面和字卡各有一層畫布（`previewOverlays.ts`）。
 - 影格來源（`frames.ts`）：往前播一格接一格；倒轉一次解一小批（64 MB，1080p 是 8 格）再反過來給，不把整段解進記憶體；定格、照片只畫一次。
 
 ### 接力模式（本機，不需要帳號）
@@ -136,11 +143,11 @@
 | 路徑 | 負責什麼 |
 |---|---|
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
-| `packages/editor-core` | 25 種剪輯動作（19 種名稱對齊 Editkin，另外 6 種是掌鏡自己的：變速、定格、停留時間、換順序、空出位置、複製；含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`）、復原／重做、準備存出 |
+| `packages/editor-core` | 31 種剪輯動作（23 種名稱對齊 Editkin，另外 8 種是掌鏡自己的：變速、定格、停留時間、換順序、空出位置、複製、片段的畫面效果、背景；含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`、字卡的 `add_motion_graphic` 等）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
 | `packages/director-protocol` | AI 剪輯導演手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
 | `services/ai-proxy` | AI 服務（Cloudflare Worker）：金鑰只在這裡；Origin 與通關密語檢查、每天／每月次數（Durable Object）、用 ai-model-router 選模型（[README](../services/ai-proxy/README.md)） |
-| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、AI 剪輯導演（director：本機規則、切段、換算剪輯指令；directorService：一段一段呼叫 AI 服務、重試、部分失敗） |
+| `apps/web/src/media` | 手機剪輯：讀影片（probe）、配對影片（library）、輸出計畫（plan）、混音（audio）、解碼（decode，輸出與自動字幕共用）、字幕排版（captions）、字幕內建字型（fonts，Noto Sans／Serif TC 切片，用到才下載）、輸出 MP4（render，用 Mediabunny）、只輸出聲音（renderAudio）、封面照片（cover）、三種輸出共用的寫檔與聲音（exportFile）、自動字幕（speech 純計算、speechAudio 取聲音、speechWorker 背景辨識、speechRecognizer 管背景執行緒、zhConvert 轉台灣繁體）、自動剪空白（silence 判斷規則、silenceLevels 量聲音）、加影片／照片／音樂（addMedia 規則、image 把照片畫成輸出尺寸、previewMusic 預覽背景音樂）、轉場（transitions：樣式對應與每格的效果公式，預覽與輸出共用）、畫一格畫面（stage：位置、濾鏡、轉場；frames：影格來源，往前／倒轉／定格；previewStage：預覽用的畫布）、變速（speed：選單與曲線；timeStretch：維持音高的變速）、濾鏡（color：Editkin 調色公式與 3D 色彩表；colorGl：WebGL2 查表＋CPU 備援，預覽與輸出共用）、畫面比例與擺法（placement：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算）、輸出的聲音（mastering：響度量測、拉平、閃避、限幅、淡入淡出的公式；audioChain：一秒一秒的處理鏈；exportAudio：先量再輸出；denoise：RNNoise 人聲降噪）、換順序與風格（takenAt 拍攝時間、punch 剪開的地方一大一小、myStyle 我的風格）、疊加（titles 字卡排版與動畫、titleStyles 樣式與範本、overlayPlace 九宮格與拖動、addOverlay 圖片與子母畫面、previewOverlays 預覽、cutShift 自動剪後字卡往前移、slowZoom 慢慢推近、autoColor 自動亮度與色彩）、AI 剪輯導演（director：本機規則、切段、換算剪輯指令；directorService：一段一段呼叫 AI 服務、重試、部分失敗） |
 | `tools/build` | 建置外掛：把背景執行緒打包的套件補進第三方授權清單（Vite 內建的只看主程式） |
 | `tools/asr` | 檢查自動字幕的模型檔在 Hugging Face 還在不在、各多大（CI 每週跑） |
 | `supabase/migrations` | 雲端資料表、權限、資料庫函式（RPC） |
@@ -310,8 +317,8 @@ PostgREST 會把 `PTxyz` 轉成 HTTP 狀態碼 xyz。每個錯誤都帶 `hint`�
 
 - 評估過的方案與理由見 [DECISIONS.md](DECISIONS.md)。
 - 輸出主畫面軌、聲音（主畫面片段的原音＋聲音軌）、字幕。
-  - 疊加的畫面軌、調色、特效、轉場、遮罩、動畫、動態圖卡都不輸出；
-  - 輸出前會列出來告訴使用者。
+  - 轉場（0.7.0）、調色（0.8.0）、位置（0.9.0）、疊加的畫面軌與字卡（0.14.0）會輸出；
+  - 電腦版的特效、遮罩、圖層混合、關鍵影格動畫不輸出，輸出前會列出來告訴使用者。
 - 暫存：
   - 瀏覽器能寫檔（iOS 26 起）：邊做邊寫進手機暫存空間；
   - 不能：整支放記憶體，上限 200 MB。估得超過就先擋下，建議改 720p 或剪短。

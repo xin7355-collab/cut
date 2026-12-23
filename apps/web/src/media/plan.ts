@@ -1,7 +1,7 @@
 import type { ColorValues } from "@cut/editor-core";
 import {
-  asObjects, BACKGROUND_MUSIC_ROLE, isFrozen, isObject, sourceOffsetAt, type AssetView, type CaptionView, type ClipTiming, type JsonObject, type ProjectView,
-  type TrackView, type TransformView,
+  asObjects, BACKGROUND_MUSIC_ROLE, formatClock, isFrozen, isObject, sourceOffsetAt, type AssetView, type Backdrop, type CaptionView, type ClipShape, type ClipTiming,
+  type GraphicView, type JsonObject, type ProjectView, type SlowZoom, type TrackView, type TransformView,
 } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
@@ -19,7 +19,7 @@ export interface Segment {
   timing?: ClipTiming;
 }
 
-/** 主畫面軌上要畫的一段：影片逐格解碼；照片整段顯示同一張。 */
+/** 要畫的一段（主畫面，或疊在上面的）：影片逐格解碼；照片整段顯示同一張。 */
 export interface VisualSegment extends Segment {
   kind: "video" | "image";
   /** 頭尾的轉場（手機畫得出來的才有）。 */
@@ -28,6 +28,10 @@ export interface VisualSegment extends Segment {
   grade?: ColorValues;
   /** 位置、縮放、旋轉、不透明度（不是 Editkin 預設擺法才有）。 */
   transform?: TransformView;
+  /** 鏡頭慢慢推近、拉遠。 */
+  motion?: SlowZoom;
+  /** 剪成圓角、圓形（疊加的畫面才有）。 */
+  shape?: ClipShape;
 }
 
 export interface AudioSegment extends Segment {
@@ -44,12 +48,20 @@ export interface RenderPlan {
   frameCount: number;
   /** 主畫面軌的片段（影片與照片），依時間排序。 */
   video: VisualSegment[];
-  /** 要混進輸出的聲音：主畫面軌片段自己的聲音＋聲音軌（靜音的軌道不算）。 */
+  /** 主畫面蓋不滿時後面放什麼；null 是黑色。 */
+  backdrop: Backdrop | null;
+  /** 疊在主畫面上的片段（子母畫面、圖片、浮水印），一軌一組，後面的在上面。 */
+  overlays: VisualSegment[][];
+  /** 標題字卡、貼圖（手機畫得出來的），後面的在上面。 */
+  graphics: GraphicView[];
+  /** 要混進輸出的聲音：主畫面軌與疊加畫面自己的聲音＋聲音軌（靜音的軌道不算）。 */
   audio: AudioSegment[];
   captions: CaptionView[];
   captionStyle: CaptionDrawStyle | null;
   /** 輸出需要、但還沒連結手機檔案的影片與照片：缺一個就不能輸出（畫面會黑掉一段）。 */
   missingVideo: AssetView[];
+  /** 沒連結的疊加畫面（子母畫面、浮水印）：照樣能輸出，只是不會出現，所以只提醒。 */
+  missingOverlays: AssetView[];
   /** 沒連結的聲音素材（例如背景音樂）：照樣能輸出，只是少了那段聲音，所以只提醒。 */
   missingAudio: AssetView[];
   /** 手機輸出做不到、會被略過的電腦版效果。 */
@@ -61,6 +73,11 @@ const EPSILON = 1e-6;
 /** 主畫面軌：Editkin 預設的 video-main；沒有就用第一條畫面軌。 */
 export function mainVideoTrack(view: ProjectView): TrackView | null {
   return view.tracks.find((track) => track.kind === "video" && track.id === "video-main") ?? view.tracks.find((track) => track.kind === "video") ?? null;
+}
+
+/** 主畫面到第幾秒為止：疊加的東西、字卡、聲音超過這裡的話，影片最後會多出一段黑畫面。 */
+export function mainEnd(view: ProjectView): number {
+  return Math.max(0, ...(mainVideoTrack(view)?.clips ?? []).map((clip) => clip.end));
 }
 
 /** 有關鍵影格或表達式動畫的片段：Editkin 的調色與位置跟著動畫走，手機不畫、也不讓改（改了和電腦版不一致）。 */
@@ -77,27 +94,55 @@ export function isSilentTiming(timing: ClipTiming | null | undefined): boolean {
   return Boolean(timing && (timing.sound === "mute" || timing.reverse || isFrozen(timing)));
 }
 
-/** 主畫面軌上「畫得出來」的片段（影片或照片素材、長度大於 0），依時間排序。預覽與輸出共用。 */
-export function visualSegments(view: ProjectView): VisualSegment[] {
-  const track = mainVideoTrack(view);
-  if (!track) return [];
+/** 一條軌道上「畫得出來」的片段（影片或照片素材、長度大於 0、沒有在電腦上關掉），依時間排序。 */
+function drawableSegments(view: ProjectView, track: TrackView): VisualSegment[] {
   return track.clips.flatMap((clip): VisualSegment[] => {
     const asset = view.assetById.get(clip.assetId);
-    if (clip.duration <= EPSILON || !asset || asset.isComposition || (asset.kind !== "video" && asset.kind !== "image")) return [];
+    if (clip.duration <= EPSILON || clip.hidden || !asset || asset.isComposition || (asset.kind !== "video" && asset.kind !== "image")) return [];
     const transitions = segmentTransitions(clip);
     // 有動畫的片段不畫調色與位置（輸出前會提醒動畫不會出現）。
     const animated = isAnimated(clip);
     const grade = animated ? null : gradeOf(clip.color);
     const transform = animated || isNeutralTransform(clip.transform) ? null : clip.transform;
-    return [{ ...segmentOf(clip), kind: asset.kind, ...(transitions ? { transitions } : {}), ...(grade ? { grade } : {}), ...(transform ? { transform } : {}) }];
+    return [{
+      ...segmentOf(clip),
+      kind: asset.kind,
+      ...(transitions ? { transitions } : {}),
+      ...(grade ? { grade } : {}),
+      ...(transform ? { transform } : {}),
+      ...(clip.motion && !animated ? { motion: clip.motion } : {}),
+      ...(clip.shape ? { shape: clip.shape } : {}),
+    }];
   }).sort((a, b) => a.start - b.start);
+}
+
+/** 主畫面軌上要畫的片段。預覽與輸出共用。 */
+export function visualSegments(view: ProjectView): VisualSegment[] {
+  const track = mainVideoTrack(view);
+  return track ? drawableSegments(view, track) : [];
+}
+
+/** 疊在主畫面上的畫面軌（照 Editkin：軌道順序越後面越上面、靜音的軌道不畫）。 */
+export function overlayTracks(view: ProjectView): TrackView[] {
+  const main = mainVideoTrack(view);
+  return view.tracks.filter((track) => track.kind === "video" && track !== main);
+}
+
+/** 疊加的片段，一軌一組；沒有東西可以畫的軌道不列。 */
+export function overlaySegments(view: ProjectView): VisualSegment[][] {
+  return overlayTracks(view).filter((track) => !track.muted).map((track) => drawableSegments(view, track)).filter((segments) => segments.length > 0);
+}
+
+/** 手機畫得出來的字卡、貼圖。 */
+export function titlesOf(view: ProjectView): GraphicView[] {
+  return view.graphics.filter((graphic) => graphic.supported);
 }
 
 function audibleSegments(view: ProjectView, track: TrackView): AudioSegment[] {
   if (track.muted) return [];
   return track.clips.flatMap((clip): AudioSegment[] => {
     const asset = view.assetById.get(clip.assetId);
-    if (!asset || clip.duration <= EPSILON || clip.volume <= 0 || isSilentTiming(clip.timing) || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) return [];
+    if (!asset || clip.duration <= EPSILON || clip.hidden || clip.volume <= 0 || isSilentTiming(clip.timing) || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) return [];
     return [{ ...segmentOf(clip), volume: clip.volume, music: asset.role === BACKGROUND_MUSIC_ROLE }];
   });
 }
@@ -140,13 +185,20 @@ export function sourceTimeAt(segment: Segment, time: number, frame = 0): number 
   return segment.sourceStart + sourceOffsetAt(segment.timing ?? null, segment.end - segment.start, time - segment.start, frame);
 }
 
+/** <video> 沒辦法自己播的影片片段：倒轉、定格。預覽時要一格一格跳。 */
+export function isStepped(segment: Segment): boolean {
+  return Boolean(segment.timing && (segment.timing.reverse || isFrozen(segment.timing)));
+}
+
 /** 電腦版才有、手機輸出做不到的效果：列出來讓使用者知道輸出的影片會少什麼，而不是默默不見。 */
 function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView | null): string[] {
   const warnings: string[] = [];
-  const extraVideo = view.tracks.filter((track) => track.kind === "video" && track !== main && track.clips.length).length;
-  if (extraVideo) warnings.push(`另外 ${extraVideo} 條畫面軌（疊在主畫面上的畫面）不會輸出。`);
-  const rawMain = asObjects(doc.tracks).find((track) => track.id === main?.id);
-  const effects = asObjects(rawMain?.clips).filter((clip) => {
+  const drawn = [...(main ? [main] : []), ...overlayTracks(view).filter((track) => !track.muted)];
+  const drawnIds = new Set(drawn.map((track) => track.id));
+  const effects = asObjects(doc.tracks).filter((track) => drawnIds.has(String(track.id))).flatMap((track) => asObjects(track.clips)).filter((clip) => {
+    const layer = isObject(clip.layer) ? clip.layer : {};
+    // 在電腦上關掉的圖層：電腦輸出也看不到它的效果。
+    if (layer.enabled === false) return false;
     const creative = isObject(clip.creative) ? clip.creative : null;
     // 轉場另外算：認得的樣式手機會畫，不認得的下面單獨提醒。
     const creativeUsed = creative !== null && Object.entries(creative).some(([key, value]) => {
@@ -156,38 +208,67 @@ function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView 
     });
     // 欄位依 Editkin 0.15 的片段格式：這些有設定時畫面會跟原片不同。調色（color）與位置（transform）手機會畫，不算。
     // 表達式動畫也算：手機畫不出來，有調色或位置的話也照原樣輸出（visualSegments），要讓使用者知道。
-    // 父子圖層（layer.parentClipId）：Editkin 輸出時會疊上父圖層的位置縮放，手機只畫片段自己的。
-    const parented = isObject(clip.layer) && typeof clip.layer.parentClipId === "string" && clip.layer.parentClipId !== "";
-    return creativeUsed || parented || asObjects(clip.keyframes).length > 0
+    // 圖層：父子連動（Editkin 會疊上父圖層的位置縮放）、色彩增值之類的混合模式、軌道遮罩、調整圖層，手機只畫片段自己的。
+    const layered = (typeof layer.parentClipId === "string" && layer.parentClipId !== "") || (layer.blendMode ?? "normal") !== "normal" || isObject(layer.trackMatte) || layer.role === "adjustment";
+    return creativeUsed || layered || asObjects(clip.keyframes).length > 0
       || (isObject(clip.expressions) && Object.keys(clip.expressions).length > 0)
       || asObjects(clip.masks).length > 0 || ["transform3d", "floatingFrame", "layout", "chromaKey"].some((key) => clip[key] !== undefined && clip[key] !== null);
   }).length;
-  if (effects) warnings.push(`${effects} 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。`);
-  const unknownTransitions = (main?.clips ?? []).flatMap((clip) => [clip.transitionIn, clip.transitionOut])
+  if (effects) warnings.push(`${effects} 個片段有電腦版的濾鏡樣式、特效、遮罩、圖層混合、父子圖層連動或動畫，手機輸出時這些效果不會出現。`);
+  const unknownTransitions = drawn.flatMap((track) => track.clips).flatMap((clip) => [clip.transitionIn, clip.transitionOut])
     .filter((transition) => transition !== null && !transitionKind(transition.presetId))
     .map((transition) => transition!.presetId);
   if (unknownTransitions.length) {
     warnings.push(`${unknownTransitions.length} 個轉場是手機不認得的樣式（${[...new Set(unknownTransitions)].slice(0, 3).join("、")}），輸出時那裡會直接切換。`);
   }
-  if (asObjects(doc.motionGraphics).length) warnings.push("動態圖卡（標題動畫）不會輸出。");
-  const unplayable = main?.clips.filter((clip) => {
+  const rich = view.graphics.filter((graphic) => !graphic.supported).length;
+  if (rich) warnings.push(`${rich} 張電腦版的動畫字卡（逐字動畫、跟著主體跑的標籤）不會輸出。`);
+  const unplayable = (track: TrackView) => track.clips.filter((clip) => !clip.hidden).filter((clip) => {
     const asset = view.assetById.get(clip.assetId);
     return !asset || (asset.kind !== "video" && asset.kind !== "image") || asset.isComposition;
-  }).length ?? 0;
-  if (unplayable) warnings.push(`主畫面軌有 ${unplayable} 個片段是巢狀合成或找不到素材，手機輸出時那段會是黑畫面。`);
+  }).length;
+  const blank = main ? unplayable(main) : 0;
+  if (blank) warnings.push(`主畫面軌有 ${blank} 個片段是巢狀合成或找不到素材，手機輸出時那段會是黑畫面。`);
+  const absent = drawn.filter((track) => track !== main).reduce((sum, track) => sum + unplayable(track), 0);
+  if (absent) warnings.push(`疊在上面的畫面有 ${absent} 個是巢狀合成或找不到素材，手機輸出時不會出現。`);
+  const tail = blackTail(view);
+  if (tail) warnings.push(tail);
   return warnings;
+}
+
+/** 主畫面播完了，後面還有別的東西（刪掉最後幾段後常發生）：輸出會多一段黑畫面，要先講是什麼拖長的。 */
+function blackTail(view: ProjectView): string | null {
+  const end = mainEnd(view);
+  if (end <= 0 || view.duration - end < 0.5 / view.fps) return null;
+  const later = (items: readonly { end: number }[]) => items.some((item) => item.end > end + EPSILON);
+  const what = [
+    later(overlayTracks(view).flatMap((track) => track.clips)) ? "疊在上面的畫面" : "",
+    later(view.tracks.filter((track) => track.kind === "audio").flatMap((track) => track.clips)) ? "聲音軌" : "",
+    later(view.captions) ? "字幕" : "",
+    later(view.graphics) ? "字卡" : "",
+  ].filter(Boolean).join("、");
+  return `主畫面在 ${formatClock(end)} 就結束了，${what || "其他軌道"}還沒完：最後 ${(view.duration - end).toFixed(1)} 秒會是黑畫面。不要的話，把它縮短或刪掉。`;
 }
 
 /** 把專案整理成「輸出要做的事」。linked：已經連結手機檔案的素材 id。 */
 export function buildRenderPlan(doc: JsonObject, view: ProjectView, linked: ReadonlySet<string>): RenderPlan {
   const main = mainVideoTrack(view);
   const video = visualSegments(view);
-  const audio = [...(main ? audibleSegments(view, main) : []), ...musicSegments(view)].sort((a, b) => a.start - b.start);
+  // 沒連結的疊加畫面在輸出時跳過（missingOverlays 會提醒），主畫面沒連結才擋下來。
+  const allOverlays = overlaySegments(view);
+  const overlays = allOverlays.map((segments) => segments.filter((segment) => linked.has(segment.assetId))).filter((segments) => segments.length > 0);
+  const audio = [...(main ? audibleSegments(view, main) : []), ...overlayTracks(view).flatMap((track) => audibleSegments(view, track)), ...musicSegments(view)]
+    .sort((a, b) => a.start - b.start);
 
-  const unique = (ids: string[]) => [...new Set(ids)].map((id) => view.assetById.get(id)).filter((asset): asset is AssetView => Boolean(asset));
-  const missingVideo = unique(video.map((segment) => segment.assetId).filter((id) => !linked.has(id)));
+  const unlinked = (ids: string[], except: ReadonlySet<string> = new Set()) => [...new Set(ids)]
+    .filter((id) => !linked.has(id) && !except.has(id))
+    .map((id) => view.assetById.get(id))
+    .filter((asset): asset is AssetView => Boolean(asset));
   const videoIds = new Set(video.map((segment) => segment.assetId));
-  const missingAudio = unique(audio.map((segment) => segment.assetId).filter((id) => !linked.has(id) && !videoIds.has(id)));
+  const overlayIds = allOverlays.flat().map((segment) => segment.assetId);
+  const missingVideo = unlinked([...videoIds]);
+  const missingOverlays = unlinked(overlayIds, videoIds);
+  const missingAudio = unlinked(audio.map((segment) => segment.assetId), new Set([...videoIds, ...overlayIds]));
 
   const duration = view.duration;
   return {
@@ -197,10 +278,14 @@ export function buildRenderPlan(doc: JsonObject, view: ProjectView, linked: Read
     duration,
     frameCount: Math.max(0, Math.round(duration * view.fps)),
     video,
+    backdrop: view.backdrop,
+    overlays,
+    graphics: titlesOf(view),
     audio,
     captions: view.captions.filter((caption) => caption.text.trim() && caption.duration > EPSILON),
     captionStyle: captionDrawStyle(doc),
     missingVideo,
+    missingOverlays,
     missingAudio,
     warnings: unsupportedEffects(doc, view, main),
   };

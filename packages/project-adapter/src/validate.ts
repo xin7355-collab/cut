@@ -1,4 +1,6 @@
+import { graphicProblem } from "./graphics";
 import { asObjects, isFiniteNumber, isObject, type JsonObject } from "./json";
+import { clipOwnProblem, projectOwnProblem } from "./own";
 import { timingOf, timingProblem } from "./timing";
 
 const EPSILON = 1e-6;
@@ -11,7 +13,7 @@ export interface Issue {
 }
 
 /**
- * Editkin 0.15 validateProject（src/domain/projectValidation.ts）中，與「軌道、片段時間、字幕、字幕樣式」有關的規則。
+ * Editkin 0.15 validateProject（src/domain/projectValidation.ts）中，與「軌道、片段時間、字幕、字幕樣式、字卡」有關的規則。
  * 只檢查手機會動到的部分；其餘（調色、遮罩、2.5D…）原封不動，交給 Editkin 自己驗。
  */
 export function validateEditable(doc: JsonObject): Issue[] {
@@ -26,6 +28,8 @@ export function validateEditable(doc: JsonObject): Issue[] {
     if (!isFiniteNumber(value) || value <= 0) error(`project|${key}`, "專案解析度不合法");
   }
   if (doc.revision !== undefined && (!isFiniteNumber(doc.revision) || !Number.isInteger(doc.revision) || doc.revision < 0)) error("project|revision", "專案 revision 不合法");
+  const badProject = projectOwnProblem(doc);
+  if (badProject) error("project|own", badProject);
 
   const assets = new Map<string, JsonObject>();
   for (const asset of asObjects(doc.assets)) if (typeof asset.id === "string") assets.set(asset.id, asset);
@@ -65,6 +69,8 @@ export function validateEditable(doc: JsonObject): Issue[] {
       }
       const badTiming = timingProblem(clip);
       if (badTiming) error(`clip-time|${clipId}`, `片段 ${clipId}：${badTiming}`);
+      const badOwn = clipOwnProblem(clip);
+      if (badOwn) error(`clip-own|${clipId}`, `片段 ${clipId}：${badOwn}`);
       const previous = ordered[index - 1];
       const next = ordered[index + 1];
       if (previous && numberOr(previous.timelineStart, 0) + numberOr(previous.duration, 0) > start + EPSILON) {
@@ -113,6 +119,15 @@ export function validateEditable(doc: JsonObject): Issue[] {
       if (!isFiniteNumber(caption.start) || !isFiniteNumber(caption.duration) || caption.start < 0 || caption.duration <= 0) error(`caption-range|${id}`, "字幕的時間範圍不合法");
     });
   }
+
+  const graphicIds = new Set<string>();
+  asObjects(doc.motionGraphics).forEach((graphic, index) => {
+    const id = typeof graphic.id === "string" ? graphic.id : `#${index}`;
+    if (graphicIds.has(id)) error(`graphic-dup|${id}`, `重複字卡 id：${id}`);
+    graphicIds.add(id);
+    const problem = graphicProblem(graphic);
+    if (problem) error(`graphic|${id}`, `${problem}（${id}）`);
+  });
 
   const style = doc.captionStyle;
   if (isObject(style)) {

@@ -148,7 +148,7 @@
 | 遮罩 | `masks[]`（逐格的路徑點與追蹤狀態） | 不畫、不改 |
 | 關鍵影格 | `keyframes[]`：`id`、`time`（**片段內**的秒）、`transform`、`color`、`easing`（`linear`、`hold`、`ease_in`、`ease_out`、`ease_in_out`、`spring_soft`） | 不畫、不改 |
 | 表達式 | `expressions` | 不畫、不改 |
-| 動態圖卡 | 頂層 `motionGraphics[]`：`kind`（標題、卡片、標籤、計數器）、文字、時間、位置大小、字型顏色、`animation`（`fade`、`slide_up`、`pop`、`spring_soft`），可跟著追蹤點走 | 不畫；波紋刪除時跟著時間軸移動 |
+| 動態圖卡 | 頂層 `motionGraphics[]`：`kind`（標題、卡片、標籤、計數器）、文字、時間、位置大小、字型顏色、`animation`（`fade`、`slide_up`、`pop`、`spring_soft`），可跟著追蹤點走 | 0.14.0 起會畫，也能在手機上加、改、刪（逐字動畫、跟著追蹤點走的標籤手機不畫，只能刪）；波紋刪除時跟著時間軸移動 |
 | 追蹤、2.5D、粒子 | `motionTracks[]`、`scene25d`、`particleSimulation` | 不畫、不改 |
 
 - 有關鍵影格、遮罩、表達式、追蹤資料，或被其他元素參照的片段，手機會擋下會改時間的動作（[IMPORT-EXPORT.md](IMPORT-EXPORT.md) §3 的表）。
@@ -208,7 +208,8 @@ V2.0 的動作，Editkin 本來就有對應的指令（手機的剪輯核心也�
 
 ## 8. 掌鏡自己的欄位（`cut`）
 
-Editkin 0.15 沒有的功能（變速、倒轉、定格…）存在 `cut` 這個欄位，規則在 `packages/project-adapter/src/timing.ts`。
+Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊背景…）存在 `cut` 這個欄位，
+規則在 `packages/project-adapter/src/timing.ts`（變速）與 `own.ts`（其他）。壞掉的值一律當作沒有設定，不讓整份專案打不開。
 
 - 【已確認，0.15 與開發快照都實測】Editkin 打得開有 `cut` 的檔，但不認得、存檔時會把它丟掉；`cut.` 開頭的轉場樣式會保留、但不會畫（直接切換）。
   所以用了這些功能的專案，請直接在手機輸出影片。
@@ -229,5 +230,20 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格…）存在 `cut` 這個
 ```json
 { "timelineStart": 0, "sourceStart": 1, "duration": 2, "cut": { "time": { "source": 4, "rate": 2, "sound": "tape" } } }
 ```
+
+片段、專案、字卡的其他設定（0.14.0）：
+
+| 位置 | 欄位 | 說明 |
+|---|---|---|
+| 片段 | `cut.motion` | `{ "from": 1, "to": 1.15 }`：鏡頭慢慢推近、拉遠，乘在片段原本的大小上（1～3 倍、等比變化） |
+| 片段 | `cut.shape` | 疊加的畫面剪成 `rounded`（圓角）或 `circle`（中間的圓）；長方形不存 |
+| 片段、字卡 | `cut.whole` | `true` = 整支都顯示：每次修改後開頭和長度都跟著主畫面對齊（Logo、浮水印） |
+| 專案（最上層） | `cut.backdrop` | 黑邊換成 `blur`（同一個畫面放大弄模糊）或 `#RRGGBB`；沒有就是黑色 |
+| 字卡 | `cut.align` | 多行字對齊：`left`、`center`、`right`；也用來分辨「手機加的」和「電腦加的」（電腦的照 Editkin 的排法） |
+| 字卡 | `cut.panel` | `true` = `backgroundColor` 是文字後面的底色；沒有就是描邊的顏色（Editkin 的意思） |
+| 字卡 | `cut.rotation`、`cut.still` | 順時針幾度；`true` = 不要進場、退場動畫 |
+
+- 字卡、疊加的圖片、子母畫面本身都是 Editkin 0.15 的格式（`motionGraphics[]`、另一條 `video` 軌上的片段）：電腦打開看得到，只是少了 `cut` 裡的效果。
+- 自動亮度與色彩存在 Editkin 的 `color.whiteBalanceRed／Green／Blue`（曝光級數），和濾鏡用的欄位分開，兩邊都看得到。
 
 - `sourceStart` 一律是用到的素材裡「最早」的那一秒（倒轉也是），`duration` 一律是時間軸上的長度：Editkin 的重疊、補位、對齊規則不用改。

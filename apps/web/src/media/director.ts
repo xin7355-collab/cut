@@ -4,7 +4,8 @@ import {
   MAX_LINE_CHARS, MAX_LINES, MAX_PART_CHARS, PROTOCOL_VERSION, TARGET_SECONDS, charCount, truncateChars,
   type DirectorStyle, type PlanReply, type PlanRequest,
 } from "@cut/director-protocol";
-import { SKIP_TEXT, cutCommands, silenceTargets, type SilenceTarget, type TimeRange } from "./silence";
+import { graphicShiftCommands } from "./cutShift";
+import { SKIP_TEXT, cutCommands, cutsOf, silenceTargets, type SilenceTarget, type TimeRange } from "./silence";
 
 /**
  * AI 剪輯導演：規則部分（Node 可測）。
@@ -293,6 +294,7 @@ export function planDirectorCuts(view: ProjectView, lines: readonly Line[], remo
   }
 
   const commands: EditCommand[] = [];
+  const cuts: TimeRange[] = [];
   const deletedCaptions = new Set<string>();
   let removedSeconds = 0;
   for (const { clip } of targets) {
@@ -302,8 +304,10 @@ export function planDirectorCuts(view: ProjectView, lines: readonly Line[], remo
     removedSeconds += clip.duration - keepRanges.reduce((sum, range) => sum + range.end - range.start, 0);
     if (keepRanges.length) {
       commands.push(...cutCommands(clip, keepRanges, newId));
+      cuts.push(...cutsOf(clip, keepRanges));
       continue;
     }
+    cuts.push({ start: clip.start, end: clip.end });
     // 整個片段都剪掉：smart_cut_clip 至少要留一段，改成先刪掉片段上要剪的字幕、再波紋刪除（後面的片段與字幕往前補）。
     for (const line of applied) {
       if (line.start < clip.end - EPSILON && clip.start < line.end - EPSILON && !deletedCaptions.has(line.id)) {
@@ -313,6 +317,7 @@ export function planDirectorCuts(view: ProjectView, lines: readonly Line[], remo
     }
     commands.push({ type: "ripple_delete_clip", clipId: clip.id });
   }
+  commands.push(...graphicShiftCommands(view, cuts));
 
   return {
     lines: applied,

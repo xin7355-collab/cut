@@ -1,14 +1,18 @@
 import { NEUTRAL_TRANSFORM, type TransformPatch } from "@cut/editor-core";
-import type { ClipView, ProjectView } from "@cut/project-adapter";
+import type { Backdrop, ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
+import { reframeOverlays, type OverlayClip } from "../media/addOverlay";
 import { useMedia, type LinkedMedia } from "../media/library";
-import { isAnimated, mainVideoTrack } from "../media/plan";
+import { isAnimated, mainVideoTrack, overlayTracks } from "../media/plan";
 import {
   CANVAS_FORMATS, fillScale, fitMatches, framingPatch, isNeutralTransform, normalizeDegrees, overallFitMode, reframe,
   type FitMode, type FramedClip, type Size,
 } from "../media/placement";
+import { reframeTitles } from "../media/titleStyles";
+import { measureText } from "../media/titles";
 import { toast } from "../lib/toast";
-import { Button, Help, panelSelectClass, RangeSlider, Section } from "./ui";
+import { SlowZoomChoice } from "./SlowZoom";
+import { Button, Choice, ColorField, Help, panelSelectClass, RangeSlider, Section } from "./ui";
 
 type Mode = Exclude<FitMode, "custom">;
 
@@ -16,8 +20,17 @@ const MODE_LABELS: Record<Mode, string> = { fit: "完整顯示（留黑邊）", 
 const MODE_NAMES: Record<Mode, string> = { fit: "完整顯示", fill: "填滿畫面" };
 const sectionSelectClass = "min-h-11 w-full rounded-xl bg-slate-900 px-3 text-[15px] disabled:opacity-50";
 
+const BACKDROPS = [
+  { value: "black", label: "黑色" },
+  { value: "blur", label: "同一個畫面放大、弄模糊" },
+  { value: "white", label: "白色" },
+  { value: "color", label: "自己選顏色" },
+] as const;
+/** 選「自己選顏色」時的第一個顏色：深藍灰，不搶主畫面。 */
+const FIRST_COLOR: Backdrop = "#1E293B";
+
 /** 片段畫面轉正後的大小：先看連結的檔案（手機讀到的、直拍已轉正），沒有才用專案裡記的素材寬高。 */
-function sourceSizeOf(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>, assetId: string): Size | null {
+export function sourceSizeOf(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>, assetId: string): Size | null {
   const info = media.get(assetId)?.info;
   if (info?.width && info.height) return { width: info.width, height: info.height };
   const asset = view.assetById.get(assetId);
@@ -25,7 +38,7 @@ function sourceSizeOf(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>
 }
 
 /** 鎖住的片段不能改；有動畫的片段 Editkin 的位置跟著動畫走，手機改了會和電腦版不一致。 */
-function framable(clip: ClipView): boolean {
+export function framable(clip: ClipView): boolean {
   return clip.analysis.canMove && !isAnimated(clip);
 }
 
@@ -48,6 +61,7 @@ export function CanvasPicker({ controller, view }: { controller: SessionControll
 
   const project = { width: view.width, height: view.height };
   const clips = main.clips.map((clip) => framedClip(view, media, clip));
+  const overlays = overlayTracks(view).flatMap((track) => track.clips).map((clip): OverlayClip => ({ ...framedClip(view, media, clip), shape: clip.shape }));
   const format = CANVAS_FORMATS.find((item) => item.width === view.width && item.height === view.height);
   const overall = overallFitMode(clips, project);
   const locked = !view.editable.timeline;
@@ -63,9 +77,18 @@ export function CanvasPicker({ controller, view }: { controller: SessionControll
       commands: [
         { type: "set_project_resolution", width: next.width, height: next.height },
         ...moves.map(([clipId, patch]) => ({ type: "update_clip_transform" as const, clipId, patch })),
+        ...reframeOverlays(overlays, project, next),
+        ...reframeTitles(view, next, measureText),
       ],
     });
   };
+
+  const backdrop = view.backdrop === null ? "black" : view.backdrop === "blur" ? "blur" : view.backdrop.toUpperCase() === "#FFFFFF" ? "white" : "color";
+  const setBackdrop = (next: Backdrop | null) => controller.edit({
+    type: "batch",
+    label: `背景：${next === "blur" ? "模糊" : next === null ? "黑色" : next.toUpperCase() === "#FFFFFF" ? "白色" : "換顏色"}`,
+    commands: [{ type: "set_project_own", patch: { backdrop: next } }],
+  });
 
   const changeMode = (mode: Mode) => {
     const editable = clips.filter((clip) => clip.editable);
@@ -107,14 +130,22 @@ export function CanvasPicker({ controller, view }: { controller: SessionControll
             {overall === "mixed" ? <option value="mixed" disabled>各段不同</option> : null}
           </select>
         </label>
+        <Choice
+          label="上下、左右的黑邊換成"
+          value={backdrop}
+          disabled={locked}
+          options={BACKDROPS}
+          onChange={(next) => setBackdrop(next === "black" ? null : next === "blur" ? "blur" : next === "white" ? "#FFFFFF" : FIRST_COLOR)}
+        />
+        {backdrop === "color" ? <ColorField label="背景顏色" value={view.backdrop!} disabled={locked} onCommit={(color) => setBackdrop(color as Backdrop)} /> : null}
       </div>
-      <p className="text-xs text-slate-400">標題、字卡會跟著畫面高度等比例縮放，字幕的字級不變（都和電腦版 Editkin 一樣）。單一片段的擺法、旋轉在點選片段後的「這段的畫面」調。</p>
+      <p className="text-xs text-slate-400">字卡、貼圖、疊加的圖片會留在原本的角落、照新的大小縮放；字幕的字級不變。單一片段的擺法、旋轉點選片段後在「畫面」調。背景是掌鏡自己的設定，電腦版 Editkin 打開還是黑邊。</p>
     </Section>
   );
 }
 
 /** 位置的百分比（畫面寬或高的幾 %）：0 是置中。 */
-function offsetText(value: number, negative: string, positive: string): string {
+export function offsetText(value: number, negative: string, positive: string): string {
   const rounded = Math.round(value * 10) / 10;
   if (rounded === 0) return "置中";
   return `${rounded < 0 ? negative : positive} ${Math.abs(rounded).toFixed(1)}%`;
@@ -122,7 +153,7 @@ function offsetText(value: number, negative: string, positive: string): string {
 
 /**
  * 單一片段的擺法（完整顯示／填滿）、轉 90°、微調縮放、位置、旋轉、不透明度：存成 Editkin 0.15 的片段位置（Transform）。
- * 只給主畫面軌：其他軌道手機不輸出，改了也看不到。
+ * 主畫面軌用；疊在上面的圖片、子母畫面用 OverlayFramePicker（放角落、改大小的方式不一樣）。
  */
 export function ClipFramePicker({ controller, view, clip }: { controller: SessionController; view: ProjectView; clip: ClipView }) {
   const media = useMedia(controller.session?.key);
@@ -186,6 +217,7 @@ export function ClipFramePicker({ controller, view, clip }: { controller: Sessio
       ) : !framed.source ? (
         <p className="text-xs text-slate-400">還沒連結這段的影片，不知道畫面大小：「填滿畫面」要先連結影片。</p>
       ) : null}
+      <SlowZoomChoice controller={controller} clip={clip} />
       <details className="group rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="frame-adjust">
         <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
           <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
@@ -259,6 +291,7 @@ export function ClipFramePicker({ controller, view, clip }: { controller: Sessio
       <Help summary="畫面擺法是怎麼做的？">
         <p>完整顯示：整個畫面放得進來，比例和影片不同時上下或左右留黑邊。填滿畫面：放大到蓋滿，超出的部分裁掉（從中間裁）。</p>
         <p>轉 90° 或微調旋轉時，原本是完整顯示或填滿的，會照新角度重算大小、維持同一種擺法；比例和畫面一樣的片段，轉了斜角後可以再選「填滿畫面」把黑角裁掉。</p>
+        <p>慢慢推近、拉遠是掌鏡自己的設定，電腦版 Editkin 打開不會動。</p>
         <p>位置、縮放、旋轉、不透明度存成電腦版 Editkin 的片段位置數值，電腦打開看到的是一樣的擺法；預覽與手機輸出照 Editkin 0.15（開源版）的算法，新版 Editkin 有沒有改過還沒有實測。</p>
       </Help>
     </div>

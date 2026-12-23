@@ -42,7 +42,7 @@ describe("buildRenderPlan", () => {
     expect(plan.missingAudio.map((asset) => asset.name)).toEqual(["summer.mp3"]);
     // clip-sunset 的濾鏡（lookPresetId）做不到；兩邊的 cross_dissolve 不是 Editkin 0.15 內建的樣式，手機不知道怎麼畫。
     expect(plan.warnings).toEqual([
-      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。",
+      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、圖層混合、父子圖層連動或動畫，手機輸出時這些效果不會出現。",
       "2 個轉場是手機不認得的樣式（cross_dissolve），輸出時那裡會直接切換。",
     ]);
     expect(plan.video.every((segment) => segment.transitions === undefined)).toBe(true);
@@ -50,15 +50,63 @@ describe("buildRenderPlan", () => {
     expect(plan.captionStyle?.fontSize).toBe(54);
   });
 
-  it("進階專案：只輸出主畫面軌，疊加的畫面軌、動畫都列成提醒", () => {
+  it("進階專案：疊加的畫面軌照軌道順序輸出，動畫、父子圖層列成提醒", () => {
     const doc = fixture("advanced.editkin.json");
     const view = buildView(doc);
     expect(mainVideoTrack(view)?.id).toBe("video-main");
-    const plan = buildRenderPlan(doc, view, new Set());
+    const plan = buildRenderPlan(doc, view, new Set(["asset-main", "asset-logo"]));
     expect(plan.video.map((segment) => segment.clipId)).toEqual(["clip-plain", "clip-animated"]);
-    expect(plan.warnings).toEqual([
-      "另外 2 條畫面軌（疊在主畫面上的畫面）不會輸出。",
-      "1 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。",
+    expect(plan.overlays.map((segments) => segments.map((segment) => [segment.clipId, segment.kind, segment.start, segment.end]))).toEqual([
+      [["clip-logo", "image", 1, 4]], [["clip-locked", "video", 0, 2]],
+    ]);
+    // 主畫面的 clip-animated（關鍵影格）與疊加的 clip-logo（跟著父圖層）。
+    expect(plan.warnings).toEqual(["2 個片段有電腦版的濾鏡樣式、特效、遮罩、圖層混合、父子圖層連動或動畫，手機輸出時這些效果不會出現。"]);
+  });
+
+  it("疊加的畫面：沒連結的跳過、只提醒，不擋輸出；靜音的軌道不畫也不出聲；它的聲音照音量混進來", () => {
+    const doc = fixture("advanced.editkin.json");
+    const partial = buildRenderPlan(doc, buildView(doc), new Set(["asset-main"]));
+    expect(partial.overlays.map((segments) => segments.map((segment) => segment.clipId))).toEqual([["clip-locked"]]);
+    expect(partial.missingOverlays.map((asset) => asset.name)).toEqual(["logo.png"]);
+    expect(partial.missingVideo).toEqual([]);
+    // 圖片沒有聲音；主畫面兩段＋疊加的影片一段。
+    expect(partial.audio.map((segment) => segment.clipId).sort()).toEqual(["clip-animated", "clip-locked", "clip-plain"]);
+    const muted = { ...doc, tracks: asObjects(doc.tracks).map((track) => (track.id === "video-locked" ? { ...track, muted: true } : track)) };
+    const quiet = buildRenderPlan(muted, buildView(muted), new Set(["asset-main", "asset-logo"]));
+    expect(quiet.overlays.map((segments) => segments.map((segment) => segment.clipId))).toEqual([["clip-logo"]]);
+    expect(quiet.audio.map((segment) => segment.clipId)).toEqual(["clip-plain", "clip-animated"]);
+  });
+
+  it("在電腦上關掉的圖層、調整圖層、控制圖層：不畫也不出聲（和 Editkin 0.15 一樣）；關掉的不用提醒，調整圖層、混合模式要提醒", () => {
+    const base = fixture("advanced.editkin.json");
+    const plain = { enabled: true, blendMode: "normal", role: "content" };
+    const withLayer = (layer: JsonObject) => {
+      const doc = {
+        ...base,
+        tracks: asObjects(base.tracks).filter((track) => track.id !== "video-overlay").map((track) => ({
+          ...track, clips: asObjects(track.clips).filter((clip) => clip.id !== "clip-animated").map((clip) => (clip.id === "clip-locked" ? { ...clip, layer: { ...plain, ...layer } } : clip)),
+        })),
+      };
+      const plan = buildRenderPlan(doc, buildView(doc), new Set(["asset-main"]));
+      return { drawn: plan.overlays.flat().map((segment) => segment.clipId), heard: plan.audio.map((segment) => segment.clipId), warnings: plan.warnings.length };
+    };
+    expect(withLayer({})).toEqual({ drawn: ["clip-locked"], heard: ["clip-plain", "clip-locked"], warnings: 0 });
+    expect(withLayer({ enabled: false, blendMode: "multiply" })).toEqual({ drawn: [], heard: ["clip-plain"], warnings: 0 });
+    expect(withLayer({ role: "controller" })).toEqual({ drawn: [], heard: ["clip-plain"], warnings: 0 });
+    expect(withLayer({ role: "adjustment" })).toEqual({ drawn: [], heard: ["clip-plain"], warnings: 1 });
+    expect(withLayer({ blendMode: "screen" })).toEqual({ drawn: ["clip-locked"], heard: ["clip-plain", "clip-locked"], warnings: 1 });
+  });
+
+  it("主畫面播完了還有別的東西：先講是什麼拖長的、多幾秒黑畫面", () => {
+    const base = phoneDoc();
+    const music = { id: "clip-song", assetId: "asset-song", trackId: "audio-main", timelineStart: 0, sourceStart: 0, duration: 8, volume: 0.3 };
+    const doc: JsonObject = {
+      ...base,
+      assets: [...(base.assets as JsonObject[]), { id: "asset-song", name: "song.m4a", kind: "audio", uri: "song.m4a", duration: 60 }],
+      tracks: asObjects(base.tracks).map((track) => (track.id === "audio-main" ? { ...track, clips: [music] } : track)),
+    };
+    expect(buildRenderPlan(doc, buildView(doc), new Set()).warnings).toEqual([
+      "主畫面在 0:05.0 就結束了，聲音軌還沒完：最後 3.0 秒會是黑畫面。不要的話，把它縮短或刪掉。",
     ]);
   });
 
@@ -91,7 +139,7 @@ describe("buildRenderPlan", () => {
     };
     const withExpressions = buildRenderPlan(expressive, buildView(expressive), new Set());
     expect(withExpressions.video.find((segment) => segment.clipId === first!.id)?.grade).toBeUndefined();
-    expect(withExpressions.warnings).toContain("1 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。");
+    expect(withExpressions.warnings).toContain("1 個片段有電腦版的濾鏡樣式、特效、遮罩、圖層混合、父子圖層連動或動畫，手機輸出時這些效果不會出現。");
   });
 
   it("位置與大小：帶進畫面片段（輸出與預覽照著畫），不列成提醒；動畫片段不畫；父子圖層的片段列成提醒", () => {
@@ -116,7 +164,8 @@ describe("buildRenderPlan", () => {
     const project = { ...advanced, tracks };
     const placed = buildRenderPlan(project, buildView(project), new Set());
     expect(placed.video.map((segment) => [segment.clipId, segment.transform?.scale])).toEqual([["clip-plain", 2], ["clip-animated", undefined]]);
-    expect(placed.warnings).toContain("2 個片段有電腦版的濾鏡樣式、特效、遮罩、父子圖層連動或動畫，手機輸出時這些效果不會出現。");
+    // 主畫面這兩段，加上疊加的 clip-logo（也跟著父圖層）。
+    expect(placed.warnings).toContain("3 個片段有電腦版的濾鏡樣式、特效、遮罩、圖層混合、父子圖層連動或動畫，手機輸出時這些效果不會出現。");
   });
 
   it("手機加的轉場：認得的樣式帶進畫面片段（輸出與預覽照著畫），不列成提醒", () => {

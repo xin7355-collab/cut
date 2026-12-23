@@ -28,7 +28,7 @@ const FADE_CHOICES = [0, 0.5, 1, 2] as const;
 type OutputKind = "video" | "audio";
 
 function remaining(status: Extract<Status, { kind: "rendering" }>): string {
-  if (status.stage === "fonts") return "下載字幕字型中…";
+  if (status.stage === "fonts") return "下載字型中…";
   if (status.stage === "loudness") return "拉平音量要先聽過整支";
   if (status.done < 1 || status.elapsedMs < 2000) return "估算剩餘時間中…";
   const seconds = Math.ceil(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
@@ -79,6 +79,11 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
     return () => window.removeEventListener("beforeunload", warn);
   }, [status.kind]);
 
+  const warnings = [
+    // 疊加的圖片、子母畫面沒連結還是可以輸出，只是不會出現：先講，不要等輸出完才發現少了 Logo。
+    ...(plan.missingOverlays.length ? [`疊在上面的畫面還沒連結檔案，輸出時不會出現：${plan.missingOverlays.map((asset) => asset.name).join("、")}。`] : []),
+    ...plan.warnings,
+  ];
   const ready = plan.frameCount > 0 && plan.video.length > 0 && plan.missingVideo.length === 0;
 
   const start = async () => {
@@ -154,9 +159,9 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
       ) : (
         <MediaNotice sessionKey={sessionKey} view={view} compact />
       )}
-      {plan.warnings.length ? (
-        <ul className="list-disc space-y-1 rounded-xl bg-amber-950/40 py-2 pl-8 pr-3 text-sm text-amber-100" aria-label="手機輸出做不到的效果">
-          {plan.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+      {warnings.length ? (
+        <ul className="list-disc space-y-1 rounded-xl bg-amber-950/40 py-2 pl-8 pr-3 text-sm text-amber-100" aria-label="輸出前要知道的事">
+          {warnings.map((warning) => <li key={warning}>{warning}</li>)}
         </ul>
       ) : null}
 

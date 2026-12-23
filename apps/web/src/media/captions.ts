@@ -118,7 +118,7 @@ export function activeCaptions(captions: readonly CaptionView[], time: number): 
     .map((caption) => ({ text: caption.text, translation: caption.translation?.text.trim() ? caption.translation.text : null }));
 }
 
-export function fontString(style: TextStyle, size: number): string {
+export function fontString(style: Pick<TextStyle, "fontFamily" | "bold" | "italic">, size: number): string {
   return `${style.italic ? "italic " : ""}${style.bold ? "bold " : ""}${Math.max(1, Math.round(size * 100) / 100)}px ${fontStack(style.fontFamily)}`;
 }
 

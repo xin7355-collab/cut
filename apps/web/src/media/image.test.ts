@@ -13,8 +13,8 @@ describe("rasterSize：靜止畫面先縮成多大", () => {
     // 4:3 照片填滿 9:16 要放大 2.37 倍：照放大後的大小解。
     expect(rasterSize({ width: 4032, height: 3024 }, box, 2.3704)).toEqual({ width: 2560, height: 1920 });
     expect(rasterSize({ width: 1600, height: 1200 }, box, 4)).toEqual({ width: 1600, height: 1200 });
-    // 縮小的片段照原本放得進畫面的大小：不會為了縮小反而解得更糊。
-    expect(rasterSize({ width: 4032, height: 3024 }, box, 0.5)).toEqual({ width: 1080, height: 810 });
+    // 縮小的（浮水印、子母畫面）照縮小後的大小解：每一格才從大圖縮的話，邊緣會有鋸齒。
+    expect(rasterSize({ width: 4032, height: 3024 }, box, 0.5)).toEqual({ width: 540, height: 405 });
   });
 
   it("再大也有上限（約 4K、最寬 4096）：4800 萬畫素的照片不會把 iPhone 的記憶體吃光", () => {

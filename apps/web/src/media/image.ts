@@ -22,18 +22,20 @@ const MAX_RASTER_SIDE = 4096;
 /**
  * 靜止畫面要先縮成多大：剛好夠輸出用，不比原圖大。zoom 是片段放大幾倍（例如橫的照片填滿直的畫面是 3 倍多）：
  * 照放大後的大小解才不會糊，只解「放得進畫面」的大小再放大的話，畫質會少掉三分之二。
+ * 縮小的（浮水印、子母畫面）也照縮小後的大小：每一格才從大圖縮成小圖的話，邊緣會出現鋸齒。
  */
 export function rasterSize(source: Size, box: Size, zoom: number): Size {
-  const fit = Math.min(box.width / source.width, box.height / source.height) * Math.max(1, zoom);
+  const fit = Math.min(box.width / source.width, box.height / source.height) * zoom;
   const scale = Math.min(1, fit, Math.sqrt(MAX_RASTER_PIXELS / (source.width * source.height)), MAX_RASTER_SIDE / Math.max(source.width, source.height));
   return { width: Math.max(1, Math.round(source.width * scale)), height: Math.max(1, Math.round(source.height * scale)) };
 }
 
-export function canvasOf(size: Size): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+/** 工作用的畫布。transparent：要保留透明的地方（去背的圖、字卡）；整張都有畫面的不用，貼起來比較快。 */
+export function canvasOf(size: Size, transparent = false): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
   const canvas = document.createElement("canvas");
   canvas.width = size.width;
   canvas.height = size.height;
-  const ctx = canvas.getContext("2d", { alpha: false });
+  const ctx = canvas.getContext("2d", { alpha: transparent });
   if (!ctx) throw new ImageError("瀏覽器不讓網頁建立畫布：請關掉其他分頁、重新整理後再試。");
   return { canvas, ctx };
 }
@@ -56,7 +58,8 @@ export async function rasterizeImage(file: Blob, name: string, box: Size, zoom =
     // 選的時候量過尺寸，但副本可能被系統清掉後換成別的檔：大小 0 時縮放比例是無限大，什麼都畫不出來還不會報錯。
     const { naturalWidth: width, naturalHeight: height } = image;
     if (!width || !height) throw new ImageError(`「${name}」這張照片的大小是 0，可能已損壞：請換一張。`);
-    const { canvas, ctx } = canvasOf(rasterSize({ width, height }, box, zoom));
+    // 圖片可能是去背的（Logo、浮水印）：透明的地方要留著，疊上去才看得到底下的畫面。
+    const { canvas, ctx } = canvasOf(rasterSize({ width, height }, box, zoom), true);
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     return { canvas, width, height };
@@ -66,11 +69,25 @@ export async function rasterizeImage(file: Blob, name: string, box: Size, zoom =
   }
 }
 
-/** 靜止畫面整段同一張：濾鏡只套一次、直接改在原本的畫布上，之後每格直接貼。 */
+/** 半透明的邊緣要疊幾次才接近原本的顏色。 */
+const SOLID_PASSES = 6;
+
+/**
+ * 靜止畫面整段同一張：濾鏡只套一次、直接改在原本的畫布上，之後每格直接貼。
+ * 調色的畫布沒有透明度：同一張疊幾次，讓半透明的邊緣先變回原本的顏色（不然混了黑底去調色，Logo 會多一圈黑邊），
+ * 調好再照原本的形狀貼回去（source-atop：只改有畫面的地方，透明度不變）。
+ */
 export function gradeRaster(raster: Raster, grade: ColorValues, grader: FrameGrader): void {
   const { canvas } = raster;
-  grader.begin(canvas.width, canvas.height).drawImage(canvas, 0, 0);
-  canvas.getContext("2d")!.drawImage(grader.finish(grade), 0, 0);
+  const layer = grader.begin(canvas.width, canvas.height);
+  layer.fillStyle = "#000";
+  layer.fillRect(0, 0, canvas.width, canvas.height);
+  for (let pass = 0; pass < SOLID_PASSES; pass += 1) layer.drawImage(canvas, 0, 0);
+  const ctx = canvas.getContext("2d")!;
+  ctx.save();
+  ctx.globalCompositeOperation = "source-atop";
+  ctx.drawImage(grader.finish(grade), 0, 0);
+  ctx.restore();
 }
 
 /** 用完的畫布設成 0×0：iOS 的 Safari 等垃圾回收才放記憶體，太慢；縮成 0 會立刻放掉。 */

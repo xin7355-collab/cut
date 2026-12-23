@@ -4,9 +4,10 @@ import type { CaptionPatch, CaptionStylePatch } from "@cut/editor-core";
 import type { SessionController } from "../state/useSession";
 import { toast } from "../lib/toast";
 import { fontStack } from "../media/captions";
-import { useCaptionFonts } from "../media/useCaptionFonts";
+import { useFonts } from "../media/useFonts";
 import { AutoCaptions } from "./AutoCaptions";
-import { Button, Card, Help, useNativeChange } from "./ui";
+import { TimeRow } from "./TimeRow";
+import { Button, Card, ColorField, Help, useNativeChange } from "./ui";
 
 interface CaptionsProps {
   controller: SessionController;
@@ -158,18 +159,6 @@ function CaptionEditor({ controller, caption, fps, playhead, onDeleted }: { cont
   );
 }
 
-function TimeRow({ label, value, fps, onStep, onPlayhead }: { label: string; value: number; fps: number; onStep: (frames: number) => void; onPlayhead: () => void }) {
-  return (
-    <div className="flex items-center gap-1">
-      <span className="w-8 text-sm text-slate-400">{label}</span>
-      <Button aria-label={`${label}往前 1 格`} onClick={() => onStep(-1)}>-1格</Button>
-      <span className="flex-1 text-center font-mono text-sm tabular-nums">{formatTimecode(value, fps)}</span>
-      <Button aria-label={`${label}往後 1 格`} onClick={() => onStep(1)}>+1格</Button>
-      <Button aria-label={`${label}設為播放頭`} onClick={onPlayhead}>到播放頭</Button>
-    </div>
-  );
-}
-
 const ALIGNMENTS = [
   [2, "下方置中"], [1, "下方靠左"], [3, "下方靠右"], [5, "畫面中央"], [8, "上方置中"], [7, "上方靠左"], [9, "上方靠右"], [4, "中間靠左"], [6, "中間靠右"],
 ] as const;
@@ -181,22 +170,14 @@ function StyleEditor({ controller, style, disabled }: { controller: SessionContr
   const [fontSize, setFontSize] = useState(style.fontSize);
   const [outline, setOutline] = useState(style.outlineWidth);
   const [margin, setMargin] = useState(style.marginV);
-  const [color, setColor] = useState(style.color.slice(0, 7));
-  const [outlineColor, setOutlineColor] = useState(style.outlineColor.slice(0, 7));
   useLayoutEffect(() => {
     setFontSize(style.fontSize);
     setOutline(style.outlineWidth);
     setMargin(style.marginV);
-    setColor(style.color.slice(0, 7));
-    setOutlineColor(style.outlineColor.slice(0, 7));
   }, [style]);
-  // 顏色欄位保留原本的透明度（#RRGGBBAA 的 AA），手機選色器只改 RGB。
-  const withAlpha = (rgb: string, original: string) => `${rgb.toUpperCase()}${original.length === 9 ? original.slice(7) : ""}`;
   const fontSizeRef = useNativeChange<HTMLInputElement>((value) => Number(value) !== style.fontSize && set({ fontSize: Number(value) }));
   const outlineRef = useNativeChange<HTMLInputElement>((value) => Number(value) !== style.outlineWidth && set({ outlineWidth: Number(value) }));
   const marginRef = useNativeChange<HTMLInputElement>((value) => Number(value) !== style.marginV && set({ marginV: Number(value) }));
-  const colorRef = useNativeChange<HTMLInputElement>((value) => set({ color: withAlpha(value, style.color) }));
-  const outlineColorRef = useNativeChange<HTMLInputElement>((value) => set({ outlineColor: withAlpha(value, style.outlineColor) }));
   const fonts = FONTS.includes(style.fontFamily) ? FONTS : [style.fontFamily, ...FONTS];
   const background = BACKGROUNDS.some(([value]) => value === style.backgroundColor.toUpperCase()) ? style.backgroundColor.toUpperCase() : style.backgroundColor;
 
@@ -214,12 +195,8 @@ function StyleEditor({ controller, style, disabled }: { controller: SessionContr
           <input ref={fontSizeRef} type="range" min={20} max={160} step={2} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} className="w-full accent-amber-400" aria-label="字級" />
         </label>
         <div className="grid grid-cols-2 gap-3">
-          <label className="flex items-center justify-between gap-2">文字顏色
-            <input ref={colorRef} type="color" value={color} onChange={(event) => setColor(event.target.value)} className="h-11 w-14 rounded" aria-label="文字顏色" />
-          </label>
-          <label className="flex items-center justify-between gap-2">外框顏色
-            <input ref={outlineColorRef} type="color" value={outlineColor} onChange={(event) => setOutlineColor(event.target.value)} className="h-11 w-14 rounded" aria-label="外框顏色" />
-          </label>
+          <ColorField label="文字顏色" value={style.color} onCommit={(color) => set({ color })} />
+          <ColorField label="外框顏色" value={style.outlineColor} onCommit={(outlineColor) => set({ outlineColor })} />
         </div>
         <label className="block">
           <span className="flex justify-between"><span>外框粗細</span><span className="tabular-nums">{outline}</span></span>
@@ -270,7 +247,7 @@ function CaptionPreview({ view, caption }: { view: ProjectView; caption: Caption
   }, []);
   const style = view.captionStyle;
   // 讓這裡的示意文字也用選的字型（內建的 Noto Sans TC／Serif TC 要先登記、下載用到的字）。
-  useCaptionFonts(style, view.captions);
+  useFonts(style, view.captions);
   const scale = height / Math.max(1, view.height);
   const vertical = view.height > view.width;
   const textStyle = useMemo<CSSProperties>(() => {

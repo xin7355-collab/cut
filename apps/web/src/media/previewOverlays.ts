@@ -1,0 +1,257 @@
+import type { GraphicView } from "@cut/project-adapter";
+import { gradeKey } from "./color";
+import type { GraderPool } from "./colorGl";
+import { rasterSource } from "./frames";
+import { gradeRaster, rasterizeImage, releaseCanvas, type Raster } from "./image";
+import { mediaUrl, type LinkedMedia } from "./library";
+import { guardPlayback } from "./mediaServer";
+import { isStepped, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
+import type { Size } from "./placement";
+import { setPlaybackSpeed } from "./previewMusic";
+import { elementSource, PREVIEW_PIXELS, previewPixels } from "./previewStage";
+import { Stage, stillZoom, type FrameSource, type StageProject } from "./stage";
+import { TitlePainter } from "./titles";
+
+/** 播放時和播放頭差多少秒以上才重新對時間（和背景音樂一樣）：太小會一直跳針。 */
+const DRIFT_SECONDS = 0.25;
+/** 解好的圖片最多留幾張：再多就先放掉最久沒用到的。 */
+const MAX_RASTERS = 8;
+
+export interface OverlayFrame {
+  tracks: readonly (readonly VisualSegment[])[];
+  media: ReadonlyMap<string, LinkedMedia>;
+  time: number;
+  /** 預覽框的大小（CSS 像素）。 */
+  box: Size;
+  project: StageProject;
+  playing: boolean;
+}
+
+interface OverlayVideo {
+  element: HTMLVideoElement;
+  unguard: () => void;
+  /** 上次要求跳到哪：同一個位置不重複要求（檔案比片段短時，永遠跳不到要求的位置）。 */
+  target: number | null;
+}
+
+/**
+ * 停住時的樣子：不套轉場。剛好停在開頭（還在淡入）的話什麼都看不到，剛加上去、改了大小都會以為沒有用；
+ * 播放時才照實際的動畫。字卡也是這樣。
+ */
+function settled({ transitions: _, ...segment }: VisualSegment): VisualSegment {
+  return segment;
+}
+
+/** null：這一刻沒有東西；waiting：有，但畫面還沒讀好。 */
+type Layer = { segment: VisualSegment; source: FrameSource | "waiting" } | null;
+
+/**
+ * 預覽時疊在主畫面上的東西：子母畫面的影片、圖片、浮水印。畫在另一張透明的畫布上，和輸出同一套畫法（Stage.overlay）。
+ * 每一層一個看不見的 <video>，而且一律靜音：iPhone 同時只讓一支有聲音的影片播，第二支一出聲，主畫面就會被暫停。
+ */
+export class PreviewOverlays {
+  /** 第幾層 → 那一層的播放器；圖片那幾層沒有。 */
+  private readonly videos = new Map<number, OverlayVideo>();
+  private readonly rasters = new Map<string, { raster: Raster | null; loading: boolean }>();
+  private stage: Stage | null = null;
+  private stageKey = "";
+  /** 畫布上現在是哪幾段。 */
+  private shown = "";
+  private disposed = false;
+
+  /** host：看不見的 <video> 放在哪個元素裡。onReady：畫面讀好了，停住時請再畫一次。 */
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly host: HTMLElement, private readonly graders: GraderPool, private readonly onReady: () => void) {}
+
+  paint(frame: OverlayFrame): void {
+    const { tracks, time, box, project } = frame;
+    if (!box.width || !box.height) return;
+    const pixels = previewPixels(box, PREVIEW_PIXELS);
+    const layers = tracks.map((segments, level): Layer => {
+      const segment = segments[segmentIndexAt(segments, time)];
+      const linked = segment && frame.media.get(segment.assetId);
+      if (!segment || !linked || segment.kind !== linked.info.kind) {
+        this.videos.get(level)?.element.pause();
+        return null;
+      }
+      const source = segment.kind === "image" ? this.picture(segment, linked, level, pixels) : this.movie(segment, linked, level, frame);
+      return source && { segment: frame.playing ? segment : settled(segment), source };
+    });
+    for (const [level, video] of this.videos) {
+      if (level < tracks.length) continue;
+      release(video);
+      this.videos.delete(level);
+    }
+
+    const shown = layers.map((layer) => layer?.segment.clipId ?? "").join("|");
+    // 正在跳到新的位置：先留著上一張，不要閃一下空白。
+    if (shown === this.shown && layers.some((layer) => layer?.source === "waiting")) return;
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) return;
+    const stage = this.prepare(pixels, project);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    layers.forEach((layer, level) => {
+      if (layer && layer.source !== "waiting") stage.overlay(ctx, layer.segment, layer.source, time, level);
+    });
+    this.shown = shown;
+  }
+
+  /** 停止播放：子母畫面也停在現在這一格。 */
+  stop(): void {
+    for (const { element } of this.videos.values()) element.pause();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.videos.forEach(release);
+    this.videos.clear();
+    for (const { raster } of this.rasters.values()) releaseCanvas(raster?.canvas ?? null);
+    this.rasters.clear();
+    this.stage?.dispose();
+    this.stage = null;
+    releaseCanvas(this.canvas);
+  }
+
+  private prepare(size: Size, project: StageProject): Stage {
+    const key = [size.width, size.height, project.width, project.height].join("x");
+    if (this.stage && key === this.stageKey) return this.stage;
+    this.stage?.dispose();
+    this.stage = new Stage(size, project, this.graders);
+    this.stageKey = key;
+    this.canvas.width = size.width;
+    this.canvas.height = size.height;
+    return this.stage;
+  }
+
+  /** 照片、圖片：先縮成用得到的大小再貼，每一格都從原圖縮會很慢。 */
+  private picture(segment: VisualSegment, linked: LinkedMedia, level: number, box: Size): FrameSource | "waiting" | null {
+    // 放大的倍數一級一級取：拖大小的拉桿時不必每動一點就重解一次原圖。
+    const zoom = 2 ** (Math.ceil(Math.log2(stillZoom(segment)) * 2) / 2);
+    const key = [segment.assetId, box.width, box.height, zoom, segment.grade ? gradeKey(segment.grade) : ""].join("|");
+    const entry = this.rasters.get(key);
+    if (entry) {
+      // 重新放一次 = 排到最後面：滿了先放掉最久沒用到的。
+      this.rasters.delete(key);
+      this.rasters.set(key, entry);
+      if (entry.loading) return "waiting";
+      return entry.raster && rasterSource(entry.raster, true);
+    }
+    const loading: { raster: Raster | null; loading: boolean } = { raster: null, loading: true };
+    this.rasters.set(key, loading);
+    for (const [old, { raster, loading: busy }] of this.rasters) {
+      if (this.rasters.size <= MAX_RASTERS) break;
+      if (busy) continue;
+      releaseCanvas(raster?.canvas ?? null);
+      this.rasters.delete(old);
+    }
+    void rasterizeImage(linked.file, linked.file.name, box, zoom)
+      .then((raster) => {
+        if (this.disposed) {
+          releaseCanvas(raster.canvas);
+          return;
+        }
+        if (segment.grade) gradeRaster(raster, segment.grade, this.graders.get(`overlay-${level}`));
+        loading.raster = raster;
+      })
+      // 圖解不開：預覽就不畫它，輸出時會講清楚是哪一張。
+      .catch(() => undefined)
+      .finally(() => {
+        loading.loading = false;
+        if (!this.disposed) this.onReady();
+      });
+    return "waiting";
+  }
+
+  private movie(segment: VisualSegment, linked: LinkedMedia, level: number, { time, project, playing }: OverlayFrame): FrameSource | "waiting" | null {
+    const url = mediaUrl(linked);
+    // 太大、這支手機先不預覽的檔案（mediaServer.ts）：輸出照樣會有。
+    if (!url) return null;
+    const video = this.videos.get(level) ?? this.open();
+    this.videos.set(level, video);
+    const { element } = video;
+    if (element.getAttribute("src") !== url) {
+      element.setAttribute("src", url);
+      element.load();
+      video.target = null;
+    }
+    const target = linked.info.startTime + sourceTimeAt(segment, time, 1 / project.fps);
+    const rolling = playing && !isStepped(segment);
+    if (rolling) {
+      setPlaybackSpeed(element, segment, time, true);
+      if (element.paused) element.play().catch(() => undefined);
+    } else {
+      element.pause();
+    }
+    const ready = element.readyState >= HTMLMediaElement.HAVE_METADATA && !element.seeking;
+    if (ready && (rolling ? Math.abs(element.currentTime - target) > DRIFT_SECONDS : video.target === null || Math.abs(video.target - target) > 0.001)) {
+      element.currentTime = target;
+      video.target = target;
+    }
+    // 播放中時間自己會走：停下來的時候一定要重新對準。
+    if (rolling) video.target = null;
+    return elementSource(element) ?? "waiting";
+  }
+
+  private open(): OverlayVideo {
+    const element = document.createElement("video");
+    element.muted = true;
+    element.playsInline = true;
+    element.preload = "auto";
+    element.disablePictureInPicture = true;
+    element.dataset.testid = "preview-overlay-video";
+    element.className = "pointer-events-none absolute inset-0 h-full w-full opacity-0";
+    for (const type of ["loadedmetadata", "loadeddata", "seeked"]) element.addEventListener(type, this.onReady);
+    this.host.append(element);
+    return { element, unguard: guardPlayback(element), target: null };
+  }
+}
+
+function release({ element, unguard }: OverlayVideo): void {
+  unguard();
+  element.pause();
+  element.removeAttribute("src");
+  // 拿掉網址後要再 load 一次，瀏覽器才會真的放掉解碼器。
+  element.load();
+  element.remove();
+}
+
+/** 預覽上的字卡、貼圖：另一張透明的畫布（在字幕上面，和輸出的順序一樣）。 */
+export class PreviewTitles {
+  private painter: TitlePainter | null = null;
+  private key = "";
+  private blank = true;
+
+  constructor(private readonly canvas: HTMLCanvasElement) {}
+
+  paint(titles: readonly GraphicView[], time: number, box: Size, project: Size, playing: boolean): void {
+    if (!box.width || !box.height) return;
+    const ratio = Math.min(3, window.devicePixelRatio || 1);
+    const size = { width: Math.round(box.width * ratio), height: Math.round(box.height * ratio) };
+    const key = [size.width, size.height, project.width, project.height].join("x");
+    if (!this.painter || key !== this.key) {
+      this.painter?.clear();
+      this.painter = new TitlePainter(size, project);
+      this.key = key;
+      this.canvas.width = size.width;
+      this.canvas.height = size.height;
+      this.blank = true;
+    }
+    const visible = titles.filter((title) => time >= title.start && time < title.end);
+    if (!visible.length && this.blank) return;
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, size.width, size.height);
+    this.painter.draw(ctx, visible, time, !playing);
+    this.blank = !visible.length;
+  }
+
+  /** 字型剛下載好：已經畫好的圖是用備援字型畫的，全部重來。 */
+  refresh(): void {
+    this.painter?.clear();
+  }
+
+  dispose(): void {
+    this.painter?.clear();
+    this.painter = null;
+    releaseCanvas(this.canvas);
+  }
+}

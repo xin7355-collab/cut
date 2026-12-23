@@ -1,4 +1,4 @@
-import { alignTime, analyzeClip, asObjects, isFiniteNumber, isObject, type ClipAnalysis, type JsonObject, type JsonValue } from "@cut/project-adapter";
+import { alignTime, analyzeClip, asObjects, isFiniteNumber, isObject, isWhole, type ClipAnalysis, type JsonObject, type JsonValue } from "@cut/project-adapter";
 import { EditError } from "./commands";
 import {
   clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
@@ -194,6 +194,7 @@ export function duplicateClip(doc: JsonObject, clipId: string, newClipId: string
   const { clip, track, trackIndex, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canRetime);
   if (!newClipId.trim() || clipIdExists(doc, newClipId)) throw new EditError("新片段 id 重複或已經存在");
+  if (isWhole(clip)) throw new EditError("這張圖整支都顯示，後面沒有地方放複製的：先改成只顯示一段時間。", "BLOCKED", "whole");
   const end = endOf(clip);
   const duration = num(clip.duration);
   const onMain = track.id === MAIN;

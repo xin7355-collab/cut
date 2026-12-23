@@ -1,0 +1,116 @@
+import { isFrozen } from "@cut/project-adapter";
+import type { GradeUse, GraderPool } from "./colorGl";
+import { gradeKey } from "./color";
+import type { OpenedAsset } from "./decode";
+import { forwardFrames, rasterizeFrame, rasterSource, reverseFrames, stillFrames, type FrameReader } from "./frames";
+import { gradeRaster, rasterizeImage, releaseCanvas, type Raster } from "./image";
+import type { LinkedMedia } from "./library";
+import { segmentIndexAt, sourceTimeAt, type Segment, type VisualSegment } from "./plan";
+import type { Size } from "./placement";
+import { stillZoom, type FrameSource } from "./stage";
+
+/** 取格時往後偏一點點：避免 2.9999999 秒這種浮點誤差拿到上一格。比 240 fps 的一格（4 毫秒）小很多。 */
+const SAMPLE_NUDGE = 1e-4;
+const EPSILON = 1e-6;
+
+/** 整段都是同一張畫面：照片，或影片的定格。 */
+function isStill(segment: VisualSegment): boolean {
+  return segment.kind === "image" || isFrozen(segment.timing ?? null);
+}
+
+/** 同一張畫面、同一個大小、同一組濾鏡才能沿用已經縮放、套好色的畫布。 */
+function stillKey(segment: VisualSegment): string {
+  return [segment.assetId, segment.kind === "image" ? "" : segment.sourceStart, stillZoom(segment), segment.grade ? gradeKey(segment.grade) : ""].join("|");
+}
+
+export interface TrackContext {
+  media: ReadonlyMap<string, LinkedMedia>;
+  /** 打開的影片；照片不在裡面（畫到那一段才解）。 */
+  opened: ReadonlyMap<string, OpenedAsset>;
+  graders: GraderPool;
+  size: Size;
+  fps: number;
+  frameCount: number;
+}
+
+/**
+ * 輸出時一條畫面軌的畫面：一格一格往後要。換段時關掉上一段的解碼器；照片與定格只解一次，
+ * 連續兩段是同一張、同一個大小、同一個濾鏡時沿用，用不到了就立刻放掉（一張 4K 照片約 32 MB）。
+ */
+export class TrackFrames {
+  private index = -1;
+  private hint = 0;
+  private reader: FrameReader | null = null;
+  private still: { key: string; raster: Raster } | null = null;
+
+  constructor(private readonly segments: readonly VisualSegment[], private readonly context: TrackContext, private readonly use: GradeUse) {}
+
+  /** 第 frame 格要畫哪一段、什麼畫面；空隙是 null。每一格都要依序呼叫一次：解碼器只能往後讀。 */
+  async at(frame: number): Promise<{ segment: VisualSegment; source: FrameSource | null } | null> {
+    const index = segmentIndexAt(this.segments, frame / this.context.fps, this.hint);
+    const segment = index >= 0 ? this.segments[index]! : null;
+    if (index !== this.index) {
+      await this.reader?.close();
+      this.reader = null;
+      this.index = index;
+      if (!segment || !isStill(segment) || this.still?.key !== stillKey(segment)) this.releaseStill();
+      if (segment) {
+        this.hint = index;
+        this.reader = await this.open(segment, frame);
+      }
+    }
+    return segment && { segment, source: this.reader ? await this.reader.next() : null };
+  }
+
+  /** 第 frame 格要換到的下一段；同一段、空隙是 null。 */
+  entering(frame: number): VisualSegment | null {
+    const index = segmentIndexAt(this.segments, frame / this.context.fps, this.hint);
+    return index >= 0 && index !== this.index ? this.segments[index]! : null;
+  }
+
+  async close(): Promise<void> {
+    const { reader } = this;
+    this.reader = null;
+    this.index = -1;
+    this.releaseStill();
+    await reader?.close();
+  }
+
+  private releaseStill(): void {
+    releaseCanvas(this.still?.raster.canvas ?? null);
+    this.still = null;
+  }
+
+  /** 從第 firstFrame 格開始讀這一段。 */
+  private async open(segment: VisualSegment, firstFrame: number): Promise<FrameReader> {
+    const { media, opened, graders, size, fps, frameCount } = this.context;
+    const { file, info } = media.get(segment.assetId)!;
+    const zoom = stillZoom(segment);
+    if (isStill(segment)) {
+      if (!this.still) {
+        const asset = opened.get(segment.assetId);
+        const raster = segment.kind === "image"
+          ? await rasterizeImage(file, file.name, size, zoom)
+          : await rasterizeFrame(asset!.videoSink!, asset!.startTime + sourceTimeAt(segment, segment.start) + SAMPLE_NUDGE, size, zoom);
+        if (raster) {
+          this.still = { key: stillKey(segment), raster };
+          if (segment.grade) gradeRaster(raster, segment.grade, graders.get(this.use));
+        }
+      }
+      return stillFrames(this.still && rasterSource(this.still.raster, true));
+    }
+    const asset = opened.get(segment.assetId)!;
+    const timestamps = frameTimestamps(segment, asset, fps, firstFrame, frameCount);
+    if (!segment.timing?.reverse) return forwardFrames(asset.videoSink!, timestamps);
+    return reverseFrames(asset.videoSink!, [...timestamps], { width: info.width ?? size.width, height: info.height ?? size.height }, size, zoom);
+  }
+}
+
+/** 這個片段從 firstFrame 起的每一格要用素材的哪個時間點（依序）。 */
+function* frameTimestamps(segment: Segment, asset: OpenedAsset, fps: number, firstFrame: number, frameCount: number): Generator<number> {
+  for (let frame = firstFrame; frame < frameCount; frame += 1) {
+    const time = frame / fps;
+    if (time >= segment.end - EPSILON) return;
+    yield asset.startTime + sourceTimeAt(segment, time, 1 / fps) + SAMPLE_NUDGE;
+  }
+}

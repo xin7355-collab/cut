@@ -1,9 +1,9 @@
 import unicodeRanges from "@fontsource/noto-sans-tc/unicode.json";
-import type { CaptionView } from "@cut/project-adapter";
+import type { CaptionView, GraphicView } from "@cut/project-adapter";
 import { normalizeFamily, type CaptionDrawStyle, type TextStyle } from "./captions";
 
 /**
- * 字幕內建字型：Google 的 Noto Sans TC（黑體）與 Noto Serif TC（明體），經 Fontsource 打包（OFL-1.1，授權全文附在
+ * 字幕、字卡的內建字型：Google 的 Noto Sans TC（黑體）與 Noto Serif TC（明體），經 Fontsource 打包（OFL-1.1，授權全文附在
  * third-party-licenses.txt）。Editkin 預設用 Noto Sans TC，但 iPhone 沒有這兩套字型：不打包的話，手機會默默改用蘋方，
  * 選「Noto Serif TC」也不會變，換行位置也和電腦上不同。
  *
@@ -83,11 +83,19 @@ function uniqueChars(texts: Iterable<string>): string {
   return [...chars].join("");
 }
 
-/** 字幕會用到的字型與字（主字幕一組、翻譯一組；同字型同字重就合併成一組）。沒有字就不用下載。 */
-export function captionFontRequests(style: FontSource & { translation?: FontSource }, captions: ReadonlyArray<Pick<CaptionView, "text" | "translation">>): FontRequest[] {
-  const groups: Array<{ style: FontSource; texts: string[] }> = [{ style, texts: captions.map((caption) => caption.text) }];
-  const translations = captions.map((caption) => caption.translation?.text ?? "").filter((text) => text.trim());
-  if (style.translation && translations.length) groups.push({ style: style.translation, texts: translations });
+type FontGroup = { style: FontSource; texts: string[] };
+type CaptionFonts = FontSource & { translation?: FontSource };
+type CaptionWords = Pick<CaptionView, "text" | "translation">;
+type TitleFonts = Pick<GraphicView, "text" | "fontFamily" | "fontWeight">;
+
+/** 字幕（主字幕一組、翻譯一組）與字卡會用到的字型與字；同字型同字重合併成一組。沒有字就不用下載。 */
+export function fontRequests(style: CaptionFonts | null, captions: readonly CaptionWords[], titles: readonly TitleFonts[] = []): FontRequest[] {
+  const groups: FontGroup[] = titles.map((title) => ({ style: { fontFamily: title.fontFamily, bold: title.fontWeight >= 600, italic: false }, texts: [title.text] }));
+  if (style) {
+    groups.push({ style, texts: captions.map((caption) => caption.text) });
+    const translations = captions.map((caption) => caption.translation?.text ?? "").filter((text) => text.trim());
+    if (style.translation && translations.length) groups.push({ style: style.translation, texts: translations });
+  }
   const merged = new Map<string, FontRequest & { texts: string[] }>();
   for (const group of groups) {
     const family = normalizeFamily(group.style.fontFamily);
@@ -118,7 +126,7 @@ export type CreateFace = (family: BundledFamily, url: string, descriptors: { wei
 
 const createFontFace: CreateFace = (family, url, descriptors) => {
   const face = new FontFace(family, `url("${url}") format("woff2")`, descriptors as FontFaceDescriptors);
-  // 下載失敗時 loaded 會 reject：由 loadCaptionFonts 回報，這裡不要變成主控台的「未處理的錯誤」。
+  // 下載失敗時 loaded 會 reject：由 loadFonts 回報，這裡不要變成主控台的「未處理的錯誤」。
   face.loaded.catch(() => undefined);
   return face;
 };
@@ -228,10 +236,10 @@ export interface LoadOptions {
 }
 
 /**
- * 下載字幕要用的字型切片。畫布（canvas）不會自己等網頁字型：字型還沒到就直接用別的字型畫，
+ * 下載字幕、字卡要用的字型切片。畫布（canvas）不會自己等網頁字型：字型還沒到就直接用別的字型畫，
  * 所以預覽與輸出都要先等這裡完成，才知道畫出來的是不是使用者選的字型。
  */
-export async function loadCaptionFonts(requests: readonly FontRequest[], options: LoadOptions): Promise<FontReport> {
+export async function loadFonts(requests: readonly FontRequest[], options: LoadOptions): Promise<FontReport> {
   const fontSet = options.fontSet === undefined ? (typeof document === "undefined" ? null : (document.fonts as unknown as FontSetLike)) : options.fontSet;
   const failed = new Set<string>();
   const notBundled = new Set<string>();
@@ -265,17 +273,23 @@ export function fontNotes(report: FontReport): string[] {
   const notes: string[] = [];
   const quote = (families: string[]) => families.map((family) => `「${family}」`).join("、");
   if (report.failed.length) {
-    notes.push(`字幕字型${quote(report.failed)}沒下載成功（網路太慢或沒有網路），這次先用手機內建的字型輸出，字的樣子和換行會不一樣。連上網路後再輸出一次，就會用到這個字型。`);
+    notes.push(`字型${quote(report.failed)}沒下載成功（網路太慢或沒有網路），這次先用手機內建的字型輸出，字的樣子和換行會不一樣。連上網路後再輸出一次，就會用到這個字型。`);
   }
   if (report.notBundled.length) {
-    notes.push(`字幕字型${quote(report.notBundled)}不是這個網頁內建的字型（內建只有 ${BUNDLED_FAMILIES.join("、")}），這支手機沒有的話會改用系統字型，字寬和換行可能和電腦上不同。`);
+    notes.push(`字型${quote(report.notBundled)}不是這個網頁內建的字型（內建只有 ${BUNDLED_FAMILIES.join("、")}），這支手機沒有的話會改用系統字型，字寬和換行可能和電腦上不同。`);
   }
   return notes;
 }
 
 /** 下載失敗的字型整支片都不用（改用系統字型）：要是輸出到一半才下載完成，後面的畫面會突然換字型。 */
-export function withoutFamilies(style: CaptionDrawStyle, families: readonly string[]): CaptionDrawStyle {
+export function withoutFamilies<T extends { captionStyle: CaptionDrawStyle | null; graphics: readonly GraphicView[] }>(plan: T, families: readonly string[]): T {
+  if (!families.length) return plan;
   const drop = new Set(families.map((family) => family.toLowerCase()));
   const keep = (family: string) => (drop.has((bundledFamily(family) ?? normalizeFamily(family)).toLowerCase()) ? "" : family);
-  return { ...style, fontFamily: keep(style.fontFamily), translation: { ...style.translation, fontFamily: keep(style.translation.fontFamily) } };
+  const style = plan.captionStyle;
+  return {
+    ...plan,
+    captionStyle: style && { ...style, fontFamily: keep(style.fontFamily), translation: { ...style.translation, fontFamily: keep(style.translation.fontFamily) } },
+    graphics: plan.graphics.map((graphic) => ({ ...graphic, fontFamily: keep(graphic.fontFamily) })),
+  };
 }

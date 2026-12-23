@@ -75,8 +75,8 @@
   - `packages/project-adapter/`：讀檔、判斷版本、盤點未知欄位（`known.ts` 是 Editkin 0.15 的欄位清單）、規則檢查、照原檔排版寫回。
   - `packages/editor-core/`：剪輯指令（名稱刻意對齊 Editkin 的 `EditorCommand`，方便對照與將來交給 Editkin MCP 重播）、復原／重做、存出。
   - `apps/web/`：手機 PWA（本機模式；例外只有自動字幕從 Hugging Face 下載模型、AI 剪輯導演送字幕文字到使用者自己的 AI 服務）；E2E 在 `apps/web/e2e/`（`npm run e2e`，手機剪輯的測試要 ffmpeg）。
-  - `apps/web/src/media/`：手機輸出 MP4（Mediabunny＋WebCodecs，MPL-2.0 原封使用、不改它的原始碼）。只輸出主畫面軌、聲音、字幕。
-    字幕字型自帶 Noto Sans／Serif TC（`fonts.ts`，Fontsource 切片、OFL），畫布畫字前一定要先等字型。
+  - `apps/web/src/media/`：手機輸出 MP4（Mediabunny＋WebCodecs，MPL-2.0 原封使用、不改它的原始碼）。
+    字幕、字卡的字型自帶 Noto Sans／Serif TC（`fonts.ts`，Fontsource 切片、OFL），畫布畫字前一定要先等字型。
   - `apps/web/src/media/speech*.ts`：自動字幕（實驗）。Whisper（transformers.js）在背景執行緒辨識；模型清單只在 `speech.ts` 的 `ASR_MODELS`。
     模型先由 `speechDownload.ts` 逐檔下載進快取（重試、斷線收拾）再載入，不同時做（iPhone 記憶體）；`speechPending.ts` 記「停在哪一步」，被系統關掉後自動換省記憶體的設定。
     E2E 用 `__CUT_E2E_FAKE_SPEECH__` 假辨識器；真模型要 `CUT_ASR_REAL=1`（CI 的 `Auto captions smoke test` 每週跑 CPU 與 SwiftShader 模擬的顯示晶片，`npm run asr:check` 查模型檔）。
@@ -91,6 +91,9 @@
   - `apps/web/src/media/stage.ts`：畫一格（位置 → 濾鏡 → 轉場），輸出（`render.ts`＋`frames.ts`）和預覽（`previewStage.ts`）共用：新的畫面效果加在這裡，不要兩邊各寫一次。
     平常預覽走 `<video>`＋CSS，`needsStage()` 說需要時才用畫布。
   - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
+  - 疊加（0.14.0）：字卡與貼圖是 `motionGraphics`，圖片與子母畫面在另一條影片軌。規則 `media/titleStyles.ts`（樣式、範本）、`titles.ts`（排版、動畫）、
+    `overlayPlace.ts`（九宮格、拖動）、`addOverlay.ts`、`slowZoom.ts`、`autoColor.ts`、`cutShift.ts`（自動剪後字卡往前移）都 Node 可測；單元測試的假專案在 `media/testing.ts`。
+    「整支都顯示」（`cut.whole`）由 `editor-core/src/overlays.ts` 在每次修改後重新對齊；預覽在 `previewOverlays.ts`＋`components/PreviewHandle.tsx`。
   - 換順序、插入、複製：`packages/editor-core/src/arrange.ts`；`media/takenAt.ts`（拍攝時間，不用檔案修改時間）、`punch.ts`（剪開的地方一大一小）、`myStyle.ts`（我的風格）、
     `cover.ts`（封面，`renderFrame` 畫任何一格）、`renderAudio.ts`（只輸出聲音）；三種輸出共用 `exportFile.ts`。風格與版本存 IndexedDB（`state/storage.ts`），不進專案檔。
   - 變速、倒轉、定格：`packages/project-adapter/src/timing.ts`（時間對應只在這裡算）＋`editor-core/src/retime.ts`（指令）＋`media/speed.ts`＋`media/timeStretch.ts`（維持音高）＋`components/SpeedPicker.tsx`。

@@ -1,9 +1,9 @@
-import type { FrameGrader } from "./colorGl";
+import type { GraderPool } from "./colorGl";
 import { rasterizeImage, releaseCanvas, type Raster } from "./image";
 import type { LinkedMedia } from "./library";
 import { segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
-import { Stage, type FrameSource } from "./stage";
+import { Stage, stillZoom, type FrameSource, type StageProject } from "./stage";
 import { heldTransitionAt, needsPrevious } from "./transitions";
 
 /** 預覽最多畫多少像素：預覽畫面不大，720p 已經比 iPhone 上的預覽框還細。 */
@@ -22,7 +22,7 @@ export function previewPixels(box: Size, limit: number): Size {
 type PictureElement = HTMLVideoElement | HTMLImageElement;
 
 /** <video>、<img> 目前的畫面；還沒讀好、正在跳轉時是 null。 */
-function elementSource(element: PictureElement | null): FrameSource | null {
+export function elementSource(element: PictureElement | null): FrameSource | null {
   if (!element) return null;
   const video = element instanceof HTMLVideoElement;
   const width = video ? element.videoWidth : element.naturalWidth;
@@ -34,7 +34,7 @@ function elementSource(element: PictureElement | null): FrameSource | null {
 
 /** 影片或照片某一刻的靜止畫面。影音函式庫用到才下載：不用這種轉場的人不必多等。 */
 export async function grabStill(linked: LinkedMedia, segment: VisualSegment, time: number, frame: number, box: Size): Promise<Raster | null> {
-  const zoom = segment.transform?.scale ?? 1;
+  const zoom = stillZoom(segment);
   if (segment.kind === "image") return rasterizeImage(linked.file, linked.file.name, box, zoom);
   const [{ openAsset }, { rasterizeFrame }] = await Promise.all([import("./decode"), import("./frames")]);
   const asset = await openAsset(linked);
@@ -51,7 +51,7 @@ export interface PreviewFrame {
   time: number;
   /** 預覽框的大小（CSS 像素）。 */
   box: Size;
-  project: Size & { fps: number };
+  project: StageProject;
   /** 這一刻的畫面來源（影片或照片）。 */
   element: PictureElement | null;
   /** 這一刻有連結的檔案可以顯示：畫面還沒讀好時先留著上一張，不要閃黑；沒有（空隙、還沒連結）就是黑的。 */
@@ -60,7 +60,7 @@ export interface PreviewFrame {
 }
 
 /**
- * 用畫布畫預覽，和輸出同一套畫法（stage.ts）：有滑動、溶解、模糊這類轉場的專案才用，其他專案照樣直接顯示 <video>。
+ * 用畫布畫預覽，和輸出同一套畫法（stage.ts）：有滑動、溶解、模糊這類轉場，或設了背景的專案才用，其他專案照樣直接顯示 <video>。
  * 「前一段的最後一格」：播放時就是換段前畫布上的那一張；停在轉場裡時另外從影片解一格出來。
  */
 export class PreviewStage {
@@ -74,14 +74,14 @@ export class PreviewStage {
   private disposed = false;
 
   /** onHeld：前一段的最後一格解好了，請再畫一次。 */
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly graderFor: () => FrameGrader, private readonly onHeld: () => void) {}
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly graders: GraderPool, private readonly onHeld: () => void) {}
 
   paint(frame: PreviewFrame): void {
     const { segments, time, project } = frame;
     if (!frame.box.width || !frame.box.height) return;
     const index = segmentIndexAt(segments, time);
     const segment = index >= 0 ? segments[index]! : null;
-    const slow = Boolean(segment?.grade) && this.graderFor().cpu;
+    const slow = Boolean(segment?.grade) && this.graders.get("main").cpu;
     if (slow && frame.playing && performance.now() - this.lastPaint < CPU_PREVIEW_INTERVAL_MS) return;
     const pixels = previewPixels(frame.box, slow ? CPU_PREVIEW_PIXELS : PREVIEW_PIXELS);
     // 高度照專案比例重算：預覽框的寬高各自取整數，比例差一點點就會留下細細的黑邊。
@@ -117,11 +117,11 @@ export class PreviewStage {
   }
 
   /** 大小或專案設定變了才重建。 */
-  private prepare(size: Size, project: Size & { fps: number }): Stage {
-    const key = [size.width, size.height, project.width, project.height, project.fps].join("x");
+  private prepare(size: Size, project: StageProject): Stage {
+    const key = [size.width, size.height, project.width, project.height, project.fps, project.backdrop].join("x");
     if (this.stage && key === this.stageKey) return this.stage;
     this.stage?.dispose();
-    this.stage = new Stage(size, project, project.fps, this.graderFor);
+    this.stage = new Stage(size, project, this.graders);
     this.stageKey = key;
     this.held = null;
     if (this.canvas.width !== size.width || this.canvas.height !== size.height) {

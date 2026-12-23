@@ -1,9 +1,11 @@
 import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useSessionController } from "./state/useSession";
+import { selectionExists, type Selection } from "./state/selection";
 import { needsExport } from "./state/session";
 import { dismissToast, toast, useToast } from "./lib/toast";
 import { ProjectTab } from "./components/ProjectTab";
-import { TimelineTab, type ClipTool, type ProjectTool } from "./components/TimelineTab";
+import type { ClipTool } from "./components/ClipPanel";
+import { TimelineTab, type ProjectTool } from "./components/TimelineTab";
 import { CaptionsTab } from "./components/CaptionsTab";
 import { ExportTab } from "./components/ExportTab";
 import { Button, Icon } from "./components/ui";
@@ -31,7 +33,7 @@ function Editor() {
   const { session, view } = controller;
   const [tab, setTab] = useState<Tab>("project");
   const [playhead, setPlayhead] = useState(0);
-  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   /** 片段面板停在哪個工具：換選別的片段、切到別的分頁再回來都留著，一段一段設轉場時不用每次重選。 */
   const [clipTool, setClipTool] = useState<ClipTool>("cut");
@@ -41,7 +43,7 @@ function Editor() {
   // 用 layout effect：畫面出現之前就清好。用一般的 effect 會晚一步，手機忙的時候剛點的片段會被洗掉（E2E 在很忙的機器上遇過）。
   useLayoutEffect(() => {
     setPlayhead(0);
-    setSelectedClipId(null);
+    setSelection(null);
     setSelectedCaptionId(null);
     if (!sessionKey) setTab("project");
   }, [sessionKey]);
@@ -68,9 +70,9 @@ function Editor() {
   useEffect(() => {
     if (!view) return;
     if (playhead > view.duration) setPlayhead(view.duration);
-    if (selectedClipId && !view.tracks.some((track) => track.clips.some((clip) => clip.id === selectedClipId))) setSelectedClipId(null);
+    if (selection && !selectionExists(view, selection)) setSelection(null);
     if (selectedCaptionId && !view.captions.some((caption) => caption.id === selectedCaptionId)) setSelectedCaptionId(null);
-  }, [view, playhead, selectedClipId, selectedCaptionId]);
+  }, [view, playhead, selection, selectedCaptionId]);
 
   const canUndo = Boolean(session?.history.past.length);
   const canRedo = Boolean(session?.history.future.length);
@@ -105,8 +107,8 @@ function Editor() {
             view={view}
             playhead={playhead}
             setPlayhead={setPlayhead}
-            selectedClipId={selectedClipId}
-            setSelectedClipId={setSelectedClipId}
+            selection={selection}
+            setSelection={setSelection}
             clipTool={clipTool}
             setClipTool={setClipTool}
             projectTool={projectTool}

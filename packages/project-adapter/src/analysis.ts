@@ -42,7 +42,7 @@ export interface ReferenceIndex {
 const referenceCache = new WeakMap<JsonObject, ReferenceIndex>();
 
 /**
- * 掃整份文件，找出每個片段／字幕 id 在哪些地方被參照。
+ * 掃整份文件，找出每個片段／字幕／字卡 id 在哪些地方被參照。
  * 新版 Editkin 可能加了我們不認識、但會指向片段 id 的欄位（例如 0.31 起的去背、MV 標題）；
  * 刪掉被參照的片段會留下斷掉的參照，Editkin 可能直接拒開。所以未知位置的參照一律擋下刪除與分割。
  */
@@ -52,6 +52,7 @@ export function buildReferenceIndex(doc: JsonObject): ReferenceIndex {
   const ids = new Set<string>();
   for (const track of asObjects(doc.tracks)) for (const clip of asObjects(track.clips)) if (typeof clip.id === "string") ids.add(clip.id);
   for (const caption of asObjects(doc.captions)) if (typeof caption.id === "string") ids.add(caption.id);
+  for (const graphic of asObjects(doc.motionGraphics)) if (typeof graphic.id === "string") ids.add(graphic.id);
   const references = new Map<string, JsonPath[]>();
   const path: PathSegment[] = [];
   const visit = (value: JsonValue) => {
@@ -86,10 +87,9 @@ export function buildReferenceIndex(doc: JsonObject): ReferenceIndex {
 }
 
 function isOwnIdPath(path: readonly PathSegment[]): boolean {
-  // tracks[i].clips[j].id 與 captions[k].id 是物件自己的 id，不算參照。
+  // tracks[i].clips[j].id、captions[k].id、motionGraphics[k].id 是物件自己的 id，不算參照。
   if (path.length === 5 && path[0] === "tracks" && path[2] === "clips" && path[4] === "id") return true;
-  if (path.length === 3 && path[0] === "captions" && path[2] === "id") return true;
-  return false;
+  return path.length === 3 && (path[0] === "captions" || path[0] === "motionGraphics") && path[2] === "id";
 }
 
 export type ReferenceKind = "layer" | "motion" | "template" | "external";
@@ -143,6 +143,7 @@ export function analyzeClip(doc: JsonObject, trackIndex: number, clipIndex: numb
   };
 }
 
-export function captionIsReferenced(doc: JsonObject, captionId: string): JsonPath[] {
-  return (buildReferenceIndex(doc).references.get(captionId) ?? []).filter((path) => classifyReference(path) === "external");
+/** 這個片段／字幕／字卡 id 在哪些「手機不認得的地方」被指著：有的話刪掉它會留下斷掉的參照。 */
+export function externalReferences(doc: JsonObject, id: string): JsonPath[] {
+  return (buildReferenceIndex(doc).references.get(id) ?? []).filter((path) => classifyReference(path) === "external");
 }

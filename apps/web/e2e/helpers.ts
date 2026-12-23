@@ -47,7 +47,7 @@ export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" 
 }
 
 /** 對整支影片的工具一次只看一組，而且沒選片段時才看得到：先放開選著的片段，再切過去。 */
-export async function openProjectTool(page: Page, name: "加入" | "順序" | "整支" | "自動") {
+export async function openProjectTool(page: Page, name: "加入" | "疊加" | "順序" | "整支" | "自動") {
   const done = page.getByTestId("clip-panel").getByRole("button", { name: "完成", exact: true });
   if (await done.isVisible()) await done.click();
   const tab = page.getByRole("tablist", { name: "整支影片的工具" }).getByRole("tab", { name, exact: true });

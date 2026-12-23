@@ -1,6 +1,6 @@
 import {
-  alignTime, asObjects, curveProblem, isFiniteNumber, isFrozen, isObject, OWN_KEY, roundTime, sliceTiming, sourceOffsetAt, SPEED_RANGE, timedDuration,
-  timelineOffsetAt, timingJson, timingOf, type ClipTiming, type JsonObject, type JsonValue,
+  alignTime, asObjects, curveProblem, isFiniteNumber, isFrozen, isObject, motionOf, OWN_KEY, roundTime, sliceMotion, sliceTiming, sourceOffsetAt, SPEED_RANGE,
+  timedDuration, timelineOffsetAt, timingJson, timingOf, withOwn, type ClipTiming, type JsonObject, type JsonValue, type SlowZoom,
 } from "@cut/project-adapter";
 import { EditError, type ClipSpeedInput } from "./commands";
 import {
@@ -13,11 +13,13 @@ import {
 /** 定格與照片最長停幾秒：再長多半是手滑多打一個 0，而且輸出要等很久。 */
 export const MAX_STILL_SECONDS = 60;
 
-/** 換掉片段的變速資料（null = 恢復原速）；掌鏡其他的片段資料原封不動，都沒有了就連欄位一起拿掉。 */
-function withTiming(clip: JsonObject, timing: ClipTiming | null): JsonValue | undefined {
-  const own = isObject(clip[OWN_KEY]) ? clip[OWN_KEY] : {};
-  const next = timing ? { ...own, time: timingJson(timing) } : withoutKeys(own, ["time"]);
-  return Object.keys(next).length ? next : undefined;
+/** 換掉片段裡掌鏡自己的時間資料（變速、慢慢推近；null = 拿掉），其他的原封不動；都沒有了就連欄位一起拿掉（undefined）。 */
+function ownFields(clip: JsonObject, patch: { time?: ClipTiming | null; motion?: SlowZoom | null }): { [OWN_KEY]: JsonValue | undefined } {
+  const { time, motion } = patch;
+  return { [OWN_KEY]: withOwn(clip, {
+    ...(time !== undefined ? { time: time && timingJson(time) } : {}),
+    ...(motion !== undefined ? { motion: motion && { ...motion } } : {}),
+  })[OWN_KEY] };
 }
 
 /**
@@ -25,12 +27,15 @@ function withTiming(clip: JsonObject, timing: ClipTiming | null): JsonValue | un
  * 原速的片段起點對齊整數格，和 Editkin 一樣；變速的片段起點是換算出來的素材時間，對齊的話切開的兩半會差一點點、畫面會跳。
  */
 export function sliceFields(clip: JsonObject, from: number, to: number, fps: number): { sourceStart: number; duration: number; [OWN_KEY]?: JsonValue | undefined } {
+  const total = num(clip.duration);
   const duration = alignTime(to - from, fps);
   const sourceStart = num(clip.sourceStart);
   const timing = timingOf(clip);
-  if (!timing) return { sourceStart: from > 0 ? alignTime(sourceStart + from, fps) : sourceStart, duration };
-  const slice = sliceTiming(timing, num(clip.duration), from, to);
-  return { sourceStart: roundTime(sourceStart + slice.offset), duration, [OWN_KEY]: withTiming(clip, slice.timing) };
+  const zoom = motionOf(clip);
+  const motion = zoom ? { motion: sliceMotion(zoom, from / total, to / total) } : {};
+  if (!timing) return { sourceStart: from > 0 ? alignTime(sourceStart + from, fps) : sourceStart, duration, ...(zoom ? ownFields(clip, motion) : {}) };
+  const slice = sliceTiming(timing, total, from, to);
+  return { sourceStart: roundTime(sourceStart + slice.offset), duration, ...ownFields(clip, { time: slice.timing, ...motion }) };
 }
 
 /**
@@ -168,7 +173,7 @@ export function setClipSpeed(doc: JsonObject, clipId: string, speed: ClipSpeedIn
   };
   const plain = !next.curve && next.rate === 1 && !next.reverse;
   const nextDuration = plain ? plainDuration(next.source, num(clip.sourceStart), asset, fps) : timedDuration(next, fps);
-  const updated = clean({ ...clip, duration: nextDuration, [OWN_KEY]: withTiming(clip, plain ? null : next) });
+  const updated = clean({ ...clip, duration: nextDuration, ...ownFields(clip, { time: plain ? null : next }) });
 
   // 同一個方向：照素材內容對應（字幕跟著那句話走）。改成倒著播時內容前後顛倒，字幕照比例縮放就好，順序不變。
   const sameDirection = (current?.reverse ?? false) === next.reverse;
@@ -201,13 +206,15 @@ export function freezeFrame(doc: JsonObject, clipId: string, at: number, seconds
   const frozen: ClipTiming = { source: 0, rate: 1, curve: null, reverse: false, sound: "keep" };
   const creative = isObject(clip.creative) ? clip.creative : undefined;
   const atEdge = split < EPSILON || split > duration - EPSILON;
-  const pieces: Array<{ id: string; fields: JsonObject }> = [];
-  if (split >= EPSILON) pieces.push({ id: clipId, fields: atEdge ? {} : (sliceFields(clip, 0, split, fps) as JsonObject) });
+  // 慢慢推近的片段：停住的那段維持那一刻的大小，不會突然縮回去。
+  const zoom = sliceMotion(motionOf(clip), split / duration, split / duration);
+  const pieces: Array<{ id: string; fields: Record<string, JsonValue | undefined> }> = [];
+  if (split >= EPSILON) pieces.push({ id: clipId, fields: atEdge ? {} : sliceFields(clip, 0, split, fps) });
   pieces.push({
     id: freezeId,
-    fields: { sourceStart: roundTime(num(clip.sourceStart) + sourceOffsetAt(timing, duration, shown, 1 / fps)), duration: hold, [OWN_KEY]: withTiming(clip, frozen)! },
+    fields: { sourceStart: roundTime(num(clip.sourceStart) + sourceOffsetAt(timing, duration, shown, 1 / fps)), duration: hold, ...ownFields(clip, { time: frozen, motion: zoom }) },
   });
-  if (split <= duration - EPSILON) pieces.push({ id: atEdge ? clipId : rightId, fields: atEdge ? {} : (sliceFields(clip, split, duration, fps) as JsonObject) });
+  if (split <= duration - EPSILON) pieces.push({ id: atEdge ? clipId : rightId, fields: atEdge ? {} : sliceFields(clip, split, duration, fps) });
 
   let cursor = start;
   const parts = pieces.map(({ id, fields }, index) => {

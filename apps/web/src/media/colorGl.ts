@@ -243,3 +243,36 @@ export class FrameGrader {
   }
 }
 
+/** 套濾鏡的用途：主畫面、模糊背景、第幾層疊加畫面。 */
+export type GradeUse = "main" | "backdrop" | `overlay-${number}`;
+
+/**
+ * 每個用途各用一個 FrameGrader：主畫面、背景、子母畫面的大小不同，共用一個的話每一格都要把畫布重開好幾次，會很慢。
+ * 用到才建立（不用濾鏡的影片不必開 WebGL）。
+ */
+export class GraderPool {
+  private readonly graders = new Map<GradeUse, FrameGrader>();
+  private onCpu: (() => void) | undefined;
+
+  /** onCpu：有任何一個改用 CPU 時呼叫一次。 */
+  constructor(onCpu?: () => void) {
+    this.onCpu = onCpu;
+  }
+
+  get(use: GradeUse): FrameGrader {
+    let grader = this.graders.get(use);
+    if (!grader) {
+      grader = new FrameGrader(() => {
+        this.onCpu?.();
+        this.onCpu = undefined;
+      });
+      this.graders.set(use, grader);
+    }
+    return grader;
+  }
+
+  dispose(): void {
+    for (const grader of this.graders.values()) grader.dispose();
+    this.graders.clear();
+  }
+}

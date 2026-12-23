@@ -4,13 +4,13 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  asObjects, BACKGROUND_MUSIC_ROLE, createPhoneProject, EDITKIN_FORMATTING, isObject, newMediaAsset, newTimelineClip, parseEditkinText, serializeEditkin,
-  type JsonObject, type MediaAssetKind,
+  asObjects, BACKGROUND_MUSIC_ROLE, createPhoneProject, EDITKIN_FORMATTING, isObject, newGraphic, newMediaAsset, newTimelineClip, OWN_KEY, parseEditkinText,
+  serializeEditkin, type JsonObject, type MediaAssetKind, type NewGraphicFields,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import {
   applyEdit, COLOR_KEYS, COLOR_RANGES, EditError, NEUTRAL_COLOR, TRANSFORM_KEYS, type AssetInput, type ClipInput, type ColorPatch, type CreativePatch,
-  type EditCommand, type TransformPatch, type TransitionInput,
+  type EditCommand, type GraphicInput, type GraphicPatch, type TrackInput, type TransformPatch, type TransitionInput,
 } from "@cut/editor-core";
 
 const editkinDir = process.env.ORACLE_EDITKIN_DIR;
@@ -305,6 +305,19 @@ const colorOf = (clipId: string, patch: ColorPatch): EditCommand => ({ type: "se
 const placeOf = (clipId: string, patch: TransformPatch): EditCommand => ({ type: "update_clip_transform", clipId, patch });
 const resolution = (width: number, height: number): EditCommand => ({ type: "set_project_resolution", width, height });
 
+/** 介面加的字卡（帶掌鏡自己的 cut；Editkin 開檔會略過它）。plain 是去掉 cut 的樣子。 */
+function graphicInput(id: string, timelineStart: number, duration: number, more: Partial<NewGraphicFields> = {}, plain = false): GraphicInput {
+  const graphic = newGraphic({
+    id, name: "大標題", kind: "title", text: "澎湖三天兩夜", timelineStart, duration, x: 0.1, y: 0.4, width: 0.8, fontSize: 120, fontFamily: "Noto Sans TC", fontWeight: 700,
+    outlineWidth: 8, shadowDepth: 0, cornerRadius: 10, textColor: "#FFFFFF", backgroundColor: "#000000", accentColor: "#000000", animation: "pop", own: { align: "center" }, ...more,
+  });
+  if (plain) delete graphic[OWN_KEY];
+  return graphic as GraphicInput;
+}
+const addGraphic = (graphic: GraphicInput): EditCommand => ({ type: "add_motion_graphic", graphic });
+const editGraphic = (graphicId: string, patch: GraphicPatch): EditCommand => ({ type: "update_motion_graphic", graphicId, patch });
+const addTrack = (id: string, more: Partial<TrackInput> = {}): EditCommand => ({ type: "add_track", track: { id, name: "疊加畫面", kind: "video", locked: false, muted: false, clips: [], ...more } as TrackInput });
+
 interface Scenario {
   name: string;
   base: keyof typeof BASES;
@@ -500,6 +513,40 @@ const SCENARIOS: Scenario[] = [
   },
   { name: "畫面比例：寬高不是整數", base: "phone-made", commands: [resolution(1080.5, 1920)], expect: "both-refuse" },
   { name: "畫面比例：寬度 0", base: "phone-made", commands: [resolution(0, 1080)], expect: "both-refuse" },
+  // 字卡（motion graphic v1）：加、改、刪，還有剪掉片段後一起往前移。
+  { name: "字卡：加在開頭（介面的做法，帶 cut）", base: "phone-made", commands: [addGraphic(graphicInput("title-1", 0, 3))], expect: "same" },
+  {
+    name: "字卡：加兩張、改文字與位置、刪一張", base: "phone-made", expect: "same", commands: [
+      addGraphic(graphicInput("title-1", 0, 3)), addGraphic(graphicInput("tag-1", 5.2, 1.5, { kind: "tag", text: "🎉", outlineWidth: 0, animation: "spring_soft" }, true)),
+      editGraphic("title-1", { text: "謝謝觀看", x: 0.05, y: 0.8, width: 0.9, fontSize: 90.5, animation: "slide_up", timelineStart: 1.234, duration: 2.5, cut: { align: "right", panel: true } }),
+      { type: "delete_motion_graphic", graphicId: "tag-1" },
+    ],
+  },
+  { name: "字卡：電腦版建立的，手機改文字和顏色", base: "penghu-busy", commands: [editGraphic("mg-1", { text: "改過", textColor: "#FFEE00", outlineWidth: 30, shadowDepth: 40 })], expect: "same" },
+  { name: "字卡：刪掉前面的片段，後面的字卡往前移", base: "phone-made", commands: [addGraphic(graphicInput("title-1", 6, 2)), { type: "ripple_delete_clip", clipId: "clip-p2" }], expect: "same" },
+  { name: "字卡：剪空白不動字卡（Editkin 也不動）", base: "phone-made", expect: "same", commands: [
+    addGraphic(graphicInput("title-1", 6, 2)), { type: "smart_cut_clip", clipId: "clip-p4", keepRanges: [{ start: 1, end: 3 }], segmentIds: ["clip-p4"] },
+  ] },
+  { name: "字卡：id 重複", base: "phone-made", commands: [{ type: "batch", label: "加兩次", commands: [addGraphic(graphicInput("title-1", 0, 3)), addGraphic(graphicInput("title-1", 4, 3))] }], expect: "both-refuse" },
+  { name: "字卡：描邊超過 30", base: "phone-made", commands: [addGraphic(graphicInput("title-1", 0, 3, { outlineWidth: 30.5 }))], expect: "both-refuse" },
+  { name: "字卡：陰影超過 40", base: "phone-made", commands: [addGraphic(graphicInput("title-1", 0, 3, { shadowDepth: 41 }))], expect: "both-refuse" },
+  { name: "字卡：位置超出畫面", base: "phone-made", commands: [addGraphic(graphicInput("title-1", 0, 3, { y: 1.01 }))], expect: "both-refuse" },
+  { name: "字卡：文字空白", base: "phone-made", commands: [addGraphic(graphicInput("title-1", 0, 3, { text: "" }))], expect: "both-refuse" },
+  { name: "字卡：顏色不是色碼", base: "phone-made", commands: [addGraphic(graphicInput("title-1", 0, 3, { textColor: "white" }))], expect: "both-refuse" },
+  { name: "字卡：改成長度 0", base: "penghu-busy", commands: [editGraphic("mg-1", { duration: 0 })], expect: "both-refuse" },
+  { name: "字卡：改、刪不存在的", base: "phone-made", commands: [editGraphic("沒有", { text: "x" })], expect: "both-refuse" },
+  { name: "字卡：刪不存在的", base: "phone-made", commands: [{ type: "delete_motion_graphic", graphicId: "沒有" }], expect: "both-refuse" },
+  // 疊加的畫面：加一層，再把圖片、影片放上去。
+  { name: "疊加：加一層放照片（子母畫面、浮水印的做法）", base: "phone-made", commands: [addTrack("overlay-1"), importAndAdd("image", 5, "overlay-1", 2, 3)], expect: "same" },
+  { name: "疊加：一次復原（加軌、匯入、放上去、縮小）", base: "phone-made", expect: "same", commands: [{
+    type: "batch", label: "加子母畫面", commands: [
+      addTrack("overlay-1"), { type: "import_asset", asset: assetInput("pip", "video", 6) }, { type: "add_clip", clip: clipInput("pip-clip", "pip", "overlay-1", 1, 4) },
+      placeOf("pip-clip", { scale: 0.35, x: 300, y: -500 }),
+    ],
+  }] },
+  { name: "疊加：聲音軌", base: "phone-made", commands: [addTrack("sound-2", { kind: "audio", name: "音效" })], expect: "same" },
+  { name: "疊加：軌道 id 重複", base: "phone-made", commands: [addTrack("video-main")], expect: "both-refuse" },
+  { name: "疊加：手機不加鎖住的軌道", base: "phone-made", commands: [addTrack("overlay-1", { locked: true })], expect: "ours-stricter" },
 ];
 
 // ───────────── 隨機情境 ─────────────
@@ -671,7 +718,32 @@ function makeRandomCommand(random: () => number, doc: JsonObject, id: string): E
     return placeOf(clipId, patch);
   }
 
-  if (roll < 0.88) {
+  if (roll < 0.87) {
+    // 字卡與疊加軌：多半是介面的做法，偶爾給超出範圍、重複或不存在的 id。
+    const graphics = asObjects(doc.motionGraphics);
+    const graphicId = () => (graphics.length && random() < 0.9 ? (pick(graphics).id as string) : "graphic-missing");
+    const time = () => int(-2, frames(maxEnd)) / fps;
+    const op = random();
+    if (op < 0.2) return addTrack(random() < 0.9 ? `${id}-track` : (pick(asObjects(doc.tracks)).id as string));
+    if (op < 0.55 || !graphics.length) {
+      return addGraphic(graphicInput(random() < 0.95 ? `${id}-graphic` : graphicId(), time(), int(0, 120) / fps, {
+        x: random() * 1.05, y: random() * 1.05, width: pick([0.3, 0.8, 1, 0]), fontSize: pick([24, 60.5, 120, 0]), outlineWidth: pick([0, 8, 30, 31]), shadowDepth: pick([0, 12, 40]),
+        animation: pick(["fade", "slide_up", "pop", "spring_soft"] as const), kind: pick(["title", "tag"] as const),
+      }, random() < 0.5));
+    }
+    if (op < 0.85) {
+      const patch: GraphicPatch = {};
+      if (random() < 0.5) patch.timelineStart = time();
+      if (random() < 0.4) patch.duration = int(0, 150) / fps;
+      if (random() < 0.4) patch.text = pick(["改過", "", "第二行\n文字"]);
+      if (random() < 0.3) patch.x = random() * 1.1;
+      if (random() < 0.2) patch.textColor = pick(["#12ab34", "red"]);
+      return editGraphic(graphicId(), patch);
+    }
+    return { type: "delete_motion_graphic", graphicId: graphicId() };
+  }
+
+  if (roll < 0.885) {
     // 畫面比例：介面的五種＋720p、4K，偶爾故意給不是整數、0 或負數。
     const [width, height] = pick<readonly [number, number]>([[1920, 1080], [1080, 1920], [1080, 1080], [1080, 1350], [1440, 1080], [1280, 720], [3840, 2160], [1080.5, 1920], [0, 1080], [1080, -1920]]);
     return resolution(width, height);

@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { asObjects, buildView, createPhoneProject, type JsonObject } from "@cut/project-adapter";
 import { applyEdit } from "@cut/editor-core";
 import {
-  DEFAULT_SILENCE_SETTINGS, accumulatePeaks, keepRangesOf, loadSilenceSettings, planSilenceCuts, saveSilenceSettings, silenceTargets, unmovedExtras, type SilenceLevels,
+  DEFAULT_SILENCE_SETTINGS, accumulatePeaks, hasDirectorMarkers, keepRangesOf, loadSilenceSettings, planSilenceCuts, saveSilenceSettings, silenceTargets, type SilenceLevels,
 } from "./silence";
+import { titleCommand } from "./testing";
 
 const FPS = 30;
 const QUIET = 0.005;
@@ -107,7 +108,7 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
     // a：一直在講（不用剪）；b：前 1 秒安靜＋中間停 2 秒；c：整段安靜；d：瀏覽器解不開。
     const peaks = Float32Array.from([...levels([4, true]), ...levels([1, false], [2, true], [2, false], [2, true]), ...levels([3, false]), ...levels([2, true]), 0]);
     const data: SilenceLevels = { fps: FPS, peaks, unmeasured: new Map([[d, "undecodable"]]) };
-    const plan = planSilenceCuts(silenceTargets(view), data, DEFAULT_SILENCE_SETTINGS);
+    const plan = planSilenceCuts(view, silenceTargets(view), data, DEFAULT_SILENCE_SETTINGS);
 
     expect(plan.cuts.map((cut) => [cut.clipId, cut.keepRanges])).toEqual([[b, [{ start: 0.8, end: 3.2 }, { start: 4.8, end: 7 }]]]);
     // 時間軸上的紅色區塊（剪之前的時間）：b 從 4 秒開始。
@@ -127,8 +128,8 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
     const view = buildView(doc);
     const peaks = Float32Array.from([...levels([4, true]), ...levels([1, false], [2, true], [2, false], [2, true]), ...levels([3, true]), ...levels([2, true]), 0]);
     const data: SilenceLevels = { fps: FPS, peaks, unmeasured: new Map() };
-    const tight = planSilenceCuts(silenceTargets(view), data, { threshold: 0.04, margin: 0.1 });
-    const loose = planSilenceCuts(silenceTargets(view), data, { threshold: 0.04, margin: 0.4 });
+    const tight = planSilenceCuts(view, silenceTargets(view), data, { threshold: 0.04, margin: 0.1 });
+    const loose = planSilenceCuts(view, silenceTargets(view), data, { threshold: 0.04, margin: 0.4 });
     expect(tight.removed).toBeCloseTo(0.9 + 1.8, 6);
     expect(loose.removed).toBeCloseTo(0.6 + 1.2, 6);
   });
@@ -160,7 +161,7 @@ describe("planSilenceCuts（整條主畫面軌）", () => {
     expect(targets.map((target) => [target.clip.id, target.skip])).toEqual([
       [clipIds[0], "overlap"], [clipIds[1], "muted"], [clipIds[2], "transitions"], [clipIds[3], "blocked"],
     ]);
-    const plan = planSilenceCuts(targets, { fps: FPS, peaks: new Float32Array(16 * FPS + 1), unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS);
+    const plan = planSilenceCuts(view, targets, { fps: FPS, peaks: new Float32Array(16 * FPS + 1), unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS);
     expect(plan.command).toBeNull();
     expect(plan.skipped.map((item) => item.reason)).toEqual(["overlap", "transitions", "blocked", "muted"]);
   });
@@ -184,7 +185,7 @@ describe("有轉場的片段（先拿掉、剪完放回頭尾）", () => {
     // 只有 b 要剪：前 1 秒安靜＋中間停 2 秒（和上面同一組資料）。
     const peaks = Float32Array.from([...levels([4, true]), ...levels([1, false], [2, true], [2, false], [2, true]), ...levels([3, true]), ...levels([2, true]), 0]);
     let next = 0;
-    const plan = planSilenceCuts(silenceTargets(view), { fps: FPS, peaks, unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS, () => `t${++next}`);
+    const plan = planSilenceCuts(view, silenceTargets(view), { fps: FPS, peaks, unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS, () => `t${++next}`);
     expect(plan.command).toEqual({
       type: "batch", label: "自動剪掉空白", commands: [
         { type: "set_clip_creative", clipId: b, patch: { transitionIn: null, transitionOut: null } },
@@ -206,13 +207,28 @@ describe("有轉場的片段（先拿掉、剪完放回頭尾）", () => {
   });
 });
 
-describe("unmovedExtras（自動剪不會移動的東西）", () => {
-  it("手機專案沒有；電腦專案有動態圖卡、導演台註記時列出來（和 Editkin 一樣不移，要先提醒）", () => {
+describe("hasDirectorMarkers（自動剪不會移動、要先提醒的東西）", () => {
+  it("手機專案沒有；電腦專案有導演台註記時要提醒；只有字卡不用（會跟著移）", () => {
     const { doc } = phoneProject();
-    expect(unmovedExtras(doc)).toEqual([]);
+    expect(hasDirectorMarkers(doc)).toBe(false);
     const director = doc.director as JsonObject;
-    const desktop: JsonObject = { ...doc, motionGraphics: [{ id: "mg-1", start: 9, duration: 2 }], director: { ...director, markers: [{ id: "m1", time: 10 }] } };
-    expect(unmovedExtras(desktop)).toEqual(["動態圖卡", "導演台註記"]);
+    expect(hasDirectorMarkers({ ...doc, motionGraphics: [{ id: "mg-1", start: 9, duration: 2 }] })).toBe(false);
+    expect(hasDirectorMarkers({ ...doc, director: { ...director, markers: [{ id: "m1", time: 10 }] } })).toBe(true);
+  });
+});
+
+describe("字卡跟著往前移", () => {
+  it("同一批指令裡把剪接點後面的字卡往前移、復原時一起回來；沒有空白要剪時不會多出指令", () => {
+    const { doc } = phoneProject();
+    const withTitles = applyEdit(doc, { type: "batch", label: "字卡", commands: [titleCommand("early", 1, 2), titleCommand("late", 12, 2)] }).doc;
+    const view = buildView(withTitles);
+    // 只有 b（4～11 秒）要剪：前 1 秒安靜＋中間停 2 秒，一共少 2.4 秒。
+    const peaks = Float32Array.from([...levels([4, true]), ...levels([1, false], [2, true], [2, false], [2, true]), ...levels([3, true]), ...levels([2, true]), 0]);
+    const plan = planSilenceCuts(view, silenceTargets(view), { fps: FPS, peaks, unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS);
+    const result = buildView(applyEdit(withTitles, plan.command!).doc);
+    expect(result.graphics.map((graphic) => [graphic.id, graphic.start, graphic.duration])).toEqual([["early", 1, 2], ["late", 9.6, 2]]);
+    const talking = planSilenceCuts(view, silenceTargets(view), { fps: FPS, peaks: levels([16, true], [1, true]), unmeasured: new Map() }, DEFAULT_SILENCE_SETTINGS);
+    expect(talking.command).toBeNull();
   });
 });
 

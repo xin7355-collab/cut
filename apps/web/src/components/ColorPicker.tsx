@@ -1,9 +1,13 @@
+import { useState } from "react";
 import { NEUTRAL_COLOR, type ColorKey, type ColorPatch } from "@cut/editor-core";
 import type { ClipView, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
+import { autoColorOn, autoColorPatch, NO_AUTO_COLOR, planAutoColor } from "../media/autoColor";
 import { FILTER_KEYS, FILTER_PRESETS, filterOf, filterPatch } from "../media/color";
+import { useMedia } from "../media/library";
 import { isAnimated, mainVideoTrack } from "../media/plan";
 import { toast } from "../lib/toast";
+import type { ClipPlace } from "./ClipPanel";
 import { Button, Help, panelSelectClass, RangeSlider } from "./ui";
 
 interface Slider {
@@ -28,8 +32,6 @@ const SLIDERS: readonly Slider[] = [
   { key: "highlights", label: "亮部", min: -1, max: 1, step: 0.01 },
 ];
 
-const WHITE_BALANCE: readonly ColorKey[] = ["whiteBalanceRed", "whiteBalanceGreen", "whiteBalanceBlue"];
-
 function colorable(clip: ClipView): boolean {
   return clip.analysis.canMove && !isAnimated(clip);
 }
@@ -40,18 +42,12 @@ function display(value: number, slider: Slider): string {
   return value > 0 ? `+${text}` : text === "-0.00" ? "0.00" : text;
 }
 
-/**
- * 濾鏡與微調：存成 Editkin 0.15 的片段調色值（set_clip_color），電腦版打開看到的是一樣的數值。
- * 只給主畫面軌：其他軌道手機不輸出，調了也看不到。
- */
-export function ColorPicker({ controller, view, clip }: { controller: SessionController; view: ProjectView; clip: ClipView }) {
-  const main = mainVideoTrack(view);
-  if (!main || !main.clips.some((item) => item.id === clip.id)) return null;
-
+/** 濾鏡與微調：存成 Editkin 0.15 的片段調色值（set_clip_color），電腦版打開看到的是一樣的數值。 */
+export function ColorPicker({ controller, view, clip, place }: { controller: SessionController; view: ProjectView; clip: ClipView; place: ClipPlace }) {
+  const mainClips = mainVideoTrack(view)?.clips ?? [];
   const value = (key: ColorKey) => clip.color?.[key] ?? NEUTRAL_COLOR[key];
   const current = filterOf(clip.color);
   const disabled = !colorable(clip);
-  const whiteBalance = WHITE_BALANCE.some((key) => value(key) !== NEUTRAL_COLOR[key]);
 
   const setColor = (label: string, patch: ColorPatch) => {
     controller.edit({ type: "batch", label, commands: [{ type: "set_clip_color", clipId: clip.id, patch }] });
@@ -66,7 +62,7 @@ export function ColorPicker({ controller, view, clip }: { controller: SessionCon
     // 白平衡是電腦版對每段素材個別校的色：不跟著複製。
     const patch: ColorPatch = {};
     for (const key of FILTER_KEYS) patch[key] = value(key);
-    const others = main.clips.filter((item) => item.id !== clip.id);
+    const others = mainClips.filter((item) => item.id !== clip.id);
     const targets = others.filter(colorable);
     const skipped = others.length - targets.length;
     if (!targets.length) {
@@ -79,6 +75,7 @@ export function ColorPicker({ controller, view, clip }: { controller: SessionCon
 
   return (
     <div className="space-y-2" data-testid="color-picker">
+      <AutoColorTools controller={controller} view={view} clip={clip} everything={place === "main" ? mainClips : []} />
       <div className="text-sm text-slate-300">濾鏡</div>
       <select value={current} disabled={disabled} onChange={(event) => choose(event.target.value)} className={panelSelectClass} aria-label="濾鏡">
         <option value="">原色</option>
@@ -88,7 +85,6 @@ export function ColorPicker({ controller, view, clip }: { controller: SessionCon
       {disabled ? (
         <p className="text-xs text-slate-400">{isAnimated(clip) ? "這段有動畫，調色會跟著動畫變：請在電腦上用 Editkin 調。" : "這段鎖住了，不能調色。"}</p>
       ) : null}
-      {whiteBalance ? <p className="text-xs text-slate-400">這段有電腦版的白平衡校色：手機上不能改，換濾鏡也會保留。</p> : null}
       <details className="group rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="color-adjust">
         {/* 和 Help 一樣的展開箭頭：看得出這一列可以點開。 */}
         <summary className="cursor-pointer list-none py-3 font-medium text-slate-200 marker:hidden">
@@ -113,12 +109,61 @@ export function ColorPicker({ controller, view, clip }: { controller: SessionCon
           ))}
         </div>
       </details>
-      <Button className="w-full" disabled={disabled || main.clips.length < 2} onClick={applyToAll}>把這段的濾鏡套用到全部片段</Button>
-      <Help summary="濾鏡是怎麼做的？">
+      {place === "main" ? <Button className="w-full" disabled={disabled || mainClips.length < 2} onClick={applyToAll}>把這段的濾鏡套用到全部片段</Button> : null}
+      <Help summary="自動調整、濾鏡是怎麼做的？">
+        <p>自動調亮度與色彩：從這支影片平均挑幾格，太暗的調亮、太亮的調暗，整體偏黃、偏藍的調回自然。夜景、夕陽不一定要調，不喜歡就取消。只在這支手機上算、不會上傳。</p>
+        <p>自動調整和濾鏡分開存：調好亮度後還可以再選濾鏡，換濾鏡也不會把它蓋掉。</p>
         <p>濾鏡存成電腦版 Editkin 的「調色」數值（曝光、對比、飽和度、色溫等），電腦打開看到的是同樣的數值，可以接著微調。</p>
         <p>預覽與手機輸出照 Editkin 0.15（開源版）輸出時的調色公式計算，顏色和電腦版輸出很接近（實測平均差不到 1 階）；新版 Editkin 的調色有沒有改過還沒有實測。</p>
         <p>HDR 影片（iPhone 預設錄的杜比視界）手機上是轉成一般亮度後才套濾鏡，亮部的顏色可能和電腦版不同。</p>
       </Help>
+    </div>
+  );
+}
+
+/** 自動調亮度與色彩（media/autoColor.ts）：這一段，或主畫面的每一段。 */
+function AutoColorTools({ controller, view, clip, everything }: { controller: SessionController; view: ProjectView; clip: ClipView; everything: readonly ClipView[] }) {
+  const media = useMedia(controller.session?.key);
+  const [busy, setBusy] = useState<string | null>(null);
+  const corrected = autoColorOn(clip) !== null;
+  const disabled = busy !== null || !colorable(clip);
+
+  const run = async (clips: readonly ClipView[], label: string) => {
+    const targets = clips.filter(colorable);
+    setBusy("分析畫面中…");
+    try {
+      const { commands, dark, unlinked } = await planAutoColor(view, targets, media, (done, total) => setBusy(total > 1 ? `分析畫面 ${done + 1}／${total}…` : "分析畫面中…"));
+      const left = [
+        dark ? `${dark} 段幾乎全黑，沒有調` : "",
+        unlinked ? `${unlinked} 段還沒連結影片，沒有調` : "",
+        clips.length > targets.length ? `${clips.length - targets.length} 段鎖住了或有動畫，沒有調` : "",
+      ].filter(Boolean).join("；");
+      if (!commands.length) {
+        toast(left ? `${left}。` : "亮度和顏色本來就剛好，不用調。", "info");
+        return;
+      }
+      if (controller.edit({ type: "batch", label, commands })) toast(`已自動調整 ${commands.length} 段${left ? `；${left}` : ""}。不滿意可以按「復原」。`, "success");
+    } catch (error) {
+      toast(`分析畫面時出錯（${error instanceof Error ? error.message : String(error)}）。可以再試一次；一直失敗的話，到「專案」重新選擇影片。`, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-2" data-testid="auto-color">
+      <Button
+        className="w-full"
+        disabled={disabled}
+        aria-busy={busy !== null}
+        onClick={() => {
+          if (corrected) controller.edit({ type: "batch", label: "取消自動調整", commands: [{ type: "set_clip_color", clipId: clip.id, patch: autoColorPatch(NO_AUTO_COLOR) }] });
+          else void run([clip], "自動亮度與色彩");
+        }}
+      >
+        {busy ?? (corrected ? "取消這段的自動調整" : "自動調亮度與色彩")}
+      </Button>
+      {everything.length > 1 ? <Button className="w-full" disabled={disabled} onClick={() => void run(everything, "自動亮度與色彩（每一段）")}>每一段都自動調</Button> : null}
     </div>
   );
 }

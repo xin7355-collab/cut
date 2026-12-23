@@ -1,22 +1,14 @@
 import { useRef, useState } from "react";
 import { formatClock, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
-import { MUSIC_VOLUMES, PHOTO_SECONDS, planMusic, planVisual, type Problem } from "../media/addMedia";
-import { linkMedia, type LinkedMedia } from "../media/library";
-import { saveMediaCopies } from "../media/mediaCopies";
+import { MUSIC_VOLUMES, PHOTO_SECONDS, planMusic, planVisual } from "../media/addMedia";
+import { describeProblems, readPicked, rememberMedia } from "../media/pickedFiles";
 import { toast } from "../lib/toast";
 import { FilePickButton } from "./media";
 import { Choice, Help, Section } from "./ui";
 
 /** iPhone 的「檔案」App 有時給不出音樂檔的類型：副檔名也列上，才選得到。 */
 const MUSIC_ACCEPT = "audio/*,.mp3,.m4a,.aac,.wav";
-
-function describe(problems: readonly Problem[]): string {
-  if (!problems.length) return "";
-  return problems.length === 1
-    ? `「${problems[0]!.name}」沒加：${problems[0]!.reason}`
-    : `${problems.length} 個沒加：${problems.map((problem) => problem.name).join("、")}。第一個的原因：${problems[0]!.reason}`;
-}
 
 function seconds(value: number): string {
   return `${Number(value.toFixed(1))} 秒`;
@@ -37,20 +29,9 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
   const latest = useRef({ view, playhead });
   latest.current = { view, playhead };
 
-  const read = async (files: File[], what: string) => {
+  const read = (files: File[], what: string) => {
     setBusy(`準備讀取${what}…`);
-    const { probeFiles } = await import("../media/probe");
-    const outcomes = await probeFiles(files, (done, total) => setBusy(`讀取${what} ${Math.min(done + 1, total)}／${total}…`));
-    return {
-      usable: outcomes.flatMap((outcome) => ("info" in outcome ? [outcome] : [])),
-      failed: outcomes.flatMap((outcome): Problem[] => ("error" in outcome ? [{ name: outcome.file.name, reason: outcome.error }] : [])),
-    };
-  };
-
-  const remember = (entries: ReadonlyArray<readonly [string, LinkedMedia]>) => {
-    linkMedia(session.key, entries);
-    // 背景存一份在手機的網站空間：重新整理或關掉 App 後不用重選。
-    saveMediaCopies(session.key, entries);
+    return readPicked(files, (current, total) => setBusy(`讀取${what} ${current}／${total}…`));
   };
 
   const addVisual = async (files: File[], what: string) => {
@@ -60,15 +41,15 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
       const plan = planVisual(current, usable.map(({ file, info }) => ({ name: file.name, info })), { photoSeconds, at: place === "playhead" ? head : null });
       const problems = [...failed, ...plan.problems];
       if (!plan.command) {
-        toast(`沒有可以加的檔案。${describe(problems)}`, "error");
+        toast(`沒有可以加的檔案。${describeProblems(problems)}`, "error");
         return;
       }
       // 失敗時 controller 會顯示原因；沒加成功就不連結、不存副本。
       if (!controller.edit(plan.command)) return;
-      remember(plan.added.map(({ assetId, index }) => [assetId, { file: usable[index]!.file, info: usable[index]!.info }] as const));
+      rememberMedia(session.key, plan.added.map(({ assetId, index }) => [assetId, usable[index]!] as const));
       const parts = [plan.videos ? `${plan.videos} 支影片` : "", plan.photos ? `${plan.photos} 張照片` : ""].filter(Boolean).join("、");
       const where = plan.insertedAt === null ? "接在最後面" : `插在 ${formatClock(plan.insertedAt)}，後面的往後移`;
-      toast(`已加入 ${parts}，${where}。${describe(problems)}`, problems.length ? "error" : "success");
+      toast(`已加入 ${parts}，${where}。${describeProblems(problems)}`, problems.length ? "error" : "success");
     } catch (error) {
       toast(`加入${what}時出錯：${error instanceof Error ? error.message : String(error)}。請重新整理後再試一次。`, "error");
     } finally {
@@ -81,7 +62,7 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
       const { usable, failed } = await read(files.slice(0, 1), "音樂");
       const picked = usable[0];
       if (!picked) {
-        toast(`讀不到這個音樂檔。${describe(failed)}`, "error");
+        toast(`讀不到這個音樂檔。${describeProblems(failed)}`, "error");
         return;
       }
       const { view: current, playhead: head } = latest.current;
@@ -91,7 +72,7 @@ export function AddMedia({ controller, view, playhead }: { controller: SessionCo
         return;
       }
       if (!controller.edit(plan.command)) return;
-      remember([[plan.assetId, { file: picked.file, info: picked.info }]]);
+      rememberMedia(session.key, [[plan.assetId, picked]]);
       const tail = plan.silentTail > 0.05 ? `音樂比影片短，最後 ${seconds(plan.silentTail)}沒有音樂。` : plan.trimmed ? "比影片長的部分在影片結尾切掉了。" : "";
       toast(`已加入背景音樂（${seconds(plan.start)}起、${seconds(plan.duration)}，音量 ${Math.round(volume * 100)}%）。${tail}要調大小聲：點時間軸上的綠色片段。`, "success");
     } catch (error) {

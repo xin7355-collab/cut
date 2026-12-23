@@ -11,15 +11,15 @@ const RATE_STEP = 0.04;
 /** 瀏覽器支援的播放速度範圍（Chrome 超出會丟錯誤）。 */
 const RATE_RANGE = { min: 0.0625, max: 16 };
 
-/** 照片段的變速設定播放速度、音高、靜音（影片和背景音樂共用）；原速就恢復正常。 */
-export function setPlaybackSpeed(element: HTMLMediaElement, segment: Segment, time: number): void {
+/** 照片段的變速設定播放速度、音高、靜音（影片和背景音樂共用）；原速就恢復正常。silent：一直靜音（子母畫面）。 */
+export function setPlaybackSpeed(element: HTMLMediaElement, segment: Segment, time: number, silent = false): void {
   const { timing } = segment;
   const rate = Math.min(RATE_RANGE.max, Math.max(RATE_RANGE.min, speedAt(timing ?? null, segment.end - segment.start, time - segment.start)));
   // 換網址時瀏覽器會把速度改回 1，所以每次都比對實際的值，不記「上次設了多少」。
   if (Math.abs(element.playbackRate - rate) > RATE_STEP * rate || (!timing && element.playbackRate !== 1)) element.playbackRate = rate;
   const keepPitch = timing?.sound !== "tape";
   if (element.preservesPitch !== keepPitch) element.preservesPitch = keepPitch;
-  const muted = timing?.sound === "mute";
+  const muted = silent || timing?.sound === "mute";
   if (element.muted !== muted) element.muted = muted;
 }
 

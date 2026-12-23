@@ -80,7 +80,7 @@ test("字幕字型：輸出的影片用選的字型；下載不到字型時改�
   await chooseFont(page, "Noto Serif TC");
 
   const offline = await exportVideo(page, "720p");
-  await expect(offline, "要說明字型沒下載到、改用內建字型").toContainText("字幕字型「Noto Serif TC」沒下載成功");
+  await expect(offline, "要說明字型沒下載到、改用內建字型").toContainText("字型「Noto Serif TC」沒下載成功");
   const offlineFile = await downloadVideo(page);
   expect(maxGreen(offlineFile, 1, CAPTION_AREA), "下載不到字型時，字幕照樣要出現").toBeGreaterThan(180);
   const fallback = cropRgb(offlineFile, 1, CAPTION_AREA);
@@ -100,17 +100,17 @@ test("字幕字型：輸出的影片用選的字型；下載不到字型時改�
   await nav(page, "匯出").click();
   await page.getByLabel("輸出畫質").selectOption("720p");
   await page.getByRole("button", { name: "開始輸出影片" }).click();
-  await expect(page.getByText("下載字幕字型中…")).toBeVisible();
+  await expect(page.getByText("下載字型中…")).toBeVisible();
   release();
   const serifDone = page.getByTestId("render-done");
   await expect(serifDone).toBeVisible({ timeout: RENDER_TIMEOUT });
-  await expect(serifDone).not.toContainText("字幕字型");
+  await expect(serifDone).not.toContainText("沒下載成功");
   const serif = cropRgb(await downloadVideo(page), 1, CAPTION_AREA);
   expect(strongDiff(serif, fallback), "Noto Serif TC 和內建字型畫出來要不一樣").toBeGreaterThan(150);
 
   await chooseFont(page, "Noto Sans TC");
   const sansDone = await exportVideo(page, "720p");
-  await expect(sansDone).not.toContainText("字幕字型");
+  await expect(sansDone).not.toContainText("沒下載成功");
   const sans = cropRgb(await downloadVideo(page), 1, CAPTION_AREA);
   expect(strongDiff(sans, serif), "Noto Sans TC 和 Noto Serif TC 畫出來要不一樣").toBeGreaterThan(150);
   expect(strongDiff(sans, fallback), "Noto Sans TC 和內建字型畫出來要不一樣").toBeGreaterThan(150);

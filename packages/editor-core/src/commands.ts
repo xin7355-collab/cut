@@ -1,4 +1,4 @@
-import type { JsonObject, SpeedPoint, TimedSound } from "@cut/project-adapter";
+import type { Backdrop, ClipShape, JsonObject, SlowZoom, SpeedPoint, TimedSound } from "@cut/project-adapter";
 
 export interface CaptionInput {
   id?: string;
@@ -39,6 +39,34 @@ export interface AssetInput {
  * 手機只收沒有動畫、特效、版面的片段；時間不會自動對齊影格（Editkin 也不會），呼叫的一方要先算好整數格。
  */
 export type ClipInput = JsonObject & { id: string; assetId: string; trackId: string };
+
+/**
+ * add_motion_graphic 的字卡：Editkin MotionGraphic 第一版（v1）的完整欄位，用 project-adapter 的 newGraphic 產生。
+ * 可以多帶掌鏡自己的 `cut`（對齊、底色、角度…）。
+ */
+export type GraphicInput = JsonObject & { id: string };
+
+/** update_motion_graphic 的修改：只寫要改的欄位（id、格式版本不能改）；cut 是整組換掉，null = 拿掉。 */
+export type GraphicPatch = JsonObject;
+
+/** add_track 的軌道：Editkin 的 TimelineTrack。手機只加空的、沒鎖、沒靜音的畫面軌或聲音軌，放在最後（最上層）。 */
+export type TrackInput = JsonObject & { id: string; name: string; kind: "video" | "audio" };
+
+/** 掌鏡自己的片段設定（存在 clip.cut）；null = 拿掉，沒寫 = 不動。 */
+export interface ClipOwnPatch {
+  /** 鏡頭慢慢推近、拉遠。 */
+  motion?: SlowZoom | null;
+  /** 疊加畫面的形狀。 */
+  shape?: ClipShape | null;
+  /** 整支都顯示：開頭與長度跟著主畫面走（只有照片、圖片可以）。 */
+  whole?: true | null;
+}
+
+/** 掌鏡自己的專案設定（存在專案的 cut）；null = 拿掉，沒寫 = 不動。 */
+export interface ProjectOwnPatch {
+  /** 畫面蓋不滿時後面放什麼（null = 黑色）。 */
+  backdrop?: Backdrop | null;
+}
 
 /** 轉場：Editkin 的 CreativeTransition。presetId 是 Editkin 的轉場樣式（例如 luma_fade），duration 是秒。 */
 export interface TransitionInput {
@@ -122,6 +150,10 @@ export type EditCommand =
   | { type: "set_clip_color"; clipId: string; patch: ColorPatch }
   | { type: "update_clip_transform"; clipId: string; patch: TransformPatch }
   | { type: "set_project_resolution"; width: number; height: number }
+  | { type: "add_track"; track: TrackInput }
+  | { type: "add_motion_graphic"; graphic: GraphicInput }
+  | { type: "update_motion_graphic"; graphicId: string; patch: GraphicPatch }
+  | { type: "delete_motion_graphic"; graphicId: string }
   /** 掌鏡自己的：變速、倒轉；null = 恢復原速。主畫面軌後面的東西跟著移。 */
   | { type: "set_clip_speed"; clipId: string; speed: ClipSpeedInput | null }
   /** 掌鏡自己的：在時間軸的 at 秒停住 seconds 秒。freezeId 是定格那段、rightId 是切開後右邊那段，不給就自動產生。 */
@@ -134,6 +166,9 @@ export type EditCommand =
   | { type: "insert_gap"; at: number; seconds: number }
   /** 掌鏡自己的：複製一段接在後面；不給 newClipId 就自動產生。 */
   | { type: "duplicate_clip"; clipId: string; newClipId?: string }
+  /** 掌鏡自己的：片段、整個專案的畫面設定（慢慢推近、形狀、背景…）。 */
+  | { type: "set_clip_own"; clipId: string; patch: ClipOwnPatch }
+  | { type: "set_project_own"; patch: ProjectOwnPatch }
   | { type: "rename_project"; name: string }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
@@ -156,12 +191,18 @@ const LABELS: Record<EditCommand["type"], string> = {
   set_clip_color: "調色",
   update_clip_transform: "位置與大小",
   set_project_resolution: "畫面比例",
+  add_track: "加一層",
+  add_motion_graphic: "加字卡",
+  update_motion_graphic: "修改字卡",
+  delete_motion_graphic: "刪除字卡",
   set_clip_speed: "變速",
   freeze_frame: "定格",
   set_still_duration: "停留時間",
   reorder_clips: "換順序",
   insert_gap: "空出位置",
   duplicate_clip: "複製片段",
+  set_clip_own: "畫面效果",
+  set_project_own: "背景",
   rename_project: "改名稱",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
@@ -172,7 +213,7 @@ const LABELS: Record<EditCommand["type"], string> = {
 
 /** Editkin 沒有的指令。 */
 export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set([
-  "set_clip_speed", "freeze_frame", "set_still_duration", "reorder_clips", "insert_gap", "duplicate_clip",
+  "set_clip_speed", "freeze_frame", "set_still_duration", "reorder_clips", "insert_gap", "duplicate_clip", "set_clip_own", "set_project_own",
 ]);
 
 export function commandLabel(command: EditCommand): string {

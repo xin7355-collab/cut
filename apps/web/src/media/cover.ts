@@ -1,13 +1,14 @@
 import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
-import { FrameGrader } from "./colorGl";
-import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } from "./fonts";
+import { GraderPool, type GradeUse } from "./colorGl";
+import { fontNotes, fontRequests, loadFonts, withoutFamilies } from "./fonts";
 import { rasterSource } from "./frames";
-import { canvasOf, releaseCanvas, type Raster } from "./image";
+import { canvasOf, gradeRaster, releaseCanvas, type Raster } from "./image";
 import type { LinkedMedia } from "./library";
 import { outputSize, segmentIndexAt, type RenderPlan, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { grabStill } from "./previewStage";
 import { Stage } from "./stage";
+import { measureText, TitlePainter } from "./titles";
 import { heldTransitionAt } from "./transitions";
 
 /** 字型最多等多久：等不到就用手機內建的字型。 */
@@ -18,6 +19,7 @@ export interface FrameOptions {
   media: ReadonlyMap<string, LinkedMedia>;
   time: number;
   size: Size;
+  /** 要不要畫字幕；字卡、浮水印、子母畫面一定會畫。 */
   captions: boolean;
 }
 
@@ -26,19 +28,24 @@ export interface RenderedFrame {
   notes: string[];
 }
 
-/** 時間軸某一刻的完整畫面（位置、濾鏡、轉場、字幕），和輸出的影片同一套畫法。用完要 releaseCanvas。 */
+/** 時間軸某一刻的完整畫面（位置、濾鏡、轉場、疊加、字幕、字卡），和輸出的影片同一套畫法。用完要 releaseCanvas。 */
 export async function renderFrame({ plan, media, time, size, captions }: FrameOptions): Promise<RenderedFrame> {
   const step = 1 / plan.fps;
   const notes: string[] = [];
-  let grader: FrameGrader | null = null;
-  const stage = new Stage(size, plan, plan.fps, () => (grader ??= new FrameGrader(() => undefined)));
+  const graders = new GraderPool();
+  const stage = new Stage(size, plan, graders);
+  const titles = new TitlePainter(size, plan);
   const { canvas, ctx } = canvasOf(size);
   const rasters: Array<Raster | null> = [];
-  const still = async (segment: VisualSegment, at: number) => {
+  const still = async (segment: VisualSegment, at: number, use: GradeUse) => {
     const linked = media.get(segment.assetId);
     const raster = linked ? await grabStill(linked, segment, at, step, size) : null;
     rasters.push(raster);
-    return raster && rasterSource(raster);
+    if (!raster) return null;
+    // 照片可能是去背的：濾鏡要直接套在它自己的畫布上，透明的地方才留得住。
+    const graded = segment.kind === "image" && segment.grade !== undefined;
+    if (graded) gradeRaster(raster, segment.grade!, graders.get(use));
+    return rasterSource(raster, graded);
   };
   try {
     const index = segmentIndexAt(plan.video, time);
@@ -46,21 +53,29 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
     const previous = index > 0 ? plan.video[index - 1]! : null;
     // 停在「前後兩段合在一起」的轉場裡：先畫好前一段的最後一格。
     if (segment && previous && Math.abs(previous.end - segment.start) < step / 2 && heldTransitionAt(segment.transitions, time - segment.start, step)) {
-      stage.holdFrame(previous, await still(previous, previous.end - step), previous.end - step);
+      stage.holdFrame(previous, await still(previous, previous.end - step, "main"), previous.end - step);
     }
-    stage.draw(ctx, segment, segment ? await still(segment, time) : null, time);
-    const active = captions && plan.captionStyle ? activeCaptions(plan.captions, time) : [];
-    if (active.length && plan.captionStyle) {
-      const current = plan.captions.filter((caption) => time >= caption.start && time < caption.end);
-      const report = await loadCaptionFonts(captionFontRequests(plan.captionStyle, current), { timeoutMs: FONT_TIMEOUT_MS, retryFailed: true });
-      notes.push(...fontNotes(report));
-      const style = report.failed.length ? withoutFamilies(plan.captionStyle, report.failed) : plan.captionStyle;
-      const layout = layoutCaptions(active, style, size, plan.height, (text, font) => {
-        ctx.font = font;
-        return ctx.measureText(text).width;
-      });
+    stage.draw(ctx, segment, segment ? await still(segment, time, "main") : null, time);
+    for (const [level, segments] of plan.overlays.entries()) {
+      const layer = segments[segmentIndexAt(segments, time)];
+      const source = layer && (await still(layer, time, `overlay-${level}`));
+      if (source) stage.overlay(ctx, layer, source, time, level);
+    }
+    const now = {
+      captionStyle: captions ? plan.captionStyle : null,
+      captions: captions ? plan.captions.filter((caption) => time >= caption.start && time < caption.end) : [],
+      graphics: plan.graphics.filter((graphic) => time >= graphic.start && time < graphic.end),
+    };
+    const fonts = fontRequests(now.captionStyle, now.captions, now.graphics);
+    const report = await loadFonts(fonts, { timeoutMs: FONT_TIMEOUT_MS, retryFailed: true });
+    notes.push(...fontNotes(report));
+    const drawn = withoutFamilies(now, report.failed);
+    const active = activeCaptions(drawn.captions, time);
+    if (active.length && drawn.captionStyle) {
+      const layout = layoutCaptions(active, drawn.captionStyle, size, plan.height, measureText);
       if (layout) drawCaptionLayout(ctx, layout);
     }
+    titles.draw(ctx, drawn.graphics, time);
     return { canvas, notes };
   } catch (error) {
     releaseCanvas(canvas);
@@ -68,7 +83,8 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
   } finally {
     rasters.forEach((raster) => releaseCanvas(raster?.canvas ?? null));
     stage.dispose();
-    (grader as FrameGrader | null)?.dispose();
+    titles.clear();
+    graders.dispose();
   }
 }
 

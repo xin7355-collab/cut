@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { VisualSegment } from "./plan";
 import { placementOf } from "./placement";
-import { needsStage, visibleBounds } from "./stage";
+import { needsStage, segmentEffectAt, stillZoom, visibleBounds } from "./stage";
 import { containRect, NO_EFFECT, type TransitionKind } from "./transitions";
 
 const segment = (into: TransitionKind | null, out: TransitionKind | null = null): VisualSegment => ({
@@ -11,12 +11,28 @@ const segment = (into: TransitionKind | null, out: TransitionKind | null = null)
 
 describe("needsStage：什麼時候預覽要整個用畫布畫", () => {
   it("只有前後兩段同時出現、模糊、故障感才要；沒有轉場、淡入淡出、旋轉照樣用 <video>", () => {
-    expect(needsStage([segment(null), segment("fade", "flash"), segment("spin", "whip")])).toBe(false);
-    expect(needsStage([segment(null), segment("dissolve")])).toBe(true);
-    expect(needsStage([segment(null, "blur")])).toBe(true);
-    expect(needsStage([segment("glitch")])).toBe(true);
+    expect(needsStage([segment(null), segment("fade", "flash"), segment("spin", "whip")], null)).toBe(false);
+    expect(needsStage([segment(null), segment("dissolve")], null)).toBe(true);
+    expect(needsStage([segment(null, "blur")], null)).toBe(true);
+    expect(needsStage([segment("glitch")], null)).toBe(true);
     // 前後同時出現的轉場只看入場那一邊：離場那邊自己什麼都不用變。
-    expect(needsStage([segment(null, "push-left")])).toBe(false);
+    expect(needsStage([segment(null, "push-left")], null)).toBe(false);
+  });
+});
+
+describe("換背景、慢慢推近", () => {
+  it("黑邊換成別的背景時整個用畫布畫；慢慢推近用 CSS 就好", () => {
+    expect(needsStage([segment(null)], "blur")).toBe(true);
+    expect(needsStage([segment(null)], "#FFFFFF")).toBe(true);
+    expect(needsStage([{ ...segment(null), motion: { from: 1, to: 1.3 } }], null)).toBe(false);
+  });
+
+  it("推近的倍數乘在轉場的縮放上，沒有轉場也會動；照片要先放大到最大的那個倍數", () => {
+    const moving: VisualSegment = { ...segment(null), motion: { from: 1, to: 1.44 } };
+    expect([0, 1, 2].map((time) => Number(segmentEffectAt(moving, time).scale.toFixed(4)))).toEqual([1, 1.2, 1.44]);
+    expect(segmentEffectAt(segment(null), 1).scale).toBe(1);
+    expect(stillZoom({ ...moving, transform: { x: 0, y: 0, scale: 2, rotation: 0, opacity: 1 } })).toBeCloseTo(2.88, 6);
+    expect(stillZoom(segment(null))).toBe(1);
   });
 });
 

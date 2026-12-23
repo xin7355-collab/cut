@@ -1,0 +1,106 @@
+import { isFiniteNumber, isObject, type JsonObject, type JsonValue } from "./json";
+import { OWN_KEY } from "./timing";
+
+/**
+ * 掌鏡自己的畫面設定（變速在 timing.ts）：放在片段、字卡、專案最上層的 `cut` 欄位，Editkin 打得開但不認得。
+ *
+ * 格式說明：docs/editkin-compatibility/SCHEMA.md §8。壞掉的值一律當作沒有設定（照原樣播），不讓整份專案打不開。
+ */
+
+/** 鏡頭慢慢推近、拉遠：片段開頭是 from 倍、結尾是 to 倍，乘在片段原本的大小上。 */
+export interface SlowZoom {
+  readonly from: number;
+  readonly to: number;
+}
+
+/** 倍數不能小於 1：填滿的畫面縮到比原本小，邊緣會露出黑底。 */
+export const ZOOM_RANGE = { min: 1, max: 3 } as const;
+
+/** 疊在上面的畫面剪成什麼形狀；長方形（原樣）不存。 */
+export type ClipShape = "rounded" | "circle";
+
+const SHAPES: ReadonlySet<unknown> = new Set<ClipShape>(["rounded", "circle"]);
+
+/** 畫面蓋不滿時後面放什麼：模糊放大的同一個畫面，或一個顏色；沒設定是黑色（Editkin 只有黑色）。 */
+export type Backdrop = "blur" | `#${string}`;
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+function zoomOk(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= ZOOM_RANGE.min - 1e-9 && value <= ZOOM_RANGE.max + 1e-9;
+}
+
+/** 物件上的掌鏡資料；沒有或格式不對是空的。 */
+export function ownOf(target: JsonObject): JsonObject {
+  const own = target[OWN_KEY];
+  return isObject(own) ? own : {};
+}
+
+/** 片段的畫面設定哪裡不合法（null = 沒有設定，或合法）。 */
+export function clipOwnProblem(clip: JsonObject): string | null {
+  const { motion, shape, whole } = ownOf(clip);
+  if (motion !== undefined && (!isObject(motion) || !zoomOk(motion.from) || !zoomOk(motion.to))) return `推近、拉遠的倍數要在 ${ZOOM_RANGE.min}～${ZOOM_RANGE.max} 之間`;
+  if (shape !== undefined && !SHAPES.has(shape)) return "畫面的形狀不對";
+  if (whole !== undefined && typeof whole !== "boolean") return "「整支都顯示」的設定不對";
+  return null;
+}
+
+export function motionOf(clip: JsonObject): SlowZoom | null {
+  const { motion } = ownOf(clip);
+  return isObject(motion) && zoomOk(motion.from) && zoomOk(motion.to) ? { from: motion.from, to: motion.to } : null;
+}
+
+export function shapeOf(clip: JsonObject): ClipShape | null {
+  const { shape } = ownOf(clip);
+  return SHAPES.has(shape) ? (shape as ClipShape) : null;
+}
+
+/** 整支都顯示：開頭和長度跟著主畫面走（浮水印、頻道名稱）。片段和字卡共用。 */
+export function isWhole(target: JsonObject): boolean {
+  return ownOf(target).whole === true;
+}
+
+/** 專案的背景設定哪裡不合法。 */
+export function projectOwnProblem(doc: JsonObject): string | null {
+  const { backdrop } = ownOf(doc);
+  return backdrop === undefined || backdrop === "blur" || (typeof backdrop === "string" && HEX.test(backdrop)) ? null : "背景的設定不對";
+}
+
+export function backdropOf(doc: JsonObject): Backdrop | null {
+  const { backdrop } = ownOf(doc);
+  return backdrop !== undefined && !projectOwnProblem(doc) ? (backdrop as Backdrop) : null;
+}
+
+/** 片段播到比例 u（0～1）時的倍數。用等比變化：放大一倍後再放大，看起來的速度才一樣，不會越後面越慢。 */
+export function zoomAt(motion: SlowZoom | null, u: number): number {
+  if (!motion) return 1;
+  return motion.from * (motion.to / motion.from) ** Math.min(1, Math.max(0, u));
+}
+
+/** 整段最大會放大到幾倍（照片要先放大到這個大小再畫，才不會糊）。 */
+export function maxZoom(motion: SlowZoom | null): number {
+  return motion ? Math.max(motion.from, motion.to) : 1;
+}
+
+const roundZoom = (value: number) => Math.round(value * 1e6) / 1e6;
+
+/** 只留片段的 fromU～toU（比例）：切開後畫面照樣連續，不會在刀口跳一下。整段都不動就不用存。 */
+export function sliceMotion(motion: SlowZoom | null, fromU: number, toU: number): SlowZoom | null {
+  if (!motion) return null;
+  const from = roundZoom(zoomAt(motion, fromU));
+  const to = roundZoom(zoomAt(motion, toU));
+  return from === 1 && to === 1 ? null : { from, to };
+}
+
+/** 改掉掌鏡資料裡的幾個欄位（undefined／null = 拿掉）；全部拿掉時連 cut 欄位都不留，檔案才和沒用過一樣。 */
+export function withOwn(target: JsonObject, patch: Readonly<Record<string, JsonValue | undefined>>): JsonObject {
+  const own: JsonObject = { ...ownOf(target) };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined || value === null) delete own[key];
+    else own[key] = value;
+  }
+  const next = { ...target };
+  if (Object.keys(own).length) next[OWN_KEY] = own;
+  else delete next[OWN_KEY];
+  return next;
+}
