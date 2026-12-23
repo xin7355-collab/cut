@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, seekSeconds } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openTool, seekSeconds } from "./helpers";
 import { areaColor, downloadVideo, exportVideo, makeVideo, probe, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
@@ -66,6 +66,7 @@ test("畫面比例：橫的影片改直式、全部填滿、轉 90°、往下移
 
   // 第一段轉 90°：照新角度重算大小（16:9 轉直剛好放滿 9:16，完整顯示就是填滿）。
   await clipButtons(page).nth(0).click();
+  await openTool(page, "畫面");
   const picker = page.getByTestId("frame-picker");
   await expect(picker.getByLabel("這段的擺法")).toHaveValue("fill");
   await picker.getByRole("button", { name: "順時針轉 90 度" }).click();
@@ -146,6 +147,7 @@ test("電腦專案（沒連結影片）也能改畫面比例；有動畫的片�
   await expect(canvas.getByLabel("所有片段怎麼擺")).toHaveValue("mixed");
 
   await page.getByTestId("clip-clip-animated").click();
+  await openTool(page, "畫面");
   const picker = page.getByTestId("frame-picker");
   await expect(picker.getByLabel("這段的擺法")).toBeDisabled();
   await expect(picker.getByRole("button", { name: "順時針轉 90 度" })).toBeDisabled();

@@ -1,9 +1,27 @@
+import { speedAt } from "@cut/project-adapter";
 import { mediaUrl, type LinkedMedia } from "./library";
-import type { AudioSegment } from "./plan";
+import { sourceTimeAt, type AudioSegment, type Segment } from "./plan";
 
 /** 和播放頭差多少秒以上才重新對時間：太小會一直跳針（換段時影片要跳轉一下），太大會聽得出對不上。 */
 const DRIFT_SECONDS = 0.25;
 const EPSILON = 1e-6;
+
+/** 速度差多少以上才改：曲線變速每一刻都不一樣，每格都改播放速度，Safari 會一頓一頓的。 */
+const RATE_STEP = 0.04;
+/** 瀏覽器支援的播放速度範圍（Chrome 超出會丟錯誤）。 */
+const RATE_RANGE = { min: 0.0625, max: 16 };
+
+/** 照片段的變速設定播放速度、音高、靜音（影片和背景音樂共用）；原速就恢復正常。 */
+export function setPlaybackSpeed(element: HTMLMediaElement, segment: Segment, time: number): void {
+  const { timing } = segment;
+  const rate = Math.min(RATE_RANGE.max, Math.max(RATE_RANGE.min, speedAt(timing ?? null, segment.end - segment.start, time - segment.start)));
+  // 換網址時瀏覽器會把速度改回 1，所以每次都比對實際的值，不記「上次設了多少」。
+  if (Math.abs(element.playbackRate - rate) > RATE_STEP * rate || (!timing && element.playbackRate !== 1)) element.playbackRate = rate;
+  const keepPitch = timing?.sound !== "tape";
+  if (element.preservesPitch !== keepPitch) element.preservesPitch = keepPitch;
+  const muted = timing?.sound === "mute";
+  if (element.muted !== muted) element.muted = muted;
+}
 
 type AudioContextClass = typeof AudioContext;
 type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
@@ -60,10 +78,11 @@ export class PreviewMusic {
       element.setAttribute("src", url);
       element.load();
     }
-    const target = linked.info.startTime + segment.sourceStart + (time - segment.start);
+    const target = linked.info.startTime + sourceTimeAt(segment, time);
     // 還在跳轉時 currentTime 不準，等跳完再比；還沒讀到檔頭時設 currentTime 會等讀到再跳（規格的預設起點）。
     if (this.clipId !== segment.clipId || (!element.seeking && Math.abs(element.currentTime - target) > DRIFT_SECONDS)) element.currentTime = target;
     this.clipId = segment.clipId;
+    setPlaybackSpeed(element, segment, time);
     this.setVolume(segment.volume);
     element.dataset.clip = segment.clipId;
     if (element.paused) element.play().catch(() => undefined);

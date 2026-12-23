@@ -1,4 +1,4 @@
-import type { JsonObject } from "@cut/project-adapter";
+import type { JsonObject, SpeedPoint, TimedSound } from "@cut/project-adapter";
 
 export interface CaptionInput {
   id?: string;
@@ -91,8 +91,20 @@ export interface CaptionStylePatch {
 }
 
 /**
+ * 變速的設定：固定倍數（rate）或曲線（curve，有給就不看 rate），可以倒著播。
+ * sound：維持音高（預設）、跟著變快變慢、靜音；倒轉一律沒有聲音。
+ */
+export interface ClipSpeedInput {
+  rate?: number;
+  curve?: readonly SpeedPoint[];
+  reverse?: boolean;
+  sound?: TimedSound;
+}
+
+/**
  * 指令名稱與參數刻意沿用 Editkin 0.15 的 EditorCommand（src/domain/commandTypes.ts），
  * 讓對照測試能把同一筆指令同時丟給 Editkin 與我們，逐欄比對結果。時間單位一律是秒（Editkin 的存法）。
+ * 標「掌鏡自己的」是 Editkin 沒有的指令（OWN_COMMANDS），不能送進對照測試，也不能交給 Editkin 重播。
  */
 export type EditCommand =
   | { type: "split_clip"; clipId: string; at: number; newClipId?: string }
@@ -110,6 +122,12 @@ export type EditCommand =
   | { type: "set_clip_color"; clipId: string; patch: ColorPatch }
   | { type: "update_clip_transform"; clipId: string; patch: TransformPatch }
   | { type: "set_project_resolution"; width: number; height: number }
+  /** 掌鏡自己的：變速、倒轉；null = 恢復原速。主畫面軌後面的東西跟著移。 */
+  | { type: "set_clip_speed"; clipId: string; speed: ClipSpeedInput | null }
+  /** 掌鏡自己的：在時間軸的 at 秒停住 seconds 秒。freezeId 是定格那段、rightId 是切開後右邊那段，不給就自動產生。 */
+  | { type: "freeze_frame"; clipId: string; at: number; seconds: number; freezeId?: string; rightId?: string }
+  /** 掌鏡自己的：照片、定格停留幾秒，後面跟著移。 */
+  | { type: "set_still_duration"; clipId: string; seconds: number }
   | { type: "add_caption"; caption: CaptionInput }
   | { type: "update_caption"; captionId: string; patch: CaptionPatch }
   | { type: "delete_caption"; captionId: string }
@@ -131,12 +149,18 @@ const LABELS: Record<EditCommand["type"], string> = {
   set_clip_color: "調色",
   update_clip_transform: "位置與大小",
   set_project_resolution: "畫面比例",
+  set_clip_speed: "變速",
+  freeze_frame: "定格",
+  set_still_duration: "停留時間",
   add_caption: "新增字幕",
   update_caption: "修改字幕",
   delete_caption: "刪除字幕",
   set_caption_style: "字幕樣式",
   batch: "多個動作",
 };
+
+/** Editkin 沒有的指令。 */
+export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set(["set_clip_speed", "freeze_frame", "set_still_duration"]);
 
 export function commandLabel(command: EditCommand): string {
   return command.type === "batch" ? command.label : LABELS[command.type];

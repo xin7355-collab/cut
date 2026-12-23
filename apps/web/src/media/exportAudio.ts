@@ -3,7 +3,8 @@
  * 拉平要先知道整支的響度：先把整條鏈跑一遍只量不輸出（第一遍），再開一條一模一樣的新鏈正式輸出（第二遍）。
  * 兩遍的輸入與處理完全相同，結果一模一樣；代價是多解碼（與降噪）一次，記憶體不會變多（都是一秒一秒處理）。
  */
-import { AudioMixer, OUTPUT_SAMPLE_RATE, type AudioPlacement, type PcmSource } from "./audio";
+import { AudioMixer, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
+import { clipPlacement, clipSound, type OpenedAsset } from "./decode";
 import { masterReader, measureProgram, mixReader, premixReader, type AudioReader } from "./audioChain";
 import { Denoiser, denoisedReader, type DenoiseProcessor } from "./denoise";
 import { Ducker, EDITKIN_LOUDNESS, GainCurve, levelingGains, musicFadeSeconds, PLAIN_TRUE_PEAK, programFade, TruePeakLimiter } from "./mastering";
@@ -18,9 +19,8 @@ export type SoundMode = "level" | "level-denoise" | "original";
 export interface ExportAudioOptions {
   /** 有聲音、解得開的片段（render.ts 先篩過）。 */
   segments: readonly AudioSegment[];
-  /** 片段在素材裡的時間差（素材本身的起始時間）。 */
-  startTimeOf: (segment: AudioSegment) => number;
-  open: (segment: AudioSegment, placement: AudioPlacement) => Promise<PcmSource | null>;
+  /** 片段用的素材（已經打開）。 */
+  assetOf: (segment: AudioSegment) => OpenedAsset;
   duration: number;
   sound: SoundMode;
   /** 整支影片開頭、結尾淡入淡出的秒數（0 = 不淡）。 */
@@ -48,13 +48,8 @@ const DENOISE_FAILED = "人聲降噪的模組載入失敗（可能是網路斷�
 /** 準備好第二遍要讀的聲音；拉平模式會先跑完第一遍（量響度），期間回報 onMeasure。 */
 export async function prepareExportAudio(options: ExportAudioOptions): Promise<ExportAudio> {
   const totalSamples = Math.round(options.duration * OUTPUT_SAMPLE_RATE);
-  const toPlacement = (segment: AudioSegment): AudioPlacement => ({
-    start: segment.start,
-    end: segment.end,
-    offset: segment.sourceStart - segment.start + options.startTimeOf(segment),
-    volume: segment.volume,
-    ...(segment.music ? { fade: musicFadeSeconds(segment.end - segment.start) } : {}),
-  });
+  const toPlacement = (segment: AudioSegment): AudioPlacement =>
+    clipPlacement(segment, options.assetOf(segment).startTime, segment.volume, segment.music ? musicFadeSeconds(segment.end - segment.start) : 0);
   const voice = options.segments.filter((segment) => !segment.music);
   const music = options.segments.filter((segment) => segment.music);
   const voicePlacements = voice.map(toPlacement);
@@ -74,7 +69,7 @@ export async function prepareExportAudio(options: ExportAudioOptions): Promise<E
     const processors: DenoiseProcessor[] = [];
     const mixerFor = (segments: AudioSegment[], placements: AudioPlacement[]): AudioReader | null => {
       if (!segments.length) return null;
-      const mixer = new AudioMixer(placements, async (placement, index) => options.open(segments[index]!, placement));
+      const mixer = new AudioMixer(placements, async (_, index) => clipSound(options.assetOf(segments[index]!), segments[index]!));
       mixers.push(mixer);
       return mixReader(mixer);
     };

@@ -23,25 +23,43 @@ export function isNeutralTransform(transform: TransformView | undefined): boolea
   return !transform || (transform.x === 0 && transform.y === 0 && transform.scale === 1 && transform.rotation === 0 && transform.opacity === 1);
 }
 
+/** 整個畫面轉 degrees 度還要蓋滿畫布（不露出黑角）要放大幾倍。 */
+export function coverScale(degrees: number, box: Size): number {
+  const angle = (degrees * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(angle));
+  const sin = Math.abs(Math.sin(angle));
+  return Math.max(cos + (box.height / box.width) * sin, cos + (box.width / box.height) * sin);
+}
+
 /**
  * 片段的位置（Editkin 的 Transform2D）加上轉場效果，換算成輸出畫布的擺法。照 Editkin 0.15 輸出（ffmpegComposite.ts）的順序：
  * 素材先等比例放進整個畫布（置中、比例不同時留黑邊），整張以畫布中心縮放（位置的倍數 × 轉場的倍數）、順時針轉 rotation 度，
  * 最後移動 x、y（專案像素換算成輸出像素）再加上轉場的水平位移；不透明度 = 位置的不透明度 × 轉場的不透明度。
+ * 轉場的旋轉（掌鏡自己的）是擺好之後整個畫面一起轉，並放大到蓋滿；水平位移最後才加。
  * 回傳 null：原樣畫（沒有位置也沒有轉場），省掉每格的矩陣計算。
  */
 export function placementOf(effect: FrameEffect, transform: TransformView | undefined, size: Size, project: Size): Placement | null {
   const place = transform ?? NEUTRAL;
   if (effect === NO_EFFECT && isNeutralTransform(place)) return null;
-  const k = place.scale * effect.scale;
-  const angle = (place.rotation * Math.PI) / 180;
+  const cover = effect.rotation ? coverScale(effect.rotation, size) : 1;
+  const k = place.scale * effect.scale * cover;
+  const angle = ((place.rotation + effect.rotation) * Math.PI) / 180;
   const cos = Math.cos(angle) * k;
   const sin = Math.sin(angle) * k;
   const cx = size.width / 2;
   const cy = size.height / 2;
-  const tx = (place.x / project.width) * size.width + effect.offsetX * size.width;
-  const ty = (place.y / project.height) * size.height;
+  const [mx, my] = turned((place.x / project.width) * size.width, (place.y / project.height) * size.height, effect.rotation, cover);
+  const tx = mx + effect.offsetX * size.width;
+  const ty = my;
   // 以畫布中心旋轉縮放：p' = R·S·(p − c) + c + t。canvas 的 y 軸朝下，正的角度就是順時針（和 ffmpeg rotate、CSS rotate 一樣）。
   return { a: cos, b: sin, c: -sin, d: cos, e: cx + tx - (cos * cx - sin * cy), f: cy + ty - (sin * cx + cos * cy), alpha: place.opacity * effect.alpha };
+}
+
+/** 位移跟著整個畫面一起轉、一起放大（轉場的旋轉）；不轉就是原本的位移。 */
+function turned(x: number, y: number, degrees: number, scale: number): [number, number] {
+  if (!degrees) return [x, y];
+  const angle = (degrees * Math.PI) / 180;
+  return [(x * Math.cos(angle) - y * Math.sin(angle)) * scale, (x * Math.sin(angle) + y * Math.cos(angle)) * scale];
 }
 
 /** 預覽用的 CSS transform（套在蓋滿畫面、transform-origin 在中心的那一層）：和 placementOf 同一套公式，位移用百分比。 */
@@ -49,10 +67,12 @@ export function cssPlacementOf(effect: FrameEffect, transform: TransformView | u
   const place = transform ?? NEUTRAL;
   const opacity = place.opacity * effect.alpha;
   if (effect === NO_EFFECT && isNeutralTransform(place)) return { transform: "", opacity };
-  const tx = (place.x / project.width + effect.offsetX) * 100;
-  const ty = (place.y / project.height) * 100;
+  const cover = effect.rotation ? coverScale(effect.rotation, project) : 1;
+  const [mx, my] = turned(place.x, place.y, effect.rotation, cover);
+  const tx = (mx / project.width + effect.offsetX) * 100;
+  const ty = (my / project.height) * 100;
   // 由右往左套：先縮放、再旋轉、最後位移（都以中心為準），和 placementOf 一樣。
-  return { transform: `translate(${tx}%, ${ty}%) rotate(${place.rotation}deg) scale(${place.scale * effect.scale})`, opacity };
+  return { transform: `translate(${tx}%, ${ty}%) rotate(${place.rotation + effect.rotation}deg) scale(${place.scale * effect.scale * cover})`, opacity };
 }
 
 /** 素材等比例放進畫布後的半寬、半高（專案像素）。 */

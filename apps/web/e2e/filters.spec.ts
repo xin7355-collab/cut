@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { NEUTRAL_COLOR, type ColorValues } from "@cut/editor-core";
 import { createGrade, filterPatch, FILTER_PRESETS } from "../src/media/color";
-import { clipButtons, expect, expectNoHorizontalOverflow, seekSeconds } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, openTool, seekSeconds } from "./helpers";
 import { areaColor, downloadVideo, exportVideo, makePhoto, makeVideo, probe, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
@@ -57,6 +57,7 @@ test("濾鏡：預覽與輸出照 Editkin 的調色公式；黑邊維持全黑�
   await expect(clipButtons(page)).toHaveCount(3);
 
   await clipButtons(page).nth(0).click();
+  await openTool(page, "濾鏡");
   const picker = page.getByTestId("color-picker");
   const filter = picker.getByLabel("濾鏡", { exact: true });
   await expect(filter).toHaveValue("");
@@ -134,6 +135,7 @@ test("濾鏡：照片也能套（整段只算一次），預覽與輸出一樣�
   await page.getByRole("button", { name: "片段：tan-a.jpg" }).click();
   await seekSeconds(page, 3);
   await expect(page.getByTestId("preview-photo")).toBeVisible();
+  await openTool(page, "濾鏡");
   await page.getByTestId("color-picker").getByLabel("濾鏡", { exact: true }).selectOption("cool");
   await expect(page.getByRole("button", { name: "復原：濾鏡：冷色" })).toBeVisible();
   const cool = gradeWith(filterPatch(preset("cool")));
@@ -165,6 +167,7 @@ test("濾鏡：不能用顯示晶片時改用 CPU 計算，顏色一樣，輸出
   await page.getByTestId("video-input").setInputFiles([tan, plain]);
   await expect(clipButtons(page)).toHaveCount(2);
   await clipButtons(page).nth(0).click();
+  await openTool(page, "濾鏡");
   await page.getByTestId("color-picker").getByLabel("濾鏡", { exact: true }).selectOption("mono");
   await expect(page.getByRole("button", { name: "復原：濾鏡：黑白" })).toBeVisible();
   const mono = gradeWith(filterPatch(preset("mono")));

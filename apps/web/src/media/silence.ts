@@ -1,6 +1,6 @@
 import { asObjects, isObject, type ClipView, type JsonObject, type ProjectView, type TransitionView } from "@cut/project-adapter";
 import type { CreativePatch, EditCommand, KeepRange } from "@cut/editor-core";
-import { mainVideoTrack } from "./plan";
+import { isSilentTiming, mainVideoTrack } from "./plan";
 
 /**
  * 自動剪掉沒講話的空白：規則部分（Node 可測）。量聲音的部分在 silenceLevels.ts（要瀏覽器的解碼器）。
@@ -113,12 +113,13 @@ export function keepRangesOf(peaks: ArrayLike<number>, fps: number, settings: Si
   return runsOf(keep, 1).map(([from, to]) => ({ start: from / fps, end: to >= count ? duration : Math.min(duration, to / fps) }));
 }
 
-export type SkipReason = "no-audio" | "muted" | "blocked" | "transitions" | "overlap" | "missing" | "undecodable" | "silent";
+export type SkipReason = "no-audio" | "muted" | "timed" | "blocked" | "transitions" | "overlap" | "missing" | "undecodable" | "silent";
 
 /** 沒剪的片段要讓使用者知道為什麼，不是默默略過。 */
 export const SKIP_TEXT: Record<SkipReason, string> = {
   "no-audio": "沒有聲音（照片，或影片本身沒錄到聲音）",
   muted: "設成靜音或音量 0",
+  timed: "倒轉、定格或變速後靜音（沒有聲音可以判斷）",
   blocked: "在電腦上加了動畫等效果或軌道鎖定，手機不能剪",
   transitions: "轉場資料不完整，剪了沒辦法把轉場放回去（請在電腦上檢查轉場）",
   overlap: "同一段時間還有背景音樂或其他片段（剪了會對不上）",
@@ -146,6 +147,7 @@ export function silenceTargets(view: ProjectView): SilenceTarget[] {
       let skip: SkipReason | null = null;
       if (!asset || asset.kind !== "video" || asset.isComposition) skip = "no-audio";
       else if (track.muted || clip.volume <= 0) skip = "muted";
+      else if (isSilentTiming(clip.timing)) skip = "timed";
       else if (!clip.analysis.canRetime) skip = "blocked";
       else if (![clip.transitionIn, clip.transitionOut].every(restorable)) skip = "transitions";
       // 和 smart_cut_clip 同一條規則：任何軌道上有東西和它重疊（例如背景音樂）就不剪。
@@ -250,7 +252,7 @@ export function planSilenceCuts(targets: readonly SilenceTarget[], levels: Silen
     cuts.push({ clipId: clip.id, keepRanges, removed, removedRanges });
     commands.push(...cutCommands(clip, keepRanges, newId));
   }
-  const order: SkipReason[] = ["silent", "overlap", "transitions", "blocked", "muted", "no-audio", "missing", "undecodable"];
+  const order: SkipReason[] = ["silent", "overlap", "transitions", "blocked", "muted", "timed", "no-audio", "missing", "undecodable"];
   return {
     cuts,
     removed: cuts.reduce((sum, cut) => sum + cut.removed, 0),

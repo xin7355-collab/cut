@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, openTool } from "./helpers";
 import { downloadVideo, exportVideo, makeTalkVideo, probe, test, tone } from "./media";
 
 /** 0～1 秒安靜、1～3 秒有聲音（440Hz）、3～4.5 秒安靜、4.5～6 秒有聲音：像「講一句、停一下、再講一句」。 */
@@ -88,6 +88,7 @@ test("自動剪掉空白：有轉場的片段照樣剪，轉場留在頭尾、�
   await expect(clipButtons(page)).toHaveCount(3);
   const picker = page.getByTestId("transition-picker");
   await clipButtons(page).nth(0).click();
+  await openTool(page, "轉場");
   await picker.getByLabel("轉場樣式").selectOption("luma_fade");
   await clipButtons(page).nth(1).click();
   await picker.getByLabel("轉場樣式").selectOption("prism_flash_cut");

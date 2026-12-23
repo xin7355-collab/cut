@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { JsonObject, ProjectView } from "@cut/project-adapter";
+import { isFrozen, timelineOffsetAt, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { activeCaptions, captionDrawStyle, drawCaptionLayout, layoutCaptions } from "../media/captions";
 import { gradeKey } from "../media/color";
 import { FrameGrader } from "../media/colorGl";
 import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
 import { blockedNote, guardPlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
 import { musicSegments, segmentIndexAt, sourceTimeAt, visualSegments, type Segment, type VisualSegment } from "../media/plan";
-import { PreviewMusic } from "../media/previewMusic";
+import { PreviewMusic, setPlaybackSpeed } from "../media/previewMusic";
+import { CPU_PREVIEW_INTERVAL_MS, CPU_PREVIEW_PIXELS, PREVIEW_PIXELS, PreviewStage, previewPixels } from "../media/previewStage";
 import { cssPlacementOf } from "../media/placement";
+import { needsStage } from "../media/stage";
 import { containRect, frameEffectAt, NO_EFFECT } from "../media/transitions";
 import { useCaptionFonts } from "../media/useCaptionFonts";
 import { toast } from "../lib/toast";
@@ -25,17 +27,18 @@ interface PreviewProps {
 const REPORT_INTERVAL_MS = 66;
 /** 使用者在播放中自己拖了時間軸（差距超過這個秒數）就停下來，讓他看停住的畫面。 */
 const SCRUB_THRESHOLD = 0.3;
-/** 濾鏡預覽最多算多少像素：預覽畫面不大，720p 已經比 iPhone 上的預覽框還細。 */
-const GRADE_PIXELS = 1280 * 720;
-/** 不能用顯示晶片、改用 CPU 時：解析度降低、播放中最多每 0.1 秒畫一次，不讓播放卡住。 */
-const CPU_GRADE_PIXELS = 640 * 400;
-const CPU_GRADE_INTERVAL_MS = 100;
 
 /**
  * video：<video> 在播一段影片，時間跟著影片走。
  * timer：照片、空隙、還沒連結的片段——畫面不會動，用時鐘讓時間自己走；index 是正在顯示的那一段（空隙是 -1）。
+ * 倒轉和定格也用時鐘：<video> 不會倒著播，倒轉是一格一格往回跳（預覽會一頓一頓的，輸出是順的）。
  */
 type Mode = { kind: "video"; index: number } | { kind: "timer"; index: number; wallStart: number; timeStart: number };
+
+/** <video> 沒辦法自己播的影片片段：倒轉、定格。 */
+function isStepped(segment: Segment): boolean {
+  return Boolean(segment.timing && (segment.timing.reverse || isFrozen(segment.timing)));
+}
 
 /**
  * 預覽：停住時顯示播放頭那一格，播放時一段接一段播。用同一個 <video> 換來源，
@@ -49,6 +52,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   const serverVersion = useMediaServerVersion();
   const segments = useMemo(() => visualSegments(view), [view]);
   const music = useMemo(() => musicSegments(view), [view]);
+  const staged = useMemo(() => needsStage(segments), [segments]);
   const style = useMemo(() => captionDrawStyle(doc), [doc]);
   const fontEpoch = useCaptionFonts(style, view.captions);
   const wrapper = useRef<HTMLDivElement>(null);
@@ -63,6 +67,9 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
   /** 套了濾鏡的畫面（蓋在影片或照片上面）。 */
   const graded = useRef<HTMLCanvasElement>(null);
   const grader = useRef<FrameGrader | null>(null);
+  /** 整個畫面用畫布畫（有滑動、溶解這類轉場時）。 */
+  const stageCanvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<PreviewStage | null>(null);
   /** 最後畫的是哪個來源、哪個時間點、哪組濾鏡：沒變就不重畫。 */
   const gradeState = useRef({ stamp: "", source: "", lastCpu: 0 });
   const [box, setBox] = useState({ width: 0, height: 0 });
@@ -146,17 +153,9 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     }
     const engine = (grader.current ??= new FrameGrader());
     const playingNow = state.current.mode !== null;
-    if (engine.cpu && playingNow && !force && performance.now() - memo.lastCpu < CPU_GRADE_INTERVAL_MS) return;
+    if (engine.cpu && playingNow && !force && performance.now() - memo.lastCpu < CPU_PREVIEW_INTERVAL_MS) return;
     const rect = containRect(width, height, size);
-    const ratio = Math.min(3, window.devicePixelRatio || 1);
-    let pixelsWide = Math.max(1, Math.round(rect.width * ratio));
-    let pixelsHigh = Math.max(1, Math.round(rect.height * ratio));
-    const limit = engine.cpu ? CPU_GRADE_PIXELS : GRADE_PIXELS;
-    if (pixelsWide * pixelsHigh > limit) {
-      const scale = Math.sqrt(limit / (pixelsWide * pixelsHigh));
-      pixelsWide = Math.max(1, Math.round(pixelsWide * scale));
-      pixelsHigh = Math.max(1, Math.round(pixelsHigh * scale));
-    }
+    const { width: pixelsWide, height: pixelsHigh } = previewPixels(rect, engine.cpu ? CPU_PREVIEW_PIXELS : PREVIEW_PIXELS);
     const stamp = [sourceKey, isVideo ? source.currentTime : 0, gradeKey(segment.grade), pixelsWide, pixelsHigh, rect.x, rect.y].join("|");
     if (!force && stamp === memo.stamp) return;
     try {
@@ -185,8 +184,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
    * 套上播放頭那一格的位置（縮放、旋轉、位移、不透明度）與轉場效果（和輸出同一套公式：placement.ts、transitions.ts）。
    * 播放中每一格都直接改樣式，不經過 React 重畫：轉場只有零點幾秒，跟著 66 毫秒一次的播放頭更新會一頓一頓的。
    */
-  const paint = useCallback((time: number) => {
-    paintGrade(time);
+  const paint = useCallback((time: number, force = false) => {
     const target = layer.current;
     const glow = flash.current;
     if (!target || !glow) return;
@@ -195,10 +193,26 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     const segment: VisualSegment | null = index >= 0 ? list[index]! : null;
     const effect = segment ? frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start) : NO_EFFECT;
     const placed = cssPlacementOf(effect, segment?.transform, project);
-    target.style.opacity = placed.opacity === 1 ? "" : String(placed.opacity);
-    target.style.transform = placed.transform;
     target.dataset.alpha = placed.opacity.toFixed(3);
     target.dataset.flash = effect.flash.toFixed(3);
+    if (stage.current) {
+      // 位置、濾鏡、轉場都在畫布上畫好了：外面這層不能再套一次。
+      const linked = segment ? latest.current.media.get(segment.assetId) : undefined;
+      stage.current.paint({
+        segments: list,
+        media: latest.current.media,
+        time,
+        box: size,
+        project,
+        element: segment?.kind === "image" ? photo.current : video.current,
+        expected: Boolean(linked && mediaUrl(linked)),
+        playing: state.current.mode !== null,
+      });
+      return;
+    }
+    paintGrade(time, force);
+    target.style.opacity = placed.opacity === 1 ? "" : String(placed.opacity);
+    target.style.transform = placed.transform;
     if (effect.flash <= 0) {
       glow.style.display = "none";
       return;
@@ -210,6 +224,28 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     const rect = containRect(width, height, size);
     Object.assign(glow.style, { display: "block", left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`, opacity: String(effect.flash) });
   }, [paintGrade]);
+
+  // 換成用畫布畫（或換回來）：畫布蓋在影片上面，影片變透明但繼續播。
+  useEffect(() => {
+    const canvas = stageCanvas.current;
+    const target = layer.current;
+    if (!staged || !canvas || !target) return;
+    const player = new PreviewStage(canvas, () => (grader.current ??= new FrameGrader()), () => {
+      if (state.current.mode === null) paint(latest.current.playhead, true);
+    });
+    stage.current = player;
+    target.style.opacity = "";
+    target.style.transform = "";
+    if (graded.current) graded.current.style.display = "none";
+    if (flash.current) flash.current.style.display = "none";
+    gradeState.current.stamp = "";
+    paint(latest.current.playhead, true);
+    return () => {
+      stage.current = null;
+      player.dispose();
+      paint(latest.current.playhead, true);
+    };
+  }, [staged, paint]);
 
   /** 把 <video> 換成某個片段、跳到對應位置。回傳 null 代表這段沒有可播的檔案（沒連結，或太大先不預覽）。 */
   const load = useCallback((segment: Segment, time: number): LinkedMedia | null => {
@@ -228,7 +264,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       element.setAttribute("src", url);
       element.load();
     }
-    seek(element, linked.info.startTime + sourceTimeAt(segment, time));
+    seek(element, linked.info.startTime + sourceTimeAt(segment, time, 1 / latest.current.view.fps));
     return linked;
   }, [seek]);
 
@@ -262,9 +298,15 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
     const segment = index >= 0 ? list[index]! : null;
     const element = video.current;
     if (segment?.kind === "video" && element && load(segment, time)) {
-      state.current.mode = { kind: "video", index };
       setShowVideo(true);
       setStill(null);
+      if (isStepped(segment)) {
+        element.pause();
+        state.current.mode = { kind: "timer", index, wallStart: performance.now(), timeStart: time };
+        return true;
+      }
+      state.current.mode = { kind: "video", index };
+      setPlaybackSpeed(element, segment, time);
       element.play().catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
         toast("iPhone 沒讓影片播放：請再按一次播放。若開著靜音模式，影片會沒有聲音。", "info");
@@ -297,7 +339,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
         state.current.frame = requestAnimationFrame(tick);
         return;
       }
-      time = segment.start + (element.currentTime - linked.info.startTime - segment.sourceStart);
+      time = segment.start + timelineOffsetAt(segment.timing ?? null, segment.end - segment.start, element.currentTime - linked.info.startTime - segment.sourceStart);
+      setPlaybackSpeed(element, segment, time);
       if (time >= segment.end - 1 / (2 * project.fps) || element.ended) {
         time = segment.end;
         if (!enter(time)) {
@@ -319,6 +362,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       if (index !== mode.index) {
         if (index >= 0) time = list[index]!.start;
         enter(time);
+      } else if (index >= 0 && isStepped(list[index]!)) {
+        load(list[index]!, time);
       }
     }
     const clamped = Math.max(0, Math.min(project.duration, time));
@@ -402,9 +447,9 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       const target = state.current.pendingSeek;
       if (target !== null) seek(element, target);
     };
-    // 停住時影片畫面讀好了（跳轉完成）：重畫濾鏡。播放中每一格本來就會畫。
+    // 停住時影片畫面讀好了（跳轉完成）：重畫濾鏡、畫布。播放中每一格本來就會畫。
     const regrade = () => {
-      if (state.current.mode === null) paintGrade(latest.current.playhead, true);
+      if (state.current.mode === null) paint(latest.current.playhead, true);
     };
     element.addEventListener("loadedmetadata", flush);
     element.addEventListener("seeked", flush);
@@ -416,7 +461,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
       element.removeEventListener("seeked", regrade);
       element.removeEventListener("loadeddata", regrade);
     };
-  }, [seek, paintGrade]);
+  }, [seek, paint]);
 
   // 字幕畫在影片上面的畫布：和輸出用同一套排版，所以這裡看到的位置、大小、換行就是輸出的樣子。
   // fontEpoch 在字型下載完成時改變：畫布不會自己換字型，要重畫一次才會從備援字型換成選的字型。
@@ -448,7 +493,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
         <div ref={layer} className="absolute inset-0 [isolation:isolate]" data-testid="preview-layer">
           <video
             ref={video}
-            className={`absolute inset-0 h-full w-full object-contain ${showVideo ? "" : "invisible"}`}
+            className={`absolute inset-0 h-full w-full object-contain ${showVideo ? "" : "invisible"} ${staged ? "opacity-0" : ""}`}
             playsInline
             preload="auto"
             disablePictureInPicture
@@ -459,10 +504,10 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
               ref={photo}
               src={still}
               alt=""
-              className="absolute inset-0 h-full w-full object-contain"
+              className={`absolute inset-0 h-full w-full object-contain ${staged ? "opacity-0" : ""}`}
               data-testid="preview-photo"
               onLoad={() => {
-                if (state.current.mode === null) paintGrade(latest.current.playhead, true);
+                if (state.current.mode === null) paint(latest.current.playhead, true);
               }}
             />
           ) : null}
@@ -470,6 +515,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead }: 
           <canvas ref={graded} className="pointer-events-none absolute hidden" aria-hidden="true" data-testid="preview-graded" />
           {/* 閃白：plus-lighter 是把顏色加上去（和輸出一樣，不是蓋一層白）；Safari 9.1、Chrome 100 起支援（MDN 相容性資料）。 */}
           <div ref={flash} className="pointer-events-none absolute hidden bg-white [mix-blend-mode:plus-lighter]" aria-hidden="true" />
+          {/* 滑動、溶解、模糊這類轉場：整個畫面用畫布畫（PreviewStage），蓋在影片上面。 */}
+          {staged ? <canvas ref={stageCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-stage" /> : null}
         </div>
         <canvas ref={overlay} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-captions" />
         {!anyLinked ? (

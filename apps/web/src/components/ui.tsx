@@ -46,6 +46,37 @@ export function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+/**
+ * 一排分頁鈕，一次只看一組工具：全部攤開的話，手機上要一直往下滑才找得到要的那個。
+ * 放不下時左右滑（不換行），選到的那顆自動捲到看得見的地方。
+ */
+export function ToolTabs<T extends string>({ label, tools, value, onChange }: { label: string; tools: readonly { id: T; label: string }[]; value: T; onChange: (id: T) => void }) {
+  const active = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // 只左右捲：用 scrollIntoView 會連整個頁面一起上下動。
+    const button = active.current;
+    const row = button?.parentElement;
+    if (button && row) row.scrollLeft = button.offsetLeft - (row.clientWidth - button.offsetWidth) / 2;
+  }, [value]);
+  return (
+    <div role="tablist" aria-label={label} className="no-scrollbar relative flex gap-1 overflow-x-auto rounded-xl bg-slate-800/60 p-1">
+      {tools.map((tool) => (
+        <button
+          key={tool.id}
+          ref={tool.id === value ? active : undefined}
+          type="button"
+          role="tab"
+          aria-selected={tool.id === value}
+          onClick={() => onChange(tool.id)}
+          className={`min-h-11 flex-1 whitespace-nowrap rounded-lg px-3 text-sm font-medium transition-colors ${tool.id === value ? "bg-slate-600 text-white" : "text-slate-300 active:bg-slate-700"}`}
+        >
+          {tool.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** 片段面板在深色卡片上：選單用和按鈕一樣的底色，才看得出是可以點的框。 */
 export const panelSelectClass = "min-h-11 w-full rounded-xl bg-slate-800 px-3 text-[15px] text-slate-100 disabled:opacity-50";
 

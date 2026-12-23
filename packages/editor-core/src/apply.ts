@@ -1,14 +1,16 @@
 import {
-  alignTime, analyzeClip, asObjects, captionIsReferenced, editabilityOf, EDITKIN_DEFAULT_LAYER, isFiniteNumber, isKnownKey, isObject, newErrors,
-  validateEditable, type ClipAnalysis, type Issue, type JsonObject, type JsonValue,
+  alignTime, asObjects, captionIsReferenced, editabilityOf, EDITKIN_DEFAULT_LAYER, isFiniteNumber, isObject, newErrors, validateEditable,
+  type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import {
   COLOR_KEYS, EditError, TRANSFORM_KEYS, type AssetInput, type CaptionInput, type CaptionPatch, type CaptionStylePatch, type ClipInput, type ColorKey,
   type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
 } from "./commands";
-
-/** Editkin 0.15 的時間容差（fastCommands.ts／timelineCommands.ts 的 EPSILON）。 */
-const EPSILON = 1e-6;
+import { freezeFrame, setClipSpeed, setStillDuration, sliceFields } from "./retime";
+import {
+  clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
+  sortByStart, sortCaptions, startOf, withoutKeys,
+} from "./support";
 
 export interface ApplyOptions {
   /** 測試或對照用：指定新片段／字幕 id 的產生方式。 */
@@ -97,6 +99,10 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   update_clip_transform: "none",
   // Editkin 沒有快速路徑：走完整路徑整理轉場（軌道沒有被換掉，實際上不會改到轉場）。
   set_project_resolution: "full",
+  // 掌鏡自己的指令：長度會變，轉場可能比片段長，要完整整理。
+  set_clip_speed: "full",
+  freeze_frame: "full",
+  set_still_duration: "full",
   add_caption: "none",
   update_caption: "none",
   delete_caption: "none",
@@ -145,6 +151,15 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
       return { doc: updateClipTransform(doc, command.clipId, command.patch), command };
     case "set_project_resolution":
       return { doc: setProjectResolution(doc, command.width, command.height), command };
+    case "set_clip_speed":
+      return { doc: setClipSpeed(doc, command.clipId, command.speed), command };
+    case "freeze_frame": {
+      const freezeId = command.freezeId ?? idFactory("clip");
+      const rightId = command.rightId ?? idFactory("clip");
+      return { doc: freezeFrame(doc, command.clipId, command.at, command.seconds, freezeId, rightId), command: { ...command, freezeId, rightId } };
+    }
+    case "set_still_duration":
+      return { doc: setStillDuration(doc, command.clipId, command.seconds), command };
     case "add_caption": {
       const caption = { ...command.caption, id: command.caption.id ?? idFactory("caption") };
       return { doc: addCaption(doc, caption), command: { type: "add_caption", caption } };
@@ -158,36 +173,7 @@ function applyRaw(doc: JsonObject, command: Exclude<EditCommand, { type: "batch"
   }
 }
 
-// ───────────── 共用 ─────────────
-
-/** 移除值為 undefined 的鍵：JSON.stringify 本來就會略過，這裡讓記憶體裡的文件也維持合法 JSON。 */
-function clean(value: Record<string, JsonValue | undefined>): JsonObject {
-  const result: JsonObject = {};
-  for (const [key, item] of Object.entries(value)) if (item !== undefined) result[key] = item;
-  return result;
-}
-
-function fpsOf(doc: JsonObject): number {
-  if (!isFiniteNumber(doc.fps) || doc.fps <= 0) throw new EditError("專案 fps 不合法，無法剪輯", "BAD_DATA");
-  return doc.fps;
-}
-
-function startOf(clip: JsonObject): number {
-  return isFiniteNumber(clip.timelineStart) ? clip.timelineStart : 0;
-}
-
-function endOf(clip: JsonObject): number {
-  return startOf(clip) + (isFiniteNumber(clip.duration) ? clip.duration : 0);
-}
-
-function sortByStart(clips: readonly JsonObject[]): JsonObject[] {
-  return [...clips].sort((a, b) => startOf(a) - startOf(b));
-}
-
-function num(value: JsonValue | undefined): number {
-  if (!isFiniteNumber(value)) throw new EditError("片段時間資料不完整，請在電腦上用 Editkin 檢查", "BAD_DATA");
-  return value;
-}
+// ───────────── 轉場整理 ─────────────
 
 /** 只整理「這次真的被換掉的軌道」：結構共享讓我們用物件參照就能判斷，沒動到的軌道一個位元組都不改。 */
 function settleTransitions(before: JsonObject, after: JsonObject, mode: SettleMode): JsonObject {
@@ -204,12 +190,6 @@ function settleTransitions(before: JsonObject, after: JsonObject, mode: SettleMo
     return { ...track, clips: settled };
   });
   return changed ? { ...after, tracks } : after;
-}
-
-function withoutKeys(object: JsonObject, keys: readonly string[]): JsonObject {
-  const result: JsonObject = {};
-  for (const [key, value] of Object.entries(object)) if (!keys.includes(key)) result[key] = value;
-  return result;
 }
 
 /** Editkin 0.15 normalizeCreativeTransitions（commands.ts）。 */
@@ -257,67 +237,26 @@ function clearBrokenTransitions(clips: JsonObject[]): JsonObject[] {
 
 // ───────────── 片段 ─────────────
 
-interface Located {
-  trackIndex: number;
-  clipIndex: number;
-  track: JsonObject;
-  clip: JsonObject;
-  fps: number;
-  analysis: ClipAnalysis;
-}
-
-function locate(doc: JsonObject, clipId: string): Located {
-  const editable = editabilityOf(doc);
-  if (!editable.timeline) throw new EditError(editable.reasons[0] ?? "這份專案的時間軸只能檢視", "READ_ONLY");
-  const tracks = asObjects(doc.tracks);
-  for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
-    const track = tracks[trackIndex]!;
-    const clips = asObjects(track.clips);
-    const clipIndex = clips.findIndex((clip) => clip.id === clipId);
-    if (clipIndex >= 0) {
-      return { trackIndex, clipIndex, track, clip: clips[clipIndex]!, fps: fpsOf(doc), analysis: analyzeClip(doc, trackIndex, clipIndex) };
-    }
-  }
-  throw new EditError(`找不到片段：${clipId}`, "NOT_FOUND");
-}
-
-function requireAllowed(analysis: ClipAnalysis, allowed: boolean): void {
-  if (!allowed) throw new EditError(analysis.blockers[0]?.message ?? "這個片段不能在手機上這樣改", "BLOCKED", analysis.blockers[0]?.code);
-}
-
-function replaceTrackClips(doc: JsonObject, trackIndex: number, clips: JsonObject[]): JsonObject {
-  const tracks = [...(doc.tracks as JsonValue[])];
-  tracks[trackIndex] = { ...(tracks[trackIndex] as JsonObject), clips };
-  return { ...doc, tracks };
-}
-
-function clipIdExists(doc: JsonObject, id: string): boolean {
-  return asObjects(doc.tracks).some((track) => asObjects(track.clips).some((clip) => clip.id === id));
-}
-
 function splitClip(doc: JsonObject, clipId: string, at: number, newClipId: string): JsonObject {
   const { trackIndex, clipIndex, track, clip, fps, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canRetime);
   if (!newClipId.trim()) throw new EditError("新片段 id 不可空白");
   const timelineStart = num(clip.timelineStart);
   const duration = num(clip.duration);
-  const sourceStart = num(clip.sourceStart);
   const splitAt = alignTime(at, fps);
   if (splitAt <= timelineStart || splitAt >= timelineStart + duration) {
     throw new EditError("分割位置必須在片段內部（把播放頭移到片段中間再分割）", "OUT_OF_RANGE");
   }
   if (clipIdExists(doc, newClipId)) throw new EditError(`新片段 id 已存在：${newClipId}`);
   const leftDuration = alignTime(splitAt - timelineStart, fps);
-  const rightDuration = alignTime(duration - leftDuration, fps);
   const creative = isObject(clip.creative) ? clip.creative : undefined;
-  const left = clean({ ...clip, duration: leftDuration, creative: creative ? withoutKeys(creative, ["transitionOut"]) : undefined });
+  const left = clean({ ...clip, ...sliceFields(clip, 0, leftDuration, fps), creative: creative ? withoutKeys(creative, ["transitionOut"]) : undefined });
   // canRetime 已保證沒有關鍵影格、遮罩、表達式：切點的畫面狀態就是片段本身的 transform／color（Editkin animatedClipState 同結果）。
   const right = clean({
     ...left,
     id: newClipId,
     timelineStart: splitAt,
-    sourceStart: alignTime(sourceStart + leftDuration, fps),
-    duration: rightDuration,
+    ...sliceFields(clip, leftDuration, duration, fps),
     transform: isObject(clip.transform) ? { ...clip.transform } : clip.transform,
     color: isObject(clip.color) ? { ...clip.color } : clip.color,
     creative: creative ? clean({
@@ -364,17 +303,6 @@ function deleteClip(doc: JsonObject, clipId: string, ripple: boolean): JsonObjec
   return next;
 }
 
-function mapIfChanged(items: JsonObject[], transform: (item: JsonObject) => JsonObject): JsonObject[] {
-  let output = items;
-  items.forEach((item, index) => {
-    const mapped = transform(item);
-    if (mapped === item) return;
-    if (output === items) output = [...items];
-    output[index] = mapped;
-  });
-  return output;
-}
-
 function detachLayerReferences(clip: JsonObject, removedId: string): JsonObject {
   if (!isObject(clip.layer)) return clip;
   const layer = clip.layer;
@@ -402,15 +330,6 @@ function rippleProjectLevel(doc: JsonObject, rippleStart: number, shift: (value:
     if (markers !== original) next.director = { ...doc.director, markers };
   }
   return next;
-}
-
-/**
- * 最上層有不認識的陣列或物件（新版 Editkin 的新功能，例如 0.31 起的第二字幕軌），
- * 裡面可能有我們不會一起位移的時間點；波紋刪除主軌會讓它們錯位，所以擋下。
- * 不看 schemaVersion：新版不一定會升版號。
- */
-function hasUnknownTimedContainers(doc: JsonObject): boolean {
-  return Object.entries(doc).some(([key, value]) => !isKnownKey("project", key) && (Array.isArray(value) || isObject(value)));
 }
 
 function moveClip(doc: JsonObject, clipId: string, timelineStart: number): JsonObject {
@@ -441,8 +360,7 @@ function trimClip(doc: JsonObject, clipId: string, rawSeconds: number, edge: "st
   }
   const updated = clean({
     ...clip,
-    sourceStart: edge === "start" ? alignTime(num(clip.sourceStart) + seconds, fps) : clip.sourceStart,
-    duration: nextDuration,
+    ...(edge === "start" ? sliceFields(clip, seconds, duration, fps) : sliceFields(clip, 0, nextDuration, fps)),
     creative,
     // 沒有關鍵影格（canRetime 已保證）：新起點的畫面狀態就是片段本身（Editkin 也會寫回一份 transform／color 副本）。
     transform: edge === "start" && isObject(clip.transform) ? { ...clip.transform } : clip.transform,
@@ -499,22 +417,20 @@ function smartCutClip(doc: JsonObject, clipId: string, keepRanges: readonly Keep
     }
   }
 
-  const sourceStart = num(clip.sourceStart);
   let cursor = clipStart;
   const segments = ranges.map((range, index) => {
-    const segmentDuration = alignTime(range.end - range.start, fps);
+    const time = sliceFields(clip, range.start, Math.min(range.end, duration), fps);
     // canRetime 已保證沒有關鍵影格、遮罩、表達式：每一段的畫面狀態就是片段本身的 transform／color（Editkin animatedClipState 同結果）。
     const segment = clean({
       ...clip,
       id: segmentIds[index]!,
       timelineStart: cursor,
-      sourceStart: alignTime(sourceStart + range.start, fps),
-      duration: segmentDuration,
+      ...time,
       transform: isObject(clip.transform) ? { ...clip.transform } : clip.transform,
       color: isObject(clip.color) ? { ...clip.color } : clip.color,
       keyframes: Array.isArray(clip.keyframes) ? [] : clip.keyframes,
     });
-    cursor = alignTime(cursor + segmentDuration, fps);
+    cursor = alignTime(cursor + time.duration, fps);
     return segment;
   });
   const removed = alignTime(duration - (cursor - clipStart), fps);
@@ -549,11 +465,6 @@ function smartCutClip(doc: JsonObject, clipId: string, keepRanges: readonly Keep
 // ───────────── 素材與新片段 ─────────────
 
 const ASSET_KINDS: ReadonlySet<string> = new Set(["video", "audio", "image"]);
-
-function requireTimeline(doc: JsonObject): void {
-  const editable = editabilityOf(doc);
-  if (!editable.timeline) throw new EditError(editable.reasons[0] ?? "這份專案的時間軸只能檢視", "READ_ONLY");
-}
 
 /** Editkin 0.15 import_asset：素材 id 不可重複，名稱、檔名不可空白，長度大於 0（projectValidation.ts validateMediaAsset）。 */
 function importAsset(doc: JsonObject, input: AssetInput): JsonObject {
@@ -874,11 +785,6 @@ function editableCaptions(doc: JsonObject): JsonObject[] {
   const editable = editabilityOf(doc);
   if (!editable.captions) throw new EditError(editable.reasons.find((reason) => reason.includes("字幕")) ?? "這份專案的字幕只能檢視", "READ_ONLY");
   return asObjects(doc.captions);
-}
-
-function sortCaptions(captions: readonly JsonObject[]): JsonObject[] {
-  const startOfCaption = (caption: JsonObject) => (isFiniteNumber(caption.start) ? caption.start : 0);
-  return [...captions].sort((a, b) => startOfCaption(a) - startOfCaption(b));
 }
 
 function checkCaptionText(text: string): void {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  cssPlacementOf, fillScale, fitMatches, fitModeOf, fitScale, framingPatch, isNeutralTransform, normalizeDegrees, overallFitMode, placementOf, reframe,
+  coverScale, cssPlacementOf, fillScale, fitMatches, fitModeOf, fitScale, framingPatch, isNeutralTransform, normalizeDegrees, overallFitMode, placementOf, reframe,
   type FramedClip, type Placement,
 } from "./placement";
 import { NO_EFFECT } from "./transitions";
@@ -43,7 +43,7 @@ describe("placementOf：照 Editkin 的順序（等比例放進畫布 → 以中
     const moved = placementOf(NO_EFFECT, { ...neutral, x: 100, y: -200, opacity: 0.5 }, half, PORTRAIT)!;
     close(apply(moved, 270, 480), [320, 380]);
     expect(moved.alpha).toBe(0.5);
-    const effect = { alpha: 0.5, scale: 1.08, offsetX: 0.25, flash: 0 };
+    const effect = { ...NO_EFFECT, alpha: 0.5, scale: 1.08, offsetX: 0.25 };
     const both = placementOf(effect, { ...neutral, scale: 2, opacity: 0.5 }, half, PORTRAIT)!;
     // 中心點只受位移影響：轉場往右 1/4 畫面寬；離中心 10 像素的點被放大 2 × 1.08 倍。
     close(apply(both, 270, 480), [270 + 135, 480]);
@@ -53,8 +53,45 @@ describe("placementOf：照 Editkin 的順序（等比例放進畫布 → 以中
 
   it("預覽的 CSS 用同一套公式：位移換成百分比、先縮放再旋轉再位移", () => {
     expect(cssPlacementOf(NO_EFFECT, neutral, PORTRAIT)).toEqual({ transform: "", opacity: 1 });
-    expect(cssPlacementOf({ alpha: 0.5, scale: 1.08, offsetX: -0.5, flash: 0 }, { x: 108, y: -192, scale: 2, rotation: 90, opacity: 0.8 }, PORTRAIT))
+    expect(cssPlacementOf({ ...NO_EFFECT, alpha: 0.5, scale: 1.08, offsetX: -0.5 }, { x: 108, y: -192, scale: 2, rotation: 90, opacity: 0.8 }, PORTRAIT))
       .toEqual({ transform: "translate(-40%, -10%) rotate(90deg) scale(2.16)", opacity: 0.4 });
+  });
+});
+
+describe("轉場的旋轉（整個畫面一起轉）", () => {
+  it("放大到蓋滿：畫布四個角都在轉過的畫面裡；不轉就不放大", () => {
+    expect(coverScale(0, PORTRAIT)).toBe(1);
+    expect(coverScale(90, PORTRAIT)).toBeCloseTo(1920 / 1080, 9);
+    for (const box of [PORTRAIT, { width: 1920, height: 1080 }, { width: 1000, height: 1000 }]) {
+      for (const rotation of [5, 30, 45, -70, 90]) {
+        const placement = placementOf({ ...NO_EFFECT, rotation }, undefined, box, box)!;
+        const determinant = placement.a * placement.d - placement.b * placement.c;
+        // 把畫布的角用反矩陣轉回畫面座標，要落在畫面範圍裡。
+        for (const [x, y] of [[0, 0], [box.width, 0], [0, box.height], [box.width, box.height]] as const) {
+          const dx = x - placement.e;
+          const dy = y - placement.f;
+          const u = (placement.d * dx - placement.c * dy) / determinant;
+          const v = (placement.a * dy - placement.b * dx) / determinant;
+          expect(u).toBeGreaterThanOrEqual(-1e-6);
+          expect(u).toBeLessThanOrEqual(box.width + 1e-6);
+          expect(v).toBeGreaterThanOrEqual(-1e-6);
+          expect(v).toBeLessThanOrEqual(box.height + 1e-6);
+        }
+      }
+    }
+  });
+
+  it("片段自己的位移跟著一起轉：原本往右偏的，轉 90 度後往下偏；預覽的 CSS 是同一套", () => {
+    const effect = { ...NO_EFFECT, rotation: 90 };
+    const cover = 1920 / 1080;
+    const placement = placementOf(effect, { ...neutral, x: 100 }, PORTRAIT, PORTRAIT)!;
+    close(apply(placement, 540, 960), [540, 960 + 100 * cover]);
+    const css = cssPlacementOf(effect, { ...neutral, x: 100, rotation: 10 }, PORTRAIT).transform;
+    const [, x, y, rotate, scale] = /^translate\((.+)%, (.+)%\) rotate\((.+)deg\) scale\((.+)\)$/.exec(css)!.map(Number);
+    expect(x).toBeCloseTo(0, 9);
+    expect(y).toBeCloseTo(((100 * cover) / 1920) * 100, 9);
+    expect(rotate).toBe(100);
+    expect(scale).toBeCloseTo(cover, 9);
   });
 });
 

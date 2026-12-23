@@ -3,7 +3,7 @@ import { useSessionController } from "./state/useSession";
 import { needsExport } from "./state/session";
 import { dismissToast, toast, useToast } from "./lib/toast";
 import { ProjectTab } from "./components/ProjectTab";
-import { TimelineTab } from "./components/TimelineTab";
+import { TimelineTab, type ClipTool } from "./components/TimelineTab";
 import { CaptionsTab } from "./components/CaptionsTab";
 import { ExportTab } from "./components/ExportTab";
 import { Button, Icon } from "./components/ui";
@@ -33,19 +33,24 @@ function Editor() {
   const [playhead, setPlayhead] = useState(0);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
+  /** 片段面板停在哪個工具：換選別的片段、切到別的分頁再回來都留著，一段一段設轉場時不用每次重選。 */
+  const [clipTool, setClipTool] = useState<ClipTool>("cut");
   const sessionKey = session?.key;
 
-  useEffect(() => {
+  // 用 layout effect：畫面出現之前就清好。用一般的 effect 會晚一步，手機忙的時候剛點的片段會被洗掉（E2E 在很忙的機器上遇過）。
+  useLayoutEffect(() => {
     setPlayhead(0);
     setSelectedClipId(null);
     setSelectedCaptionId(null);
     if (!sessionKey) setTab("project");
-    // 打開專案就把存在手機裡的影片副本連結回來：重新整理或關掉 App 後不用重選。
-    else {
-      void restoreMediaCopies(sessionKey).catch((error: unknown) => {
-        toast(`讀不回存在手機裡的影片（${error instanceof Error ? error.message : String(error)}）：請重新選一次影片。`, "error");
-      });
-    }
+  }, [sessionKey]);
+
+  // 打開專案就把存在手機裡的影片副本連結回來：重新整理或關掉 App 後不用重選。
+  useEffect(() => {
+    if (!sessionKey) return;
+    void restoreMediaCopies(sessionKey).catch((error: unknown) => {
+      toast(`讀不回存在手機裡的影片（${error instanceof Error ? error.message : String(error)}）：請重新選一次影片。`, "error");
+    });
   }, [sessionKey]);
 
   // 收拾上次寫到一半（網頁被關掉）或已經沒有專案在用的影片副本。
@@ -101,6 +106,8 @@ function Editor() {
             setPlayhead={setPlayhead}
             selectedClipId={selectedClipId}
             setSelectedClipId={setSelectedClipId}
+            clipTool={clipTool}
+            setClipTool={setClipTool}
             openCaption={(id) => {
               setSelectedCaptionId(id);
               setTab("captions");

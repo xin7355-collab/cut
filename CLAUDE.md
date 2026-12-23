@@ -88,7 +88,11 @@
   - `apps/web/src/media/silence.ts`（判斷規則，Node 可測）＋`silenceLevels.ts`（量聲音）：自動剪掉空白，剪的動作是 `smart_cut_clip`（和 Editkin 對照過）。
   - `apps/web/src/media/addMedia.ts`（規則，Node 可測）＋`components/AddMedia.tsx`：建好後再加影片、照片、背景音樂（`import_asset`＋`add_clip`，接在最後面）。
     照片輸出走 `image.ts`（一段只畫一次、用完釋放）；預覽音樂走 `previewMusic.ts`（iOS 不能設 `volume`，音量經 Web Audio）。
-  - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測，預覽與輸出共用）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`，照 Editkin 0.15 的公式自己實作）。
+  - `apps/web/src/media/stage.ts`：畫一格（位置 → 濾鏡 → 轉場），輸出（`render.ts`＋`frames.ts`）和預覽（`previewStage.ts`）共用：新的畫面效果加在這裡，不要兩邊各寫一次。
+    平常預覽走 `<video>`＋CSS，`needsStage()` 說需要時才用畫布。
+  - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
+  - 變速、倒轉、定格：`packages/project-adapter/src/timing.ts`（時間對應只在這裡算）＋`editor-core/src/retime.ts`（指令）＋`media/speed.ts`＋`media/timeStretch.ts`（維持音高）＋`components/SpeedPicker.tsx`。
+  - 掌鏡自己的資料一律放 `cut` 欄位（格式在 `docs/editkin-compatibility/SCHEMA.md` §8）；Editkin 沒有的指令要加進 `OWN_COMMANDS`（對照測試會跳過）。
   - `apps/web/src/media/color.ts`（Editkin 調色公式＋3D 色彩表，Node 可測）＋`colorGl.ts`（WebGL2 查表、CPU 備援）＋`components/ColorPicker.tsx`：濾鏡（`set_clip_color`）。
     公式改了要和 `tests/fixtures/color-reference.json` 比（Editkin 0.15 濾鏡鏈交給真 ffmpeg 算的色票；加濾鏡後用 `npm run color:reference` 重產）。
   - `apps/web/src/media/placement.ts`（擺法公式：位置矩陣、預覽 CSS、填滿／完整顯示的倍數、換比例重算，Node 可測，預覽與輸出共用）＋`components/FramePicker.tsx`：

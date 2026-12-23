@@ -1,5 +1,6 @@
 export * from "./json";
 export * from "./time";
+export * from "./timing";
 export * from "./format";
 export * from "./known";
 export * from "./inventory";

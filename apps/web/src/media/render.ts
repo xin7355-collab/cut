@@ -1,21 +1,22 @@
 import {
   AudioSample, AudioSampleSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output,
-  Quality, StreamTarget, canEncodeVideo, getFirstEncodableAudioCodec, type AudioCodec, type VideoSample,
+  Quality, StreamTarget, canEncodeVideo, getFirstEncodableAudioCodec, type AudioCodec,
 } from "mediabunny";
-import type { ColorValues } from "@cut/editor-core";
+import { isFrozen } from "@cut/project-adapter";
 import { OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE } from "./audio";
 import { activeCaptions, drawCaptionLayout, layoutCaptions } from "./captions";
 import { gradeKey } from "./color";
 import { FrameGrader } from "./colorGl";
-import { openAsset, pcmSource, type OpenedAsset } from "./decode";
+import { openAsset, type OpenedAsset } from "./decode";
 import { prepareExportAudio, type ExportAudio, type SoundMode } from "./exportAudio";
 import { captionFontRequests, fontNotes, loadCaptionFonts, withoutFamilies } from "./fonts";
-import { ImageError, rasterizeImage, releaseCanvas } from "./image";
+import { forwardFrames, rasterizeFrame, rasterSource, reverseFrames, stillFrames, type FrameReader } from "./frames";
+import { gradeRaster, ImageError, rasterizeImage, releaseCanvas, type Raster } from "./image";
 import type { LinkedMedia } from "./library";
 import { edgeFade, programFade } from "./mastering";
-import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, videoBitrate, type QualityId, type RenderPlan, type Segment, type VisualSegment } from "./plan";
-import { placementOf, type Size } from "./placement";
-import { containRect, frameEffectAt, NO_EFFECT, type FrameEffect, type Rect } from "./transitions";
+import { AUDIO_BITRATE, estimateBytes, outputSize, segmentIndexAt, sourceTimeAt, videoBitrate, type QualityId, type RenderPlan, type Segment, type VisualSegment } from "./plan";
+import { Stage } from "./stage";
+import { needsPrevious } from "./transitions";
 import { holdReload } from "../lib/updateGate";
 
 /** 給使用者看的輸出錯誤（訊息裡有可以怎麼做）。 */
@@ -81,7 +82,7 @@ function* frameTimestamps(segment: Segment, asset: OpenedAsset, fps: number, fir
   for (let frame = firstFrame; frame < frameCount; frame += 1) {
     const time = frame / fps;
     if (time >= segment.end - EPSILON) return;
-    yield asset.startTime + segment.sourceStart + (time - segment.start) + SAMPLE_NUDGE;
+    yield asset.startTime + sourceTimeAt(segment, time, 1 / fps) + SAMPLE_NUDGE;
   }
 }
 
@@ -132,9 +133,11 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   const notes: string[] = [];
   let output: Output | null = null;
   let audio: ExportAudio | null = null;
-  let frames: AsyncGenerator<VideoSample | null> | null = null;
-  /** 正在用的照片（已縮放到輸出大小、套好濾鏡）；連續兩段是同一張照片、同一個濾鏡時不重解。 */
-  let still: { key: string; canvas: HTMLCanvasElement; content: Rect } | null = null;
+  let reader: FrameReader | null = null;
+  let stage: Stage | null = null;
+  /** 正在用的靜止畫面（照片、定格：已縮放、套好濾鏡）；連續兩段是同一張、同一個濾鏡時不重解。 */
+  // 寫成 as：只在 openReader 裡指定，理由同下面的 grader。
+  let still = null as { key: string; raster: Raster } | null;
   /** 有片段套了濾鏡才建立（不用濾鏡的影片不必開 WebGL）。 */
   // 寫成 as：只在 graderFor 裡建立，TypeScript 看不到那邊的指定，finally 裡會誤以為一定是 null。
   let grader = null as FrameGrader | null;
@@ -201,8 +204,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       // 拉平要先把整支的聲音量一遍：在開始寫檔之前做，中途取消不會留下半個檔案。
       audio = await prepareExportAudio({
         segments: audioSegments,
-        startTimeOf: (segment) => opened.get(segment.assetId)!.startTime,
-        open: async (segment, placement) => pcmSource(opened.get(segment.assetId)!, placement),
+        assetOf: (segment) => opened.get(segment.assetId)!,
         duration: plan.duration,
         sound: options.sound ?? "level",
         fade: options.fade ?? 0,
@@ -246,8 +248,32 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     const { fadeIn, fadeOut } = programFade(plan.duration, options.fade ?? 0);
     const totalSamples = Math.round(plan.duration * OUTPUT_SAMPLE_RATE);
     const started = performance.now();
+    stage = new Stage(size, plan, plan.fps, graderFor);
     let current = -1;
     let hint = 0;
+
+    /** 從第 firstFrame 格開始讀這一段的畫面。 */
+    const openReader = async (segment: VisualSegment, firstFrame: number): Promise<FrameReader> => {
+      const { file, info } = media.get(segment.assetId)!;
+      const zoom = segment.transform?.scale ?? 1;
+      if (isStill(segment)) {
+        if (!still) {
+          const asset = opened.get(segment.assetId);
+          const raster = segment.kind === "image"
+            ? await rasterizeImage(file, file.name, size, zoom)
+            : await rasterizeFrame(asset!.videoSink!, asset!.startTime + sourceTimeAt(segment, segment.start) + SAMPLE_NUDGE, size, zoom);
+          if (raster) {
+            still = { key: stillKey(segment), raster };
+            if (segment.grade) gradeRaster(raster, segment.grade, graderFor());
+          }
+        }
+        return stillFrames(still && rasterSource(still.raster, true));
+      }
+      const asset = opened.get(segment.assetId)!;
+      const timestamps = frameTimestamps(segment, asset, plan.fps, firstFrame, plan.frameCount);
+      if (!segment.timing?.reverse) return forwardFrames(asset.videoSink!, timestamps);
+      return reverseFrames(asset.videoSink!, [...timestamps], { width: info.width ?? size.width, height: info.height ?? size.height }, size, zoom);
+    };
 
     for (let windowStart = 0; windowStart < plan.frameCount; windowStart += framesPerWindow) {
       const windowEnd = Math.min(plan.frameCount, windowStart + framesPerWindow);
@@ -256,56 +282,24 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
         const time = frame / plan.fps;
         const index = segmentIndexAt(plan.video, time, hint);
         if (index !== current) {
-          await frames?.return(undefined);
-          frames = null;
+          await reader?.close();
+          reader = null;
           current = index;
           const segment = index >= 0 ? plan.video[index]! : null;
-          if (still && still.key !== (segment?.kind === "image" ? stillKey(segment) : null)) {
-            releaseCanvas(still.canvas);
+          if (still && still.key !== (segment && isStill(segment) ? stillKey(segment) : null)) {
+            releaseCanvas(still.raster.canvas);
             still = null;
           }
           if (segment) {
             hint = index;
-            if (segment.kind === "image") {
-              const linked = media.get(segment.assetId)!;
-              if (!still) {
-                const raster = await rasterizeImage(linked.file, linked.file.name, size);
-                // 照片整段同一張：濾鏡只套一次，之後每格直接貼。
-                if (segment.grade) gradeStill(raster.canvas, raster.content, segment.grade, graderFor());
-                still = { key: stillKey(segment), ...raster };
-              }
-            } else {
-              const asset = opened.get(segment.assetId)!;
-              frames = asset.videoSink!.samplesAtTimestamps(frameTimestamps(segment, asset, plan.fps, frame, plan.frameCount));
-            }
+            reader = await openReader(segment, frame);
           }
         }
-        ctx.fillStyle = "#000";
-        ctx.fillRect(0, 0, size.width, size.height);
-        const segment = current >= 0 ? plan.video[current]! : null;
-        const effect = segment ? frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start) : NO_EFFECT;
-        const look: Look = { effect, transform: segment?.transform, size, project: plan };
-        if (still) {
-          const image = still;
-          drawPlaced(ctx, look, image.content, () => ctx.drawImage(image.canvas, 0, 0));
-        } else if (frames) {
-          // 全黑的那幾格（淡出淡入的轉場點）也要把這一格取出來關掉，下一格才對得上。
-          const { value } = await frames.next();
-          if (value) {
-            // 依影片的旋轉資訊轉正、等比例縮放置中；比例不同時上下或左右留黑邊。
-            const content = containRect(value.displayWidth, value.displayHeight, size);
-            if (segment?.grade && effect.alpha > 0 && (segment.transform?.opacity ?? 1) > 0) {
-              // 濾鏡只套在畫面內容上（和 Editkin 一樣先調色再放進畫面），黑邊維持全黑；位置與轉場效果套在調好色的畫面上。
-              const layer = graderFor().begin(Math.max(1, Math.round(content.width)), Math.max(1, Math.round(content.height)));
-              value.drawWithFit(layer, { fit: "fill" });
-              const graded = graderFor().finish(segment.grade);
-              drawPlaced(ctx, look, content, () => ctx.drawImage(graded, content.x, content.y, content.width, content.height));
-            } else {
-              drawPlaced(ctx, look, content, () => value.drawWithFit(ctx, { fit: "contain" }));
-            }
-            value.close();
-          }
-        }
+        // 全黑的那幾格（淡出淡入的轉場點）也要把這一格讀掉，下一格才對得上。
+        stage.draw(ctx, current >= 0 ? plan.video[current]! : null, reader ? await reader.next() : null, time);
+        // 下一格就換段、而且下一段要和現在這一格合在一起轉場：趁還沒加字幕先留一份。
+        const upcoming = segmentIndexAt(plan.video, (frame + 1) / plan.fps, hint);
+        if (upcoming >= 0 && upcoming !== current && needsPrevious(plan.video[upcoming]!.transitions)) stage.hold(canvas);
         const captions = activeCaptions(plan.captions, time);
         if (captions.length && captionStyle) {
           const layout = layoutCaptions(captions, captionStyle, size, plan.height, measure);
@@ -335,10 +329,11 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       options.onProgress?.({ frame: windowEnd, frameCount: plan.frameCount, elapsedMs: performance.now() - started });
     }
 
-    await frames?.return(undefined);
-    frames = null;
-    releaseCanvas(still?.canvas ?? null);
+    await reader?.close();
+    reader = null;
+    releaseCanvas(still?.raster.canvas ?? null);
     still = null;
+    stage.dispose();
     await audio?.close();
     audio = null;
     await output.finalize();
@@ -354,13 +349,14 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       notes,
     };
   } catch (error) {
-    await frames?.return(undefined).catch(() => undefined);
+    await reader?.close().catch(() => undefined);
     if (output && output.state !== "finalized" && output.state !== "canceled") await output.cancel().catch(() => undefined);
     if (disk) await disk.root.removeEntry(DISK_FILE).catch(() => undefined);
     throw toUserError(error, interrupted, signal);
   } finally {
     releaseUpdate();
-    releaseCanvas(still?.canvas ?? null);
+    releaseCanvas(still?.raster.canvas ?? null);
+    stage?.dispose();
     grader?.dispose();
     document.removeEventListener("visibilitychange", onVisibility);
     await audio?.close().catch(() => undefined);
@@ -368,60 +364,14 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   }
 }
 
-/** 同一張照片、同一組濾鏡才能沿用已經縮放、套好色的畫布。 */
+/** 整段都是同一張畫面：照片，或影片的定格。 */
+function isStill(segment: VisualSegment): boolean {
+  return segment.kind === "image" || isFrozen(segment.timing ?? null);
+}
+
+/** 同一張畫面、同一個大小、同一組濾鏡才能沿用已經縮放、套好色的畫布。 */
 function stillKey(segment: VisualSegment): string {
-  return `${segment.assetId}|${segment.grade ? gradeKey(segment.grade) : ""}`;
-}
-
-/**
- * 把照片畫布裡照片佔的範圍（不含黑邊）套上濾鏡、貼回原處。範圍取到整數像素：
- * 照片邊緣那一排是照片和黑邊混在一起的像素，套到也只差一點點，總比留一條沒調色的細線好。
- */
-function gradeStill(canvas: HTMLCanvasElement, content: Rect, grade: ColorValues, grader: FrameGrader): void {
-  const left = Math.max(0, Math.floor(content.x));
-  const top = Math.max(0, Math.floor(content.y));
-  const width = Math.min(canvas.width, Math.ceil(content.x + content.width)) - left;
-  const height = Math.min(canvas.height, Math.ceil(content.y + content.height)) - top;
-  if (width < 1 || height < 1) return;
-  grader.begin(width, height).drawImage(canvas, left, top, width, height, 0, 0, width, height);
-  const graded = grader.finish(grade);
-  canvas.getContext("2d")!.drawImage(graded, 0, 0, width, height, left, top, width, height);
-}
-
-/** 這一格的畫法：轉場效果、片段的位置（專案像素）、輸出畫布大小，以及專案畫布大小（換算位置用）。 */
-interface Look {
-  effect: FrameEffect;
-  transform: VisualSegment["transform"];
-  size: Size;
-  project: Size;
-}
-
-/**
- * 照片段的位置與轉場效果畫一格（底下已經塗黑）。照 Editkin 的做法（placement.ts）：片段畫面以輸出畫面中心縮放、
- * 順時針旋轉、位移，不透明度讓它在黑底上淡出淡入；閃白是把畫面內容（不含黑邊）的 RGB 加亮，再跟著不透明度一起變淡。
- */
-function drawPlaced(ctx: CanvasRenderingContext2D, look: Look, content: Rect, draw: () => void): void {
-  const placement = placementOf(look.effect, look.transform, look.size, look.project);
-  if (!placement) {
-    draw();
-    return;
-  }
-  if (placement.alpha <= 0) return;
-  const { effect } = look;
-  ctx.save();
-  try {
-    ctx.globalAlpha = placement.alpha;
-    ctx.setTransform(placement.a, placement.b, placement.c, placement.d, placement.e, placement.f);
-    draw();
-    if (effect.flash > 0) {
-      // lighter = 把顏色加上去（不是蓋上一層白）：暗的地方也會變亮，和 Editkin 的加亮一樣。
-      ctx.globalCompositeOperation = "lighter";
-      ctx.fillStyle = `rgba(255, 255, 255, ${effect.flash})`;
-      ctx.fillRect(content.x, content.y, content.width, content.height);
-    }
-  } finally {
-    ctx.restore();
-  }
+  return [segment.assetId, segment.kind === "image" ? "" : segment.sourceStart, segment.transform?.scale ?? 1, segment.grade ? gradeKey(segment.grade) : ""].join("|");
 }
 
 /** 下一次輸出前、或使用者按「清除」時，把上一次的暫存影片刪掉，不佔手機空間。 */

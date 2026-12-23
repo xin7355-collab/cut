@@ -1,3 +1,5 @@
+import { OWN_KEY } from "./timing";
+
 /**
  * Editkin 公開原始碼 0.15.0-preview.20261029（schemaVersion 8）各層物件的欄位。
  * 出處：Hao0321/Editkin src/domain/types.ts、visualTypes.ts、schema.ts（commit 51b1e31）。
@@ -32,8 +34,11 @@ export const KNOWN_KEYS = {
 
 export type KnownEntity = keyof typeof KNOWN_KEYS;
 
+/** 會帶掌鏡自己資料（變速、貼圖…）的物件：那個欄位是我們寫的，當然認得，不能當成「新版 Editkin 的欄位」而擋下剪輯。 */
+const OWNED: ReadonlySet<string> = new Set<KnownEntity>(["project", "clip", "caption"]);
+
 const sets = Object.fromEntries(
-  Object.entries(KNOWN_KEYS).map(([entity, keys]) => [entity, new Set<string>(keys)]),
+  Object.entries(KNOWN_KEYS).map(([entity, keys]) => [entity, new Set<string>(OWNED.has(entity) ? [...keys, OWN_KEY] : keys)]),
 ) as Record<KnownEntity, Set<string>>;
 
 export function isKnownKey(entity: KnownEntity, key: string): boolean {

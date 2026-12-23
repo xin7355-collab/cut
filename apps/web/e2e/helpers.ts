@@ -32,6 +32,20 @@ export function nav(page: Page, name: string) {
 
 export const clipButtons = (page: Page) => page.getByRole("button", { name: /^片段：/ });
 
+/** 選第 index 個片段。已經選著就不點：再點一次是取消選取。 */
+export async function selectClip(page: Page, index: number) {
+  const clip = clipButtons(page).nth(index);
+  if ((await clip.getAttribute("aria-pressed")) !== "true") await clip.click();
+  await expect(clip).toHaveAttribute("aria-pressed", "true");
+}
+
+/** 片段面板一次只看一組工具：切到「轉場」「濾鏡」…（換選別的片段時會留在同一組）。 */
+export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" | "濾鏡" | "畫面") {
+  const tab = page.getByRole("tablist", { name: "片段工具" }).getByRole("tab", { name, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
 export async function expectNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow, "畫面不應左右溢出").toBeLessThanOrEqual(0);

@@ -1,5 +1,8 @@
 import type { ColorValues } from "@cut/editor-core";
-import { asObjects, BACKGROUND_MUSIC_ROLE, isObject, type AssetView, type CaptionView, type JsonObject, type ProjectView, type TrackView, type TransformView } from "@cut/project-adapter";
+import {
+  asObjects, BACKGROUND_MUSIC_ROLE, isFrozen, isObject, sourceOffsetAt, type AssetView, type CaptionView, type ClipTiming, type JsonObject, type ProjectView,
+  type TrackView, type TransformView,
+} from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
 import { isNeutralTransform } from "./placement";
@@ -12,6 +15,8 @@ export interface Segment {
   start: number;
   end: number;
   sourceStart: number;
+  /** 變速、倒轉、定格（原速沒有）。 */
+  timing?: ClipTiming;
 }
 
 /** 主畫面軌上要畫的一段：影片逐格解碼；照片整段顯示同一張。 */
@@ -63,8 +68,13 @@ export function isAnimated(clip: TrackView["clips"][number]): boolean {
   return clip.analysis.blockers.some((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
 }
 
-function segmentOf(clip: TrackView["clips"][number]): Segment {
-  return { clipId: clip.id, assetId: clip.assetId, start: clip.start, end: clip.end, sourceStart: clip.sourceStart };
+export function segmentOf(clip: TrackView["clips"][number]): Segment {
+  return { clipId: clip.id, assetId: clip.assetId, start: clip.start, end: clip.end, sourceStart: clip.sourceStart, ...(clip.timing ? { timing: clip.timing } : {}) };
+}
+
+/** 變速的設定讓這段沒有聲音：選了靜音，或是倒轉、定格（倒著播的聲音沒有用處，照慣例拿掉）。 */
+export function isSilentTiming(timing: ClipTiming | null | undefined): boolean {
+  return Boolean(timing && (timing.sound === "mute" || timing.reverse || isFrozen(timing)));
 }
 
 /** 主畫面軌上「畫得出來」的片段（影片或照片素材、長度大於 0），依時間排序。預覽與輸出共用。 */
@@ -87,7 +97,7 @@ function audibleSegments(view: ProjectView, track: TrackView): AudioSegment[] {
   if (track.muted) return [];
   return track.clips.flatMap((clip): AudioSegment[] => {
     const asset = view.assetById.get(clip.assetId);
-    if (!asset || clip.duration <= EPSILON || clip.volume <= 0 || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) return [];
+    if (!asset || clip.duration <= EPSILON || clip.volume <= 0 || isSilentTiming(clip.timing) || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) return [];
     return [{ ...segmentOf(clip), volume: clip.volume, music: asset.role === BACKGROUND_MUSIC_ROLE }];
   });
 }
@@ -122,9 +132,12 @@ export function segmentIndexAt(segments: readonly Segment[], time: number, hint 
   return -1;
 }
 
-/** 片段裡對應的素材時間。 */
-export function sourceTimeAt(segment: Segment, time: number): number {
-  return segment.sourceStart + (time - segment.start);
+/**
+ * 時間軸的 time 秒要顯示素材的第幾秒（變速、倒轉、定格都算進去）。
+ * frame 是一格多長：倒著播時要多退一格，第一格才會是最後一個畫面（timing.ts）。
+ */
+export function sourceTimeAt(segment: Segment, time: number, frame = 0): number {
+  return segment.sourceStart + sourceOffsetAt(segment.timing ?? null, segment.end - segment.start, time - segment.start, frame);
 }
 
 /** 電腦版才有、手機輸出做不到的效果：列出來讓使用者知道輸出的影片會少什麼，而不是默默不見。 */

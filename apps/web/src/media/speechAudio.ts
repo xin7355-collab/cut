@@ -1,5 +1,5 @@
-import { AudioMixer, clampInPlace, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
-import { openAsset, pcmSource, type OpenedAsset } from "./decode";
+import { AudioMixer, clampInPlace, OUTPUT_SAMPLE_RATE } from "./audio";
+import { clipPlacement, clipSound, openAsset, type OpenedAsset } from "./decode";
 import type { LinkedMedia } from "./library";
 import type { RenderPlan } from "./plan";
 import { MAX_SPEECH_SECONDS, SpeechDownsampler, SpeechError, rms } from "./speech";
@@ -64,13 +64,8 @@ export async function extractSpeechAudio(
     }
     if (plan.missingAudio.length) notes.push(`沒連結的聲音素材不會辨識：${plan.missingAudio.map((asset) => asset.name).join("、")}。`);
 
-    const placements = decodable.map((segment): AudioPlacement => ({
-      start: segment.start,
-      end: segment.end,
-      offset: segment.sourceStart - segment.start + opened.get(segment.assetId)!.startTime,
-      volume: segment.volume,
-    }));
-    mixer = new AudioMixer(placements, async (placement, index) => pcmSource(opened.get(decodable[index]!.assetId)!, placement));
+    const placements = decodable.map((segment) => clipPlacement(segment, opened.get(segment.assetId)!.startTime, segment.volume));
+    mixer = new AudioMixer(placements, async (_, index) => clipSound(opened.get(decodable[index]!.assetId)!, decodable[index]!));
     const totalFrames = Math.round(plan.duration * OUTPUT_SAMPLE_RATE);
     const samples = new Float32Array(Math.ceil(totalFrames / 3));
     const downsampler = new SpeechDownsampler();

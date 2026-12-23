@@ -1,4 +1,5 @@
 import { asObjects, isFiniteNumber, isObject, type JsonObject } from "./json";
+import { timingOf, timingProblem } from "./timing";
 
 const EPSILON = 1e-6;
 
@@ -56,10 +57,14 @@ export function validateEditable(doc: JsonObject): Issue[] {
       const asset = typeof clip.assetId === "string" ? assets.get(clip.assetId) : undefined;
       if (!asset) error(`clip-asset|${clipId}`, `片段 ${clipId} 找不到素材 ${String(clip.assetId)}`);
       else {
-        if (isFiniteNumber(asset.duration) && source + duration > asset.duration + EPSILON) error(`clip-bounds|${clipId}`, `片段 ${clipId} 超過素材時長`);
+        // 變速的片段看實際用到素材幾秒（掌鏡自己的規則；Editkin 不認得變速，見 clipsEditkinRejects）。
+        const used = timingOf(clip)?.source ?? duration;
+        if (isFiniteNumber(asset.duration) && source + used > asset.duration + EPSILON) error(`clip-bounds|${clipId}`, `片段 ${clipId} 超過素材時長`);
         if (kind === "audio" && asset.kind !== "audio" && asset.kind !== "video") error(`clip-kind|${clipId}`, `音訊軌不能放 ${String(asset.kind)} 素材`);
         if (kind === "video" && asset.kind !== "video" && asset.kind !== "image") error(`clip-kind|${clipId}`, `視訊軌不能放 ${String(asset.kind)} 素材`);
       }
+      const badTiming = timingProblem(clip);
+      if (badTiming) error(`clip-time|${clipId}`, `片段 ${clipId}：${badTiming}`);
       const previous = ordered[index - 1];
       const next = ordered[index + 1];
       if (previous && numberOr(previous.timelineStart, 0) + numberOr(previous.duration, 0) > start + EPSILON) {
@@ -122,6 +127,18 @@ export function validateEditable(doc: JsonObject): Issue[] {
     }
   }
   return issues;
+}
+
+/**
+ * 電腦版 Editkin 會說「超過素材時長」而整份打不開的片段 id：放慢、定格後比剩下的素材還長的。
+ * Editkin 不認得變速，只看「起點＋長度」有沒有超過素材。存出專案檔前要先講，不能讓使用者回到電腦才發現打不開。
+ */
+export function clipsEditkinRejects(doc: JsonObject): string[] {
+  const durations = new Map(asObjects(doc.assets).map((asset) => [asset.id, asset.duration]));
+  return asObjects(doc.tracks).flatMap((track) => asObjects(track.clips)).filter((clip) => {
+    const total = durations.get(clip.assetId!);
+    return timingOf(clip) !== null && isFiniteNumber(total) && numberOr(clip.sourceStart, 0) + numberOr(clip.duration, 0) > total + EPSILON;
+  }).map((clip) => String(clip.id));
 }
 
 function numberOr(value: unknown, fallback: number): number {

@@ -1,7 +1,8 @@
 import type { ProjectView } from "@cut/project-adapter";
-import { AudioMixer, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
-import { openAsset, pcmSource, type OpenedAsset } from "./decode";
+import { AudioMixer, OUTPUT_SAMPLE_RATE } from "./audio";
+import { clipPlacement, clipSound, openAsset, type OpenedAsset } from "./decode";
 import type { LinkedMedia } from "./library";
+import { segmentOf } from "./plan";
 import { accumulatePeaks, type SilenceLevels, type SilenceTarget, type SkipReason } from "./silence";
 
 /** 量不到任何聲音時的說明：要讓使用者知道能做什麼。 */
@@ -59,13 +60,9 @@ export async function measureSilenceLevels(
       throw new SilenceError("這幾支影片沒有聲音軌，沒有東西可以判斷哪裡沒講話。");
     }
 
-    const placements = measurable.map((clip): AudioPlacement => ({
-      start: clip.start,
-      end: clip.end,
-      offset: clip.sourceStart - clip.start + opened.get(clip.assetId)!.startTime,
-      volume: 1,
-    }));
-    mixer = new AudioMixer(placements, async (placement, index) => pcmSource(opened.get(measurable[index]!.assetId)!, placement));
+    const segments = measurable.map(segmentOf);
+    const placements = segments.map((segment) => clipPlacement(segment, opened.get(segment.assetId)!.startTime, 1));
+    mixer = new AudioMixer(placements, async (_, index) => clipSound(opened.get(segments[index]!.assetId)!, segments[index]!));
     const peaks = new Float32Array(Math.ceil(view.duration * fps) + 1);
     const from = Math.floor(Math.min(...measurable.map((clip) => clip.start)) * OUTPUT_SAMPLE_RATE);
     const to = Math.ceil(Math.max(...measurable.map((clip) => clip.end)) * OUTPUT_SAMPLE_RATE);

@@ -21,6 +21,8 @@ export default defineConfig({
     baseURL: liveBaseUrl ?? `http://localhost:${PORT}/cut/`,
     // 預設不錄 trace（很吃 CPU）；要除錯時加 --trace on。
     trace: "off",
+    // 找不到要點的東西時 30 秒就失敗：預設會一直等到整個測試逾時（有的要 4 分鐘），一個小錯就拖很久。
+    actionTimeout: 30_000,
     // 大部分測試擋掉 Service Worker，避免快取讓測試互相影響；PWA 測試自己再打開。
     serviceWorkers: "block",
     acceptDownloads: true,

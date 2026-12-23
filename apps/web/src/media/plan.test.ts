@@ -183,6 +183,36 @@ describe("segmentIndexAt／sourceTimeAt", () => {
     expect(sourceTimeAt(segments[2]!, 4.25)).toBe(1.25);
   });
 
+  it("變速、倒轉、定格的素材時間", () => {
+    const base = { source: 4, rate: 2, curve: null, reverse: false, sound: "keep" as const };
+    const fast: Segment = { ...segments[0]!, timing: base };
+    expect(sourceTimeAt(fast, 0)).toBe(5);
+    expect(sourceTimeAt(fast, 1.5)).toBe(8);
+    // 倒著播：第一格是素材這段的最後一格（一格 = 1/30 秒的時間軸，2 倍速用掉 2/30 秒素材）。
+    const backwards: Segment = { ...segments[0]!, timing: { ...base, reverse: true } };
+    expect(sourceTimeAt(backwards, 0, 1 / 30)).toBeCloseTo(9 - 2 / 30, 9);
+    expect(sourceTimeAt(backwards, 2 - 1 / 30, 1 / 30)).toBeCloseTo(5, 9);
+    const frozen: Segment = { ...segments[0]!, timing: { ...base, source: 0 } };
+    expect([0, 0.7, 1.9].map((time) => sourceTimeAt(frozen, time, 1 / 30))).toEqual([5, 5, 5]);
+  });
+
+  it("變速後靜音、倒轉、定格的片段不混音，其他變速的照樣有聲音", () => {
+    const doc = phoneDoc();
+    const withTime = (time: JsonObject) => ({
+      ...doc,
+      tracks: (doc.tracks as JsonObject[]).map((track) => ({ ...track, clips: (track.clips as JsonObject[]).map((clip, index) => (index === 0 ? { ...clip, cut: { time } } : clip)) })),
+    });
+    const sounds = (changed: JsonObject) => buildRenderPlan(changed, buildView(changed), new Set()).audio.length;
+    const before = sounds(doc);
+    expect(before).toBeGreaterThan(0);
+    expect(sounds(withTime({ source: 1, rate: 2 }))).toBe(before);
+    expect(sounds(withTime({ source: 1, rate: 2, sound: "tape" }))).toBe(before);
+    expect(sounds(withTime({ source: 1, rate: 2, sound: "mute" }))).toBe(before - 1);
+    expect(sounds(withTime({ source: 1, rate: 1, reverse: true }))).toBe(before - 1);
+    expect(sounds(withTime({ source: 0 }))).toBe(before - 1);
+    expect(buildRenderPlan(withTime({ source: 1, rate: 2 }), buildView(withTime({ source: 1, rate: 2 })), new Set()).video[0]?.timing?.rate).toBe(2);
+  });
+
   it("visualSegments 只取主畫面軌、依時間排序、略過長度 0 的片段", () => {
     const view = buildView(fixture("advanced.editkin.json"));
     expect(visualSegments(view).map((segment) => [segment.clipId, segment.kind])).toEqual([["clip-plain", "video"], ["clip-animated", "video"]]);

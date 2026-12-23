@@ -65,8 +65,9 @@ function collect(entity: KnownEntity, items: JsonObject[]): EntityInventory {
   return {
     entity,
     total: items.length,
-    known: all.filter((stat) => order.has(stat.key)).sort((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0)),
-    unknown: all.filter((stat) => !order.has(stat.key)).sort((a, b) => a.key.localeCompare(b.key, "en")),
+    // 掌鏡自己的欄位（isKnownKey 認得、但不在 Editkin 的清單上）排在最後。
+    known: all.filter((stat) => isKnownKey(entity, stat.key)).sort((a, b) => (order.get(a.key) ?? order.size) - (order.get(b.key) ?? order.size)),
+    unknown: all.filter((stat) => !isKnownKey(entity, stat.key)).sort((a, b) => a.key.localeCompare(b.key, "en")),
   };
 }
 

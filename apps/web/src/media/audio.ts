@@ -34,15 +34,92 @@ export interface AudioPlacement {
 /** 容許的時間戳誤差（取樣數）：容器時間戳四捨五入造成的 1～2 個取樣差，不當成空隙或重疊。 */
 const SLACK = 2;
 
-export class ClipAudio {
-  private sampleRate = 0;
-  private buffers: Float32Array[] = [new Float32Array(0), new Float32Array(0)];
-  /** buffers[*][0] 對應的素材取樣編號（絕對位置：時間戳 × 取樣率）。 */
-  private bufferStart = 0;
-  private length = 0;
-  private ended = false;
+/**
+ * 依序解碼的聲音，留住「還用得到的那一段」原始取樣（雙聲道），用過的丟掉。
+ * 位置一律是素材的絕對取樣編號（時間戳 × 取樣率）：掉一塊就補靜音、重複送就略過，後面的聲音才不會錯位。
+ */
+export class PcmBuffer {
+  sampleRate = 0;
+  /** channels[*][0] 對應的取樣編號。 */
+  start = 0;
+  length = 0;
+  ended = false;
+  channels: [Float32Array, Float32Array] = [new Float32Array(0), new Float32Array(0)];
 
-  constructor(private readonly source: PcmSource, readonly placement: AudioPlacement) {}
+  constructor(private readonly source: PcmSource) {}
+
+  /** 讀到知道取樣率為止；沒有任何聲音是 false。 */
+  async open(): Promise<boolean> {
+    while (!this.sampleRate && !this.ended) await this.pull();
+    return this.sampleRate > 0;
+  }
+
+  /** 讀到第 position 個取樣（含）為止，或沒有更多聲音。 */
+  async fill(position: number): Promise<void> {
+    while (!this.ended && this.start + this.length <= position) await this.pull();
+  }
+
+  discardBefore(position: number): void {
+    const drop = Math.min(this.length, position - this.start);
+    if (drop <= 0) return;
+    for (const channel of this.channels) channel.copyWithin(0, drop, this.length);
+    this.start += drop;
+    this.length -= drop;
+  }
+
+  async close(): Promise<void> {
+    this.ended = true;
+    this.channels = [new Float32Array(0), new Float32Array(0)];
+    this.length = 0;
+    await this.source.close();
+  }
+
+  private async pull(): Promise<void> {
+    const chunk = await this.source.next();
+    if (!chunk) {
+      this.ended = true;
+      return;
+    }
+    const frames = chunk.channels[0]?.length ?? 0;
+    if (!frames || chunk.sampleRate <= 0) return;
+    if (!this.sampleRate) {
+      this.sampleRate = chunk.sampleRate;
+      this.start = Math.round(chunk.timestamp * this.sampleRate);
+    }
+    const left = chunk.channels[0]!;
+    // 單聲道兩邊一樣；超過兩聲道只取前兩個（手機影片是單聲道或立體聲）。
+    const right = chunk.channels[1] ?? left;
+    const expected = this.start + this.length;
+    const actual = Math.round(chunk.timestamp * this.sampleRate);
+    let skip = 0;
+    if (actual > expected + SLACK) this.append(new Float32Array(actual - expected), new Float32Array(actual - expected));
+    else if (actual < expected - SLACK) skip = Math.min(frames, expected - actual);
+    if (skip < frames) this.append(left.subarray(skip), right.subarray(skip));
+  }
+
+  private append(left: Float32Array, right: Float32Array): void {
+    const needed = this.length + left.length;
+    if (needed > this.channels[0].length) {
+      const capacity = Math.max(needed, this.channels[0].length * 2, 4096);
+      const grow = (channel: Float32Array) => {
+        const grown = new Float32Array(capacity);
+        grown.set(channel.subarray(0, this.length));
+        return grown;
+      };
+      this.channels = [grow(this.channels[0]), grow(this.channels[1])];
+    }
+    this.channels[0].set(left, this.length);
+    this.channels[1].set(right, this.length);
+    this.length = needed;
+  }
+}
+
+export class ClipAudio {
+  private readonly buffer: PcmBuffer;
+
+  constructor(source: PcmSource, readonly placement: AudioPlacement) {
+    this.buffer = new PcmBuffer(source);
+  }
 
   /** 輸出取樣編號（48 kHz 時間軸）範圍。 */
   get firstFrame(): number {
@@ -59,89 +136,38 @@ export class ClipAudio {
     const from = Math.max(windowStart, this.firstFrame);
     const to = Math.min(windowEnd, this.endFrame);
     if (to <= from) return;
-    if (!this.sampleRate) {
-      await this.pull();
-      if (!this.sampleRate) return;
-    }
+    const { buffer } = this;
+    if (!(await buffer.open())) return;
     const lastPosition = this.position(to - 1);
-    while (!this.ended && this.bufferStart + this.length <= Math.floor(lastPosition) + 1) await this.pull();
+    await buffer.fill(Math.floor(lastPosition) + 1);
 
     const { volume, start, end } = this.placement;
     const fade = this.placement.fade ?? 0;
-    const [left, right] = this.buffers as [Float32Array, Float32Array];
+    const [left, right] = buffer.channels;
     const outLeft = out[0]!;
     const outRight = out[1] ?? out[0]!;
     for (let frame = from; frame < to; frame += 1) {
-      const position = this.position(frame) - this.bufferStart;
+      const position = this.position(frame) - buffer.start;
       const index = Math.floor(position);
-      if (index < 0 || index >= this.length) continue;
+      if (index < 0 || index >= buffer.length) continue;
       const fraction = position - index;
-      const next = index + 1 < this.length ? index + 1 : index;
+      const next = index + 1 < buffer.length ? index + 1 : index;
       const target = frame - windowStart;
       const gain = fade > 0 ? volume * edgeFade(frame / OUTPUT_SAMPLE_RATE - start, end - start, fade, fade) : volume;
       outLeft[target]! += (left[index]! + (left[next]! - left[index]!) * fraction) * gain;
       if (outRight !== outLeft) outRight[target]! += (right[index]! + (right[next]! - right[index]!) * fraction) * gain;
     }
     // 用過的舊取樣丟掉，只留下一段內插需要的最後一個。
-    this.discardBefore(Math.floor(lastPosition));
+    buffer.discardBefore(Math.floor(lastPosition));
   }
 
-  async close(): Promise<void> {
-    this.ended = true;
-    this.buffers = [new Float32Array(0), new Float32Array(0)];
-    this.length = 0;
-    await this.source.close();
+  close(): Promise<void> {
+    return this.buffer.close();
   }
 
   /** 輸出取樣 → 素材取樣位置（可以有小數，給內插用）。 */
   private position(outputFrame: number): number {
-    return (outputFrame / OUTPUT_SAMPLE_RATE + this.placement.offset) * this.sampleRate;
-  }
-
-  private async pull(): Promise<void> {
-    const chunk = await this.source.next();
-    if (!chunk) {
-      this.ended = true;
-      return;
-    }
-    const frames = chunk.channels[0]?.length ?? 0;
-    if (!frames || chunk.sampleRate <= 0) return;
-    if (!this.sampleRate) {
-      this.sampleRate = chunk.sampleRate;
-      this.bufferStart = Math.round(chunk.timestamp * this.sampleRate);
-    }
-    const left = chunk.channels[0]!;
-    // 單聲道兩邊一樣；超過兩聲道只取前兩個（手機影片是單聲道或立體聲）。
-    const right = chunk.channels[1] ?? left;
-    const expected = this.bufferStart + this.length;
-    const actual = Math.round(chunk.timestamp * this.sampleRate);
-    let skip = 0;
-    if (actual > expected + SLACK) this.append(new Float32Array(actual - expected), new Float32Array(actual - expected));
-    else if (actual < expected - SLACK) skip = Math.min(frames, expected - actual);
-    if (skip < frames) this.append(left.subarray(skip), right.subarray(skip));
-  }
-
-  private append(left: Float32Array, right: Float32Array): void {
-    const needed = this.length + left.length;
-    if (needed > this.buffers[0]!.length) {
-      const capacity = Math.max(needed, this.buffers[0]!.length * 2, 4096);
-      this.buffers = this.buffers.map((buffer) => {
-        const grown = new Float32Array(capacity);
-        grown.set(buffer.subarray(0, this.length));
-        return grown;
-      });
-    }
-    this.buffers[0]!.set(left, this.length);
-    this.buffers[1]!.set(right, this.length);
-    this.length = needed;
-  }
-
-  private discardBefore(absolute: number): void {
-    const drop = Math.min(this.length, absolute - this.bufferStart);
-    if (drop <= 0) return;
-    for (const buffer of this.buffers) buffer.copyWithin(0, drop, this.length);
-    this.bufferStart += drop;
-    this.length -= drop;
+    return (outputFrame / OUTPUT_SAMPLE_RATE + this.placement.offset) * this.buffer.sampleRate;
   }
 }
 

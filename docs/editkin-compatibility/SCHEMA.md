@@ -140,7 +140,7 @@
 
 | 類別 | 存在哪裡 | 手機 |
 |---|---|---|
-| 轉場 | 片段的 `creative.transitionIn`／`transitionOut`：`presetId`、`duration`（秒） | 認得 16 個 `presetId`，分成淡入淡出、推近、甩鏡、閃白 4 種畫法（照 0.15 公式自己實作）；其他的保留但不畫 |
+| 轉場 | 片段的 `creative.transitionIn`／`transitionOut`：`presetId`、`duration`（秒） | 認得 16 個 `presetId`，分成淡入淡出、推近、甩鏡、閃白 4 種畫法（照 0.15 公式自己實作）；另外有 15 個掌鏡自己的（`cut.` 開頭，§8）；其他的保留但不畫 |
 | 風格與特效 | `creative.lookPresetId`、`effectPresetIds[]`、`nativeEffectInstances[]`（外掛特效：外掛 id、版本、檔案雜湊、參數） | 不畫、不改，原封保留 |
 | 調色 | 片段的 `color`：亮度、對比、飽和、色相、曝光、色溫、色調、支點、陰影、亮部、黑色、白色，加上白平衡紅綠藍 | 8 個濾鏡＋8 項微調，公式和 0.15 的濾鏡鏈比對過 |
 | 位置 | `transform`、`layout` | 位置、縮放、旋轉、畫面比例 |
@@ -205,3 +205,29 @@ V2.0 的動作，Editkin 本來就有對應的指令（手機的剪輯核心也�
 - 每一步都交給現有的剪輯核心套用：同一套規則檢查、可以復原；將來也能交給 Editkin 的 MCP `apply_edit_commands` 重播。
 - `baseRevision` 和專案目前的 `revision` 不符就不套用（等於規格書的 `base_version_id`）。
 - 畫面顯示和交給 AI 時可以用影格（`round(秒 × fps)`）；寫回一律用 Editkin 的秒。
+
+## 8. 掌鏡自己的欄位（`cut`）
+
+Editkin 0.15 沒有的功能（變速、倒轉、定格…）存在 `cut` 這個欄位，規則在 `packages/project-adapter/src/timing.ts`。
+
+- 【已確認，0.15 與開發快照都實測】Editkin 打得開有 `cut` 的檔，但不認得、存檔時會把它丟掉；`cut.` 開頭的轉場樣式會保留、但不會畫（直接切換）。
+  所以用了這些功能的專案，請直接在手機輸出影片。
+- 【已確認】Editkin 0.15 規定「素材起點＋片段長度不能超過素材長度」：放慢或定格後比原片長的片段，**會讓 Editkin 打不開整個檔**。
+  手機在「匯出」會先提醒有幾段（`clipsEditkinRejects`）。
+- 【尚待驗證】0.34 有沒有自己的變速欄位、會不會拒絕不認得的欄位。
+
+片段的 `cut.time`（沒有這個欄位＝原速）：
+
+| 欄位 | 說明 |
+|---|---|
+| `source` | 用了素材的幾秒（從 `sourceStart` 起）；0 = 定格 |
+| `rate` | 固定倍率 0.1～10；1 就省略 |
+| `curve` | 曲線：`[[位置, 倍率], …]`，位置是片段長度的比例（0～1），中間直線內插；和 `rate` 二選一 |
+| `reverse` | `true` = 倒著播 |
+| `sound` | `tape`（跟著變快變慢）、`mute`（靜音）；維持音高是預設，省略 |
+
+```json
+{ "timelineStart": 0, "sourceStart": 1, "duration": 2, "cut": { "time": { "source": 4, "rate": 2, "sound": "tape" } } }
+```
+
+- `sourceStart` 一律是用到的素材裡「最早」的那一秒（倒轉也是），`duration` 一律是時間軸上的長度：Editkin 的重疊、補位、對齊規則不用改。

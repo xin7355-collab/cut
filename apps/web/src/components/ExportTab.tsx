@@ -1,3 +1,4 @@
+import { clipsEditkinRejects } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { exportSession, hasChanges, needsExport } from "../state/session";
 import { saveFile } from "../lib/share";
@@ -15,6 +16,8 @@ export function ExportTab({ controller }: { controller: SessionController }) {
   const preview = exportSession(session);
   // 手機建立的專案本身就是新作品：沒改過也能存成專案檔。
   const canSave = changed || phone;
+  const timed = view.tracks.some((track) => track.clips.some((clip) => clip.timing));
+  const rejected = clipsEditkinRejects(session.history.present).length;
 
   // 必須在點擊當下同步準備好檔案再呼叫分享：中間有 await，Safari 會判定不是使用者操作而拒絕。
   const save = () => {
@@ -58,6 +61,13 @@ export function ExportTab({ controller }: { controller: SessionController }) {
           <div className="text-xs text-slate-400">新檔名</div>
           <div className="break-all font-medium" data-testid="export-name">{preview.fileName}</div>
         </div>
+        {timed ? (
+          <p className="rounded-xl bg-amber-950/40 p-3 text-sm text-amber-100" data-testid="speed-warning">
+            {rejected
+              ? `有 ${rejected} 段放慢或定格後比原本的影片長：電腦版 Editkin 會說檔案有問題、打不開。要在電腦上接著剪，請先把這幾段的速度改回 1 倍；要保留效果，請用上面的「輸出影片」。`
+              : "變速、倒轉只有掌鏡看得懂：電腦版 Editkin 打開會變回原速、片段後面的影片會不一樣。要保留效果，請用上面的「輸出影片」。"}
+          </p>
+        ) : null}
         <Button tone={phone ? "neutral" : "primary"} className="w-full" disabled={!canSave} onClick={save}>
           {canSave && session.exported?.doc === session.history.present ? "再存一份" : phone ? "儲存專案檔" : "儲存修改後的專案檔"}
         </Button>

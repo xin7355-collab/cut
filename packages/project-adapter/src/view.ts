@@ -1,6 +1,7 @@
 import { asObjects, isFiniteNumber, isObject, num, str, type JsonObject } from "./json";
 import { analyzeClip, captionIsReferenced, type ClipAnalysis } from "./analysis";
 import { schemaStatusOf, type SchemaStatus } from "./format";
+import { timingOf, type ClipTiming } from "./timing";
 
 export type AssetKind = "video" | "audio" | "image" | "other";
 
@@ -42,9 +43,13 @@ export interface ClipView {
   trackId: string;
   start: number;
   sourceStart: number;
+  /** 用到素材幾秒：原速就是 duration；變速後不一樣，定格是 0。 */
+  sourceDuration: number;
   duration: number;
   end: number;
   volume: number;
+  /** 變速、倒轉、定格（掌鏡自己的資料）；原速是 null。 */
+  timing: ClipTiming | null;
   /** 片段開頭的轉場（入場）；沒有是 null。 */
   transitionIn: TransitionView | null;
   /** 片段結尾的轉場（離場）；沒有是 null。 */
@@ -210,15 +215,18 @@ export function buildView(doc: JsonObject): ProjectView {
       const start = num(clip.timelineStart) ?? 0;
       const duration = num(clip.duration) ?? 0;
       const creative = isObject(clip.creative) ? clip.creative : undefined;
+      const timing = timingOf(clip);
       return {
         id: str(clip.id) ?? `#${trackIndex}.${clipIndex}`,
         assetId: str(clip.assetId) ?? "",
         trackId: str(clip.trackId) ?? "",
         start,
         sourceStart: num(clip.sourceStart) ?? 0,
+        sourceDuration: timing ? timing.source : duration,
         duration,
         end: start + duration,
         volume: num(clip.volume) ?? 1,
+        timing,
         transitionIn: transitionOf(creative?.transitionIn),
         transitionOut: transitionOf(creative?.transitionOut),
         color: colorOf(clip.color),
