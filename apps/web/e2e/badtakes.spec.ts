@@ -6,8 +6,6 @@ import { areaColor, downloadVideo, exportVideo, makePhoto, probe, test } from ".
 
 /** 找出拍壞的畫面：影片哪幾秒猛晃、失焦、全黑是自己定的，列出來的位置對不對就知道。 */
 
-const SCREEN = { x: 0, y: 0, ...SCENE };
-
 async function open(page: Page, ...files: string[]) {
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles(files);

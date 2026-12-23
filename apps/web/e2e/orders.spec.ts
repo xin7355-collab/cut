@@ -21,7 +21,7 @@ async function open(page: Page, ...files: string[]) {
 test("一次說好幾件：聽到什麼先列出來，不要的取消、做不到的說原因、聽不懂的老實說；做完一次復原", async ({ page, media }) => {
   const card = await open(page, media.red, media.blue, media.red);
   const box = card.getByLabel("想怎麼改");
-  await box.fill("第 2 段刪掉，改成方形，做成黑白，前面加上標題「三天兩夜」，字幕放大一點，幫我訂便當");
+  await box.fill("這是我們去澎湖拍的，第 2 段刪掉，改成方形，做成黑白，前面加上標題「三天兩夜」，字幕放大一點，幫我訂便當");
   const list = card.getByRole("list", { name: "會做這些事" });
   await expect(list.getByRole("listitem")).toHaveCount(5);
   // 還沒有字幕：不能勾，下面說怎麼辦。
@@ -29,7 +29,8 @@ test("一次說好幾件：聽到什麼先列出來，不要的取消、做不�
   await expect(bigger).toBeDisabled();
   await expect(bigger).not.toBeChecked();
   await expect(list).toContainText("還沒有字幕：到「字幕」用「自動字幕」產生。");
-  await expect(card.getByTestId("edit-orders-unknown")).toContainText("聽不懂「幫我訂便當」");
+  await expect(card.getByTestId("edit-orders-unknown")).toContainText("沒照做「幫我訂便當」");
+  await expect(card.getByTestId("edit-orders-talk")).toHaveText("聽起來只是在說明，沒有要改什麼：「這是我們去澎湖拍的」");
   await expectNoHorizontalOverflow(page);
   // 按下去之前什麼都不會動。
   await expect(clipButtons(page)).toHaveCount(3);
@@ -56,7 +57,15 @@ test("用講的沒有標點也一件一件列；挑例子來改；都做不到�
   const box = card.getByLabel("想怎麼改");
   await box.fill("第二段刪掉第一段快一點畫面調亮一點最後加上謝謝觀看");
   await expect(card.getByRole("list", { name: "會做這些事" }).getByRole("listitem")).toHaveText(["刪掉第 2 段", "第 1 段改成 1.25 倍", "自動調亮度、顏色", "最後加上「謝謝觀看」"]);
+  // 說別動它：沒有要做的，不是聽不懂，更不能反過來刪掉。
+  for (const nothing of ["第二段不要刪", "今天天氣真好"]) {
+    await box.fill(nothing);
+    await expect(card.getByTestId("edit-orders-nothing")).toHaveText("聽到了，這句沒有要改什麼。");
+    await expect(card.getByTestId("edit-orders-talk")).toHaveCount(0);
+  }
+  await expect(card.getByRole("button", { name: /照做/ })).toHaveCount(0);
   await box.fill("");
+  await expect(card.getByTestId("edit-orders-nothing")).toHaveCount(0);
   await card.getByLabel("不知道怎麼說？挑一句來改").selectOption({ label: "最後加上「謝謝觀看」" });
   await expect(box).toHaveValue("最後加上「謝謝觀看」");
   await card.getByLabel("不知道怎麼說？挑一句來改").selectOption({ label: "把沒講話的空白剪掉" });
@@ -106,9 +115,9 @@ test("聽不懂的請 AI 來看：只送這句話和影片多長、幾段；AI �
   const box = card.getByLabel("想怎麼改");
   const sentence = "第一個鏡頭太拖，讓它俐落一點，然後開場來點氣勢";
   await box.fill(sentence);
-  await expect(card.getByTestId("edit-orders-unknown")).toContainText("也可以設定免費的 AI 服務");
+  await expect(card.getByTestId("edit-orders-unknown")).toContainText(/^聽不懂.*也可以設定免費的 AI 服務/);
   await expect(card.getByRole("button", { name: /請 AI/ })).toHaveCount(0);
-  await connect(page, card);
+  await connect(card);
   await card.getByRole("button", { name: /請 AI/ }).click();
   await expect(card.getByTestId("edit-orders-error")).toContainText("通關密語");
   errors.splice(0); // 假服務回 401，瀏覽器會在主控台記一筆，是預期的。

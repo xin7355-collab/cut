@@ -219,7 +219,7 @@ export class Stage {
   private background(ctx: Context, segment: VisualSegment, source: FrameSource, effect: FrameEffect, transform: TransformView | undefined): void {
     const behind = this.backdropOf(segment, source);
     // 已經蓋滿的片段看不到模糊背景，不用白做工（要多畫好幾次）；單一顏色照塗，去背的圖片後面才會是那個顏色。
-    if (!behind || (behind === "blur" && this.covers(segment, source, transform))) return;
+    if (!behind || (behind === "blur" && this.covers(source, transform))) return;
     const { width, height } = this.size;
     const placement = placementOf(effect, undefined, this.size, this.project);
     const soft = behind === "blur" ? this.soften(this.enlarged(segment, source), BACKDROP_BLUR) : null;
@@ -242,7 +242,7 @@ export class Stage {
   }
 
   /** 片段原本的擺法（不算轉場）就蓋滿整個畫面。慢慢推近只會更大，不用另外算。 */
-  private covers(segment: VisualSegment, source: FrameSource, transform: TransformView | undefined): boolean {
+  private covers(source: FrameSource, transform: TransformView | undefined): boolean {
     const content = snapped(containRect(source.width, source.height, this.size), this.size);
     const placement = placementOf(NO_EFFECT, transform, this.size, this.project);
     if (placement && placement.alpha < 1) return false;

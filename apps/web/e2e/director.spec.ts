@@ -84,7 +84,7 @@ test("AI 剪輯導演：只把字幕文字和秒數送到自己的 AI 服務，A
     body: { ok: true, reply: { summary: "開場寒暄可以剪", remove: [{ from: 1, to: 1, why: "開場寒暄" }] }, used: { day: 1, month: 3 }, limits: { day: 40, month: 400 } },
   }));
   const panel = await openDirector(page, media.dir);
-  const settings = await connect(page, panel);
+  const settings = await connect(panel);
   await expect(settings.getByTestId("ai-service-check")).toContainText("連線成功：groq，可用模型 3 個；今天 0／40 次、本月 2／400 次。");
 
   await panel.getByLabel("誰來挑").selectOption("ai");
@@ -140,12 +140,12 @@ test("AI 剪輯導演：還沒設定、通關密語不對、次數用完、AI �
   page.on("request", (request) => {
     if (request.url().startsWith(SERVICE)) sent += 1;
   });
-  const settings = await connect(page, panel, "it’s-my-passcode-2026");
+  const settings = await connect(panel, "it’s-my-passcode-2026");
   await expect(settings.getByTestId("ai-service-check")).toContainText("只能用英文字母、數字和符號");
   await expect(settings.getByTestId("ai-service-check")).not.toContainText("連不到");
   expect(sent).toBe(0);
 
-  await connect(page, panel);
+  await connect(panel);
   await expect(settings.getByTestId("ai-service-check")).toContainText("連線成功");
   await panel.getByRole("button", { name: "產生剪輯建議" }).click();
   const error = page.getByTestId("ai-director-error");

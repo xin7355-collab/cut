@@ -146,7 +146,7 @@ async function openTranslate(page: Page, video: string) {
   await page.getByTestId("auto-captions-done").getByRole("button", { name: "加到字幕（可復原）" }).click();
   await openCaptionTool(page, "翻譯");
   const panel = page.getByTestId("translate-captions");
-  await connect(page, panel);
+  await connect(panel);
   await expect(panel.getByTestId("ai-service-check")).toContainText("連線成功");
   return panel;
 }

@@ -138,6 +138,36 @@ describe("照著說的做", () => {
     await refused(movie([4]), { do: "remove_bad" }, "沒有找到太暗、晃得厲害、模糊的畫面");
   });
 
+  it("只說晃的就只剪晃的；太暗的要調亮就留著；說的那一種沒有就說沒有", async () => {
+    const doc = movie([10, 10]);
+    // 第一支 1～3 秒太暗；第二支（影片的 10 秒以後）4～7 秒晃得很厲害。
+    const tools = toolsFor(doc, { "asset-1": footage(10, undefined, (time) => time >= 1 && time < 3), "asset-2": footage(10, undefined, undefined, (time) => (time >= 4 && time < 7 ? Math.sin(time * 40) / 5 : 0)) }, {
+      brighten: async (_view, clips) => ({ commands: clips.map(({ id }) => ({ type: "set_clip_color", clipId: id, patch: { whiteBalanceRed: 0.1 } })), dark: 0, unlinked: 0 }),
+    });
+    const lengths = async (...orders: Order[]) => {
+      const { doc: result, notes } = await run(doc, orders, { tools });
+      expect(notes).toEqual([]);
+      return ["asset-1", "asset-2"].map((asset) => Math.round(mainOf(viewOf(result)).filter(({ assetId }) => assetId === asset).reduce((sum, { duration }) => sum + duration, 0)));
+    };
+    const dark: Order = { do: "remove_bad", kinds: ["dark"] };
+    const shaky: Order = { do: "remove_bad", kinds: ["shaky"] };
+    expect(await lengths(dark)).toEqual([8, 10]);
+    expect(await lengths(shaky)).toEqual([10, 7]);
+    expect(await lengths(dark, shaky)).toEqual([8, 7]);
+    expect(await lengths({ do: "remove_bad" })).toEqual([8, 7]);
+    expect(await lengths({ do: "remove_bad" }, { do: "brighten" })).toEqual([10, 7]);
+    await refused(doc, { do: "remove_bad", kinds: ["blurry"] }, "沒有找到模糊的畫面", tools);
+  });
+
+  it("剪的幾段加起來是整支：不剪，說清楚", async () => {
+    const doc = movie([4, 4, 4]);
+    const { doc: result, done, notes } = await run(doc, [{ do: "cut", from: 0, to: 8 }, { do: "cut", from: 0, to: 3 }, { do: "cut", from: 7, to: 12 }]);
+    expect(result).toBe(doc);
+    expect([done, notes]).toEqual([[], ["沒有做「剪掉 0:00 到 0:08、剪掉 0:00 到 0:03、剪掉 0:07 到 0:12」：這樣整支影片都剪掉了。"]]);
+    // 疊在一起的照剪，只算一次。
+    expect(film((await run(doc, [{ do: "cut", from: 0, to: 5 }, { do: "cut", from: 3, to: 6 }])).doc)).toEqual([["asset-2", 2, 2], ["asset-3", 0, 4]]);
+  });
+
   it("剪掉空白：量到的聲音說哪裡沒人講話", async () => {
     const doc = movie([10]);
     const peaks = Float32Array.from({ length: 301 }, (_, frame) => (frame < 90 || frame >= 210 ? 0.5 : 0));

@@ -23,6 +23,7 @@ export const ORDER_TRANSITIONS = {
 export const ORDER_COLORS = {
   white: "白色", yellow: "黃色", orange: "橘色", red: "紅色", pink: "粉紅色", purple: "紫色", blue: "藍色", green: "綠色", black: "黑色",
 } as const;
+export const BAD_SHOTS = { dark: "太暗", shaky: "晃得厲害", blurry: "模糊" } as const;
 export const ZOOM_MOVES = { in: "慢慢推近", out: "慢慢拉遠", none: "不要動" } as const;
 export const CAPTION_SIZES = { bigger: "放大", smaller: "縮小" } as const;
 export const CAPTION_PLACES = { top: "放上面", middle: "放中間", bottom: "放下面", higher: "往上一點", lower: "往下一點" } as const;
@@ -43,7 +44,9 @@ export const MAX_ORDER_TOKENS = 2000;
 /** 一件要做的事。clip 是主畫面的第幾段（1 起算）；沒寫 clip 的是整支都做。 */
 export type Order =
   | { do: "shorten"; seconds: number }
-  | { do: "again" | "sort_by_time" | "remove_bad" | "remove_silence" | "follow" | "steady" | "brighten" | "remove_captions" }
+  | { do: "again" | "sort_by_time" | "remove_silence" | "follow" | "steady" | "brighten" | "remove_captions" }
+  /** 沒寫 kinds 是三種都剪。 */
+  | { do: "remove_bad"; kinds?: (keyof typeof BAD_SHOTS)[] }
   | { do: "cut"; from: number; to: number }
   | { do: "delete_clip"; clip: number }
   | { do: "move_clip"; clip: number; to: number }
@@ -90,6 +93,7 @@ const clipNumber: Read<number> = (value, { clips }) => (Number.isInteger(value) 
 const words: Read<string> = (value) => (typeof value === "string" && value.trim() && charCount(value.trim()) <= MAX_ORDER_TEXT ? value.trim() : undefined);
 const flag: Read<boolean> = (value) => (typeof value === "boolean" ? value : undefined);
 const oneOf = (table: object): Read<string> => (value) => (typeof value === "string" && Object.hasOwn(table, value) ? value : undefined);
+const someOf = (table: object): Read<string[]> => (value) => (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string" && Object.hasOwn(table, item)) ? [...new Set(value as string[])] : undefined);
 const choices = (table: object) => Object.entries(table).map(([key, label]) => `${key}＝${label}`).join("、");
 
 interface Kind {
@@ -107,7 +111,7 @@ const KINDS: Record<Order["do"], Kind> = {
   delete_clip: { fields: { clip: clipNumber }, example: '{"do":"delete_clip","clip":2}', means: "刪掉第幾段" },
   move_clip: { fields: { clip: clipNumber, to: clipNumber }, example: '{"do":"move_clip","clip":3,"to":1}', means: "把第 clip 段移到第 to 段的位置" },
   sort_by_time: { fields: {}, example: '{"do":"sort_by_time"}', means: "照拍攝時間排順序" },
-  remove_bad: { fields: {}, example: '{"do":"remove_bad"}', means: "剪掉拍壞的畫面（太暗、晃得厲害、模糊）" },
+  remove_bad: { fields: { "kinds?": someOf(BAD_SHOTS) }, example: '{"do":"remove_bad","kinds":["blurry"]}', means: `剪掉拍壞的畫面，"kinds" 是只剪哪幾種；沒說哪一種就不要寫 "kinds"。${choices(BAD_SHOTS)}` },
   remove_silence: { fields: {}, example: '{"do":"remove_silence"}', means: "剪掉沒有人講話的空白" },
   style: { fields: { style: oneOf(ORDER_STYLES) }, example: '{"do":"style","style":"cinema"}', means: `整支套用一種風格（字幕樣式、濾鏡、轉場）：${choices(ORDER_STYLES)}` },
   format: { fields: { format: oneOf(ORDER_FORMATS) }, example: '{"do":"format","format":"9:16"}', means: `換畫面比例：${choices(ORDER_FORMATS)}` },
@@ -135,9 +139,10 @@ export function readOrder(value: unknown, film: FilmFacts): Order | null {
   const order: Fields = { do: value.do };
   for (const [name, read] of Object.entries(KINDS[value.do as Order["do"]].fields)) {
     const key = name.replace("?", "");
-    // AI 常把「沒有指定」寫成 null。
-    if (key !== name && (value[key] === undefined || value[key] === null)) continue;
-    const checked = read(value[key], film);
+    const given = value[key];
+    // AI 常把「沒有指定」寫成 null 或空的清單。
+    if (key !== name && (given === undefined || given === null || (Array.isArray(given) && !given.length))) continue;
+    const checked = read(given, film);
     if (checked === undefined) return null;
     order[key] = checked;
   }

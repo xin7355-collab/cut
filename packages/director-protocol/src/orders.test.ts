@@ -39,6 +39,8 @@ describe("readOrder", () => {
     expect(readOrder({ do: "filter", filter: "warm", clip: null, why: "暖" }, FILM)).toEqual({ do: "filter", filter: "warm" });
     expect(readOrder({ do: "speed", rate: 2, clip: 3 }, FILM)).toEqual({ do: "speed", rate: 2, clip: 3 });
     expect(readOrder({ do: "title", text: " 澎湖 " }, FILM)).toEqual({ do: "title", text: "澎湖" });
+    expect(readOrder({ do: "remove_bad", kinds: ["blurry", "shaky", "blurry"] }, FILM)).toEqual({ do: "remove_bad", kinds: ["blurry", "shaky"] });
+    for (const kinds of [null, []]) expect(readOrder({ do: "remove_bad", kinds }, FILM)).toEqual({ do: "remove_bad" });
     // 影片長度送出去時四捨五入過：多一點點算到片尾。
     expect(readOrder({ do: "cut", from: 38, to: 40.4 }, FILM)).toEqual({ do: "cut", from: 38, to: 40 });
   });
@@ -48,6 +50,7 @@ describe("readOrder", () => {
       null, "shorten", { do: "explode" }, { do: "constructor" }, { do: "shorten" }, { do: "shorten", seconds: 3 }, { do: "shorten", seconds: "60" }, { do: "delete_clip", clip: 4 },
       { do: "delete_clip", clip: 1.5 }, { do: "move_clip", clip: 1 }, { do: "cut", from: 5, to: 5 }, { do: "cut", from: 9, to: 3 }, { do: "cut", from: 0, to: 60 }, { do: "style", style: "toString" },
       { do: "filter", filter: "warm", clip: 0 }, { do: "speed", rate: 9 }, { do: "title", text: "" }, { do: "title", text: "字".repeat(MAX_ORDER_TEXT + 1) }, { do: "word_by_word", on: "true" },
+      { do: "remove_bad", kinds: ["same"] }, { do: "remove_bad", kinds: "blurry" },
     ];
     for (const item of wrong) expect(readOrder(item, FILM), JSON.stringify(item)).toBeNull();
   });

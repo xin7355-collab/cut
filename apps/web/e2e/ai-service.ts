@@ -55,7 +55,7 @@ export async function fakeService(page: Page, reply: (call: ServiceCall) => Serv
   return calls;
 }
 
-export async function connect(page: Page, panel: Locator, passcode = PASSCODE) {
+export async function connect(panel: Locator, passcode = PASSCODE) {
   const settings = panel.getByTestId("ai-service-settings");
   // 已經展開時再點標題會收起來。
   if ((await settings.getAttribute("open")) === null) await settings.locator("summary").click();

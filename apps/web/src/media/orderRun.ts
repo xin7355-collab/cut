@@ -1,4 +1,4 @@
-import type { FilmFacts, Order } from "@cut/director-protocol";
+import { BAD_SHOTS, type FilmFacts, type Order } from "@cut/director-protocol";
 import type { CaptionStylePatch, EditCommand } from "@cut/editor-core";
 import { buildView, formatClock, isFrozen, isObject, OWN_KEY, withOwn, type CaptionStyleView, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { formatLength } from "../lib/format";
@@ -296,7 +296,10 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
     const findings = await tools.watch(targets);
     const seen = targets.filter(({ id }) => findings.footage.has(id) || findings.photos.has(id));
     if (!seen.length) throw new Error("看不到畫面：影片還沒連結，或這支手機解不開。");
-    const parts = badParts(draft.view, seen, findings);
+    // 只說了「晃的剪掉」就只剪晃的；說了「太暗的調亮」，暗的要留著。
+    const wanted = of("remove_bad");
+    const kinds = new Set(wanted.every((order) => order.kinds) ? wanted.flatMap((order) => order.kinds!) : (Object.keys(BAD_SHOTS) as (keyof typeof BAD_SHOTS)[]).filter((kind) => kind !== "dark" || !of("brighten").length));
+    const parts = badParts(draft.view, seen, findings).filter(({ reasons }) => reasons.some((reason) => reason === "same" || kinds.has(reason)));
     const alike = parts.filter(({ reasons }) => reasons.includes("same")).length;
     const spoken = parts.filter((part) => part.spoken && !part.reasons.includes("same")).length;
     const left = [
@@ -304,7 +307,7 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
       spoken ? `有 ${spoken} 處拍壞，但那時候正在講話，沒有剪。` : "",
     ].filter(Boolean);
     const sure = parts.filter(surelyBad);
-    if (!sure.length) throw new Error(left.length ? left.join("") : "沒有找到太暗、晃得厲害、模糊的畫面。");
+    if (!sure.length) throw new Error(left.length ? left.join("") : `沒有找到${[...kinds].map((kind) => BAD_SHOTS[kind]).join("、")}的畫面。`);
     const { commands, ranges, seconds, nothingLeft } = removeParts(draft.view, sure, { newId });
     if (nothingLeft) throw new Error("整支都拍壞了，全部剪掉就沒有影片了。");
     draft.apply(commands);

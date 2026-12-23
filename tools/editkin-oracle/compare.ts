@@ -4,7 +4,7 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, EDITKIN_FORMATTING, isObject, newGraphic, newMediaAsset, newTimelineClip, OWN_KEY, parseEditkinText,
+  asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, EDITKIN_FORMATTING, newGraphic, newMediaAsset, newTimelineClip, OWN_KEY, parseEditkinText,
   serializeEditkin, type JsonObject, type MediaAssetKind, type NewGraphicFields,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";

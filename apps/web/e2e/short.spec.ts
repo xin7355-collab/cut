@@ -171,7 +171,7 @@ test("請 AI 看字幕挑句子：只送字幕；AI 說不要的不會出現；�
   await card.getByText("更多設定").click();
   await card.getByLabel("怎麼挑").selectOption("ai");
   await expect(card.getByRole("button", { name: "開始剪" })).toBeDisabled();
-  await connect(page, card);
+  await connect(card);
   await card.getByRole("button", { name: "開始剪" }).click();
   const result = page.getByTestId("auto-short-result");
   await expect(result).toContainText(/第 1 版剪好了：.*照講的話挑/, { timeout: 60_000 });

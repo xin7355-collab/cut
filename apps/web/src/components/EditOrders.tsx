@@ -73,6 +73,7 @@ export function EditOrders({ controller, view, prefs, onPrefs, onReview, onDone 
   const ai = answer?.key === key ? answer : null;
   const orders = ai?.orders ?? heard.orders;
   const unknown = ai ? [] : heard.unknown;
+  const talk = ai ? [] : heard.talk;
   const hints = [...heard.hints, ...(ai?.cannot ? [ai.cannot] : [])];
   const wanted = orders.filter((order) => !off.has(keyOf(order)));
   const problems = new Map(orders.map((order) => [order, orderProblem(order, wanted, { view, history })]));
@@ -181,10 +182,14 @@ export function EditOrders({ controller, view, prefs, onPrefs, onReview, onDone 
       ) : null}
       {hints.length ? <ul className="list-disc space-y-1 pl-5" data-testid="edit-orders-hints">{hints.map((hint) => <li key={hint}>{hint}</li>)}</ul> : null}
       {unknown.length ? (
-        <p className="text-amber-200" data-testid="edit-orders-unknown">
-          聽不懂{unknown.map((text) => `「${text}」`).join("、")}：換個說法，或挑上面的例子來改。{notReady ? "也可以設定免費的 AI 服務，請 AI 來看。" : ""}
+        // 別的都聽懂了，剩下的不一定是要求：說沒照做就好，不要像出錯。
+        <p className={orders.length ? "" : "text-amber-200"} data-testid="edit-orders-unknown">
+          {orders.length ? "沒照做" : "聽不懂"}{unknown.map((text) => `「${text}」`).join("、")}：{orders.length ? "要改的話換個說法再說一次。" : "換個說法，或挑上面的例子來改。"}{notReady ? "也可以設定免費的 AI 服務，請 AI 來看。" : ""}
         </p>
       ) : null}
+      {said && !ai && !orders.length && !hints.length && !unknown.length ? <p data-testid="edit-orders-nothing">聽到了，這句沒有要改什麼。</p>
+        // 聽錯的話使用者才看得出來：以為自己說了要改，這裡卻當成聊天。
+        : talk.length ? <p className="text-xs text-slate-400" data-testid="edit-orders-talk">聽起來只是在說明，沒有要改什麼：{talk.map((text) => `「${text}」`).join("、")}</p> : null}
       {asking.kind === "error" ? <AiError message={asking.message} testId="edit-orders-error" /> : null}
       {ai?.used && ai.limits ? <p className="text-xs text-slate-400">AI 次數：{usageText(ai.used, ai.limits)}</p> : null}
 
@@ -213,7 +218,7 @@ export function EditOrders({ controller, view, prefs, onPrefs, onReview, onDone 
       {(unknown.length && notReady) || asking.kind === "error" ? <AiServiceSettings settings={settings} onSaved={setSettings} /> : null}
       <Help summary="它聽得懂哪些？">
         <p>聽得懂剪多長、刪哪一段、拍壞的、空白、比例、風格、濾鏡、轉場、速度、標題、字幕、音樂大小聲這類說法，在手機上就能判斷，不用上網。它會先列出要做什麼，按了才做。</p>
-        <p>用講的沒有標點也可以；聽錯的話，在兩件事中間加個逗號就好。</p>
+        <p>用講的沒有標點也可以；聽錯的話，在兩件事中間加個逗號就好。沒聽懂的會寫「沒照做」，聽起來只是在說明的也會列出來，不會偷偷跳過。</p>
         <p>「第 3 段」是時間軸上從左邊數的第 3 段，「整支 › 順序」也看得到。只改一段時，直接點那一段改最快。</p>
         <p>它看不懂畫面在演什麼、是誰，所以「留下有小孩笑的地方」做不到。</p>
       </Help>

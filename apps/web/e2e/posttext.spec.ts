@@ -37,7 +37,7 @@ test("AI 寫標題、簡介、Hashtag：送字幕和自己寫的說明；可以�
   const ask = card.getByRole("button", { name: "請 AI 寫標題和簡介" });
   await expect(ask).toBeDisabled();
   await expect(card).toContainText("還沒設定 AI 服務");
-  await connect(page, card);
+  await connect(card);
   await expect(card.getByTestId("ai-service-check")).toContainText("連線成功");
   // 沒有字幕、也沒寫在拍什麼：AI 只能亂編，不給按。
   await expect(card).toContainText("沒有東西可以給 AI 看");
@@ -97,7 +97,7 @@ test("放到片頭：輸出的影片裡看得到；再選別的標題是換掉�
   await page.getByTestId("video-input").setInputFiles([media.blue]);
   await expect(clipButtons(page)).toHaveCount(1);
   const card = await openPost(page);
-  await connect(page, card);
+  await connect(card);
   await card.getByLabel("這支影片在拍什麼").fill("去澎湖");
   await card.getByRole("button", { name: "請 AI 寫標題和簡介" }).click();
   const draft = card.getByTestId("post-draft");
