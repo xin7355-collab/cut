@@ -26,6 +26,19 @@ export function formatLength(seconds: number): string {
   return `${Math.floor(whole / 60)} 分 ${whole % 60} 秒`;
 }
 
+/** 給人看的剩下多久：「約剩 45 秒」「約剩 2 分 5 秒」。 */
+export function formatLeft(seconds: number): string {
+  const whole = Math.max(1, Math.ceil(seconds));
+  return whole >= 60 ? `約剩 ${Math.floor(whole / 60)} 分 ${whole % 60} 秒` : `約剩 ${whole} 秒`;
+}
+
+/** 照目前的速度，還要幾秒。elapsed 是做了幾毫秒，done、rest 是做完、剩下的百分比。剛開始估不準、快好了不用說：都是 null。 */
+export function secondsLeft(elapsed: number, done: number, rest: number): number | null {
+  if (elapsed < 5000 || done < 2) return null;
+  const seconds = (elapsed / 1000) * (rest / done);
+  return seconds < 10 ? null : seconds;
+}
+
 /** 給人看的時間點：「12/23 下午02:32」。 */
 export function formatWhen(time: number): string {
   return new Date(time).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });

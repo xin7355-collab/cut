@@ -18,14 +18,11 @@ import { measureText } from "./titles";
 
 /** 自動剪輯要瀏覽器才做得到的事：看影片、聽聲音、找拍子、找人、問 AI。流程在 autoShort.ts（一鍵短影音）和 orderRun.ts（用說的剪）。 */
 
-/** 剪一支短影音，每一步大約佔全部時間的哪一段：看畫面要一格一格解，最久。 */
-const STAGES = {
-  watch: { text: "一格一格看畫面", from: 0, to: 0.7 },
-  ask: { text: "請 AI 看字幕", from: 0, to: 0.7 },
-  listen: { text: "聽每一段的聲音", from: 0.7, to: 0.85 },
-  beats: { text: "找音樂的拍子", from: 0.85, to: 0.92 },
-  people: { text: "找畫面裡的人", from: 0.92, to: 1 },
-} as const;
+/** 剪一支短影音，做到哪一步大約是幾成（進度條、「約剩幾分鐘」用）：看畫面要一格一格解，最久。 */
+const [WATCHED, BEATS_FOUND] = [0.85, 0.92];
+
+/** 聽聲音佔幾成：畫面最多挑一分多鐘來看（skim.ts），聲音要整支聽完，影片越長佔得越多。真的 WebKit 量過，二十分鐘的影片約四成。 */
+const listenShare = (seconds: number) => Math.min(0.6, seconds / (seconds + 2000));
 
 /** 上一次聽到的、AI 上一次的回答：按「換一版」時影片沒變，不用再等一次、也不多用掉免費次數。 */
 let heard: { key: string; levels: SilenceLevels | null } | null = null;
@@ -45,17 +42,19 @@ export interface ShortToolOptions {
 }
 
 export function shortTools({ media, signal, settings, onStage }: ShortToolOptions): ShortTools {
-  const progress = (name: keyof typeof STAGES) => {
-    const { text, from, to } = STAGES[name];
+  const progress = (text: string, from: number, to: number) => {
     const report = (fraction: number) => onStage(text, fraction, from + (to - from) * fraction);
     report(0);
     return report;
   };
+  /** 聽完是幾成；之前聽過、不用再聽是 0，進度才不會一開始就跳一段。 */
+  let listened = 0;
 
   const listen = async (view: ProjectView): Promise<SilenceLevels | null> => {
     const key = soundKey(view, media);
     if (heard?.key !== key) {
-      const levels = await measureSilenceLevels(view, media, silenceTargets(view), { signal, onProgress: progress("listen") }).catch((error: unknown) => {
+      listened = listenShare((mainVideoTrack(view)?.clips ?? []).reduce((sum, { duration }) => sum + duration, 0));
+      const levels = await measureSilenceLevels(view, media, silenceTargets(view), { signal, onProgress: progress("聽每一段的聲音", 0, listened) }).catch((error: unknown) => {
         // 都是照片、影片沒錄到聲音、舊 iPhone 解不開聲音：只看畫面挑就好。
         if (error instanceof SilenceError) return null;
         throw error;
@@ -68,7 +67,7 @@ export function shortTools({ media, signal, settings, onStage }: ShortToolOption
   const ask = async (lines: readonly Line[], seconds: number) => {
     const key = JSON.stringify([seconds, lines]);
     if (answered?.key !== key) {
-      const report = progress("ask");
+      const report = progress("請 AI 看字幕", 0, WATCHED);
       const { verdicts, failures } = await askDirector(settings, planParts(lines, "short", seconds), { signal, onProgress: ({ part, parts }) => report((part - 1) / parts) });
       answered = { key, answer: { removed: new Set(verdicts.keys()), notes: failures.map(({ index, message }) => `AI 沒看完第 ${index} 段字幕，那一段是手機自己挑的：${message}`) } };
     }
@@ -80,14 +79,14 @@ export function shortTools({ media, signal, settings, onStage }: ShortToolOption
     measure: measureText,
     newId: () => globalThis.crypto.randomUUID(),
     signal,
-    watch: (clips) => watchForBadTakes(clips, media, { signal, onProgress: progress("watch") }),
+    watch: (clips, skim) => watchForBadTakes(clips, media, { signal, onProgress: progress("一格一格看畫面", listened, WATCHED) }, skim),
     listen,
     beats: async (song) => {
       const linked = media.get(song.assetId);
       if (!linked) throw new Error("音樂檔還沒連結，到「專案」選擇它");
-      return measureBeats(linked, usedRange(song), { signal, onProgress: progress("beats") });
+      return measureBeats(linked, usedRange(song), { signal, onProgress: progress("找音樂的拍子", WATCHED, BEATS_FOUND) });
     },
-    people: (clips: readonly ClipView[], fps) => scanPeople(clips, media, { fps, signal, onProgress: progress("people") }),
+    people: (clips: readonly ClipView[], fps) => scanPeople(clips, media, { fps, signal, onProgress: progress("找畫面裡的人", BEATS_FOUND, 1) }),
     takenAt: (clips) => readTakenTimes(clips, media),
     ask,
   };

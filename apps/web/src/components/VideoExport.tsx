@@ -10,7 +10,7 @@ import { useMedia } from "../media/library";
 import { AUDIO_BITRATE, buildRenderPlan, estimateBytes, type QualityId } from "../media/plan";
 import { measureText } from "../media/titles";
 import { onVisionStatus, visionStatus } from "../media/vision";
-import { formatBytes, formatWhen } from "../lib/format";
+import { formatBytes, formatLeft, formatWhen } from "../lib/format";
 import { startStep } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
 import { holdReload } from "../lib/updateGate";
@@ -56,8 +56,7 @@ function remaining(status: Rendering): string {
   if (status.stage === "fonts") return "下載字型中…";
   if (status.stage) return PREPARING[status.stage].note;
   if (status.done < 1 || status.elapsedMs < 2000) return "估算剩餘時間中…";
-  const seconds = Math.ceil(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
-  return seconds >= 60 ? `約剩 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `約剩 ${seconds} 秒`;
+  return formatLeft(((status.total - status.done) * status.elapsedMs) / status.done / 1000);
 }
 
 /** 做到哪裡了（中斷紀錄用）。 */

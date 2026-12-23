@@ -117,7 +117,7 @@
   - 一次輸出多種比例（0.18.0）：`media/formats.ts`（換比例，「畫面比例」也用它）＋`exportVersions.ts`（一支一支做，失敗、取消都留著做好的）＋`components/ExportFormats.tsx`、`ExportResults.tsx`。
     分享檔案一律用 `lib/share.ts` 的 `shareFiles()`；好幾支加起來 200 MB 以內才一起給（WebKit 會整個讀進記憶體），一支就超過的給「改用下載」。做好的留在 `exportCache.ts`，網頁被關掉還能再存。
   - 自動剪輯（0.19.0，流程都 Node 可測；看影片、聽聲音、問 AI 由 `media/shortTools.ts` 給，單元測試給假的）：
-    一鍵短影音 `media/autoShort.ts`（流程）＋`shots.ts`（挑畫面、對拍子）＋`keyLines.ts`（挑句子）＋`action.ts`（有沒有東西在動）＋`components/AutoShort.tsx`；風格 `editStyles.ts`。
+    一鍵短影音 `media/autoShort.ts`（流程）＋`shots.ts`（挑畫面、對拍子）＋`skim.ts`（影片很長時先看哪裡）＋`keyLines.ts`（挑句子）＋`action.ts`（有沒有東西在動）＋`components/AutoShort.tsx`；風格 `editStyles.ts`。
     用說的剪 `media/orders.ts`（一段話 → 要做的事）＋`orderBreaks.ts`（沒標點時從哪裡切開）＋`orderRules.ts`（一小句的規則：新說法加在這裡，也加測試）＋`orderPlaces.ts`（幾秒、第幾段）＋`orderMissed.ts`（漏掉的要說）
     → `orderRun.ts`（照做）＋`components/EditOrders.tsx`；動作清單在 `director-protocol/src/orders.ts`，手機和 AI 共用。程式要跑在 iOS 16.0：正規表示式不能用 `(?<=`、`(?<!`。
     一次做很多修改用 `media/draft.ts` 的 `Draft`，做好用 `state/adopt.ts` 換上去（一筆復原）；「換一版」靠 `state/session.ts` 的 `shortHistory()`。

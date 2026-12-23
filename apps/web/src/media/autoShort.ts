@@ -22,6 +22,7 @@ import { punchCommands } from "./punch";
 import { lostCommands } from "./removeParts";
 import { chooseShots, paceOf, partsOf, phrasesIn, STEP, timeShots, worthOf, type Shot, type Worth } from "./shots";
 import { cutDownTo, cutTargets, type SilenceLevels, type TimeRange } from "./silence";
+import { planSkim, type SkimPlan } from "./skim";
 import { DEFAULT_ZOOM, planSlowZoom } from "./slowZoom";
 import { orderByTime } from "./takenAt";
 import { headline, type TitleLook } from "./titleStyles";
@@ -76,7 +77,8 @@ export interface ShortTools {
   newId: () => string;
   /** 使用者按了取消。 */
   signal: AbortSignal;
-  watch: (clips: readonly ClipView[]) => Promise<Watched>;
+  /** 一格一格看過這些片段。給 skim 就是不必看完：影片很長時照它的順序看，看夠了就停。 */
+  watch: (clips: readonly ClipView[], skim?: SkimPlan) => Promise<Watched>;
   /** 時間軸每一格多大聲；這支手機量不到、影片沒有聲音是 null。 */
   listen: (view: ProjectView) => Promise<SilenceLevels | null>;
   beats: (song: Song) => Promise<SongBeats | null>;
@@ -281,11 +283,15 @@ export async function makeShort(base: JsonObject, options: ShortOptions, tools: 
     shots = timeShots(inOrder([...whole, ...sentenceShots(chosen)]), worths, { target: options.seconds, fps, length: pace.shot, beats: [] });
     notes.push("只留了有講話的地方；沒講話的畫面都剪掉了。");
   } else {
-    const findings = await tools.watch(clips);
+    // 先聽再看：影片很長時不會每一格都看，大聲的地方先看。
+    const levels = await tools.listen(view);
+    const findings = await tools.watch(clips, planSkim(view, clips.filter(({ id }) => !fixed.has(id)), levels, { seconds: options.seconds, take }));
     const bad = badParts(view, clips, findings);
-    const worths = worthOf(view, clips, { findings, bad, levels: await tools.listen(view), fixed, lines });
+    const worths = worthOf(view, clips, { findings, bad, levels, fixed, lines });
     avoided = bad.length;
-    const unseen = clips.filter(({ id }) => !fixed.has(id) && !findings.footage.has(id) && !findings.photos.has(id)).length;
+    const { partly } = findings;
+    if (partly) notes.push(`影片很長，只挑了 ${formatLength(partly.seconds)} 來看（全部 ${formatLength(partly.total)}），可能漏掉精彩的。想從哪一段挑，先把其他的剪掉再剪一次。`);
+    const unseen = clips.filter(({ id }) => !fixed.has(id) && !findings.footage.has(id) && !findings.photos.has(id) && !partly?.missed.has(id)).length;
     if (unseen) notes.push(`${unseen} 段看不到畫面（影片還沒連結，或這支手機解不開），沒有用到。`);
     const wish = { target: options.seconds, length: pace.shot, take, used };
     const chosen = chooseShots(worths, wish);

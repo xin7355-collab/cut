@@ -1,7 +1,8 @@
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { connect, fakeService, installTranscript, SERVICE } from "./ai-service";
 import { openAutoCaptions } from "./autocaptions-steps";
-import { makeFootage, shake } from "./footage";
+import { makeFootage, makeLongFootage, shake } from "./footage";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav, openProjectTool, selectClip } from "./helpers";
 import { areaColor, downloadAudio, downloadVideo, exportAudio, exportVideo, makeTalkVideo, probe, test, tone } from "./media";
 
@@ -87,6 +88,45 @@ test("照畫面剪：長度剛好、拍壞的不用、直式留模糊背景、�
   // 片頭 3 秒有白底黑字的標題（Vlog 風格的樣式），之後沒有。
   const light = (time: number) => areaColor(file, time, { x: 180, y: 135, width: 360, height: 90 }).reduce((sum, value) => sum + value, 0) / 3;
   expect(light(1.5) - light(6)).toBeGreaterThan(50);
+});
+
+/** 主畫面用了影片的第幾秒到第幾秒（從存出來的專案檔看）。 */
+async function usedSeconds(page: Page): Promise<Array<[number, number]>> {
+  await nav(page, "匯出").click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "儲存專案檔" }).click();
+  const saved = JSON.parse(await readFile(await (await download).path(), "utf8")) as { tracks: Array<{ id: string; clips: Array<{ sourceStart: number; duration: number }> }> };
+  await nav(page, "時間軸").click();
+  return saved.tracks.find(({ id }) => id === "video-main")!.clips.map(({ sourceStart, duration }) => [sourceStart, sourceStart + duration]);
+}
+
+test("影片很長：不用全部看完就剪得出來，說清楚看了多少；換一版不用重看", async ({ page, media }) => {
+  test.setTimeout(150_000);
+  // 看夠了、又等了一分鐘才會停：讓時鐘走快二十倍，不用真的等。
+  await page.addInitScript(() => {
+    const real = performance.now.bind(performance);
+    performance.now = () => real() * 20;
+  });
+  await page.goto("./");
+  await page.getByTestId("video-input").setInputFiles([makeLongFootage(media.dir, "long.mp4", 240)]);
+  await expect(clipButtons(page)).toHaveCount(1);
+  const card = await openShort(page);
+  await card.getByLabel("剪成多長").selectOption("15");
+  await card.getByLabel(/^剪輯風格/).selectOption("plain");
+  await card.getByRole("button", { name: "開始剪" }).click();
+  await expect(card.getByTestId("auto-short-progress")).toContainText(/約剩 \d+ (分|秒)/);
+  const [result, notes] = [page.getByTestId("auto-short-result"), page.getByTestId("auto-short-notes")];
+  await expect(result).toContainText(/第 1 版剪好了：15\.0 秒/, { timeout: 90_000 });
+  await expect(notes).toContainText(/影片很長，只挑了 [1-3] 分 \d+ 秒 來看（全部 4 分 0 秒），可能漏掉精彩的。/);
+  const first = await usedSeconds(page);
+  for (const [from] of first) expect(from, "前兩分鐘全黑，一個都不能用").toBeGreaterThanOrEqual(119.9);
+
+  await openShort(page);
+  await card.getByRole("button", { name: "換一版（第 2 版）" }).click();
+  await expect(result).toContainText(/第 2 版剪好了：15\.0 秒/, { timeout: 60_000 });
+  const second = await usedSeconds(page);
+  for (const [from] of second) expect(from).toBeGreaterThanOrEqual(119.9);
+  expect(second).not.toEqual(first);
 });
 
 test("剪的時候又改了專案：照樣換成剪好的，但先說清楚，改過的按復原拿得回來", async ({ page, media }) => {

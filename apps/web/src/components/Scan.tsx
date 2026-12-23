@@ -3,6 +3,7 @@ import type { ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { useMedia, type LinkedMedia } from "../media/library";
 import { VisionError } from "../media/vision";
+import { formatLeft, secondsLeft } from "../lib/format";
 import { startStep, type StepKind } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
 import { holdReload } from "../lib/updateGate";
@@ -80,12 +81,22 @@ export function useScan(controller: SessionController, view: ProjectView) {
 }
 
 export function ScanProgress({ label, name, percent, testId, onCancel }: { label: string; name: string; percent: number; testId: string; onCancel: () => void }) {
+  const [left, setLeft] = useState<number | null>(null);
+  const progress = useRef({ since: performance.now(), from: 0, last: 0 });
+  useEffect(() => {
+    const now = performance.now();
+    // 換了一步（下載完換找人、照說的做下一件）：百分比從頭算，速度也重新估。
+    if (percent < progress.current.last) progress.current = { since: now, from: percent, last: percent };
+    progress.current.last = percent;
+    setLeft(secondsLeft(now - progress.current.since, percent - progress.current.from, 100 - percent));
+  }, [percent]);
   return (
     <div className="space-y-2 rounded-xl bg-slate-900/70 p-3 text-sm" data-testid={testId}>
       <p>{label}</p>
       <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${percent}%` }} />
       </div>
+      {left === null ? null : <p className="text-xs text-slate-400">{formatLeft(left)}{left >= 60 ? "。先留在「時間軸」，切到別的分頁會停掉。" : ""}</p>}
       <Button tone="ghost" className="w-full" onClick={onCancel}>取消</Button>
     </div>
   );

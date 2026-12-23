@@ -8,6 +8,7 @@ import { filterOf } from "./color";
 import { EDIT_STYLES, partsOfStyle, titleLookOf, type EditStyle } from "./editStyles";
 import { CANVAS_FORMATS } from "./placement";
 import { PUNCH_SCALE } from "./punch";
+import { stitch, type SkimPlan } from "./skim";
 import { edit, footage, GOOD, movie, shortToolsFor, soundCommands, titleCommand, viewOf } from "./testing";
 
 const TALL = { width: 1080, height: 1920 };
@@ -54,6 +55,28 @@ describe("一鍵短影音：照畫面", () => {
     // 第二版快一點、第三版慢一點。
     expect(second.clips).toBeGreaterThan(first.clips);
     expect(third.clips).toBeLessThan(second.clips);
+  });
+
+  it("影片很長沒有全部看完：只從看過的地方挑，說清楚看了多少；沒輪到的片段不會說成解不開", async () => {
+    let seen: SkimPlan["blocks"] = [];
+    const lengths = [600, 600, 8, 8];
+    const { doc, notes, seconds } = await run(movie(lengths), { seconds: 30 }, shortToolsFor({}, {
+      watch: async (clips, skim) => {
+        // 看了 25 塊就停；兩段短的剛好都沒輪到。
+        seen = skim!.blocks.filter(({ clip }) => clip.duration > 10).slice(0, 25);
+        const footages = clips.flatMap((clip) => {
+          const mine = seen.filter((block) => block.clip.id === clip.id).sort((a, b) => a.from - b.from);
+          return mine.length ? [[clip.id, stitch(mine.map(({ from, to }) => ({ from, to, footage: footage(600) })))] as const] : [];
+        });
+        return { footage: new Map(footages), photos: new Map(), portraits: [], partly: { seconds: 100, total: 1216, missed: new Set(["clip-3", "clip-4"]) } };
+      },
+    }));
+    expect(seconds).toBe(30);
+    for (const [assetId, from, to] of used(doc)) {
+      expect(seen.some((block) => block.clip.assetId === assetId && block.from <= from + 0.5 && to - 0.5 <= block.to), `${assetId} ${from}～${to}`).toBe(true);
+    }
+    expect(notes.join()).toContain("只挑了 1 分 40 秒 來看（全部 20 分 16 秒）");
+    expect(notes.join()).not.toContain("看不到畫面");
   });
 
   it("選音樂：從頭放、鋪到新的片尾，換畫面落在拍子上；再剪一次換成別首、或不要音樂", async () => {

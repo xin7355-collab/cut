@@ -75,6 +75,16 @@ export function makeFootage(dir: string, name: string, { seconds, move = { x: "0
   return path;
 }
 
+/** 很長但很小的影片（每秒 10 格）：前半支全黑，後半支一直有東西在動。幾秒就做得好，測試不用等。 */
+export function makeLongFootage(dir: string, name: string, seconds: number): string {
+  const path = join(dir, name);
+  execFileSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `testsrc2=s=320x180:r=10:d=${seconds}`, "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`,
+    "-vf", `drawbox=color=black:t=fill:enable='lt(t,${seconds / 2})',format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-g", "10", "-c:a", "aac", "-shortest", path,
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+  return path;
+}
+
 /** 白點在每一格的位置（像素，算到小數）；沒看到是 null。 */
 export function spots(file: string, size: { width: number; height: number } = SCENE): Array<{ x: number; y: number } | null> {
   const raw = execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-vf", `scale=${size.width}:${size.height},format=gray`, "-f", "rawvideo", "-"], { maxBuffer: 1024 * 1024 * 1024 });

@@ -43,19 +43,33 @@ export interface WatchOptions {
   onSeconds: (seconds: number) => void;
 }
 
-/** 看一支影片的幾段；這支手機解不開畫面的影片是 false。 */
-export async function watchFrames(linked: LinkedMedia, jobs: ReadonlyArray<Span & { watcher: Watcher }>, { signal, onSeconds }: WatchOptions): Promise<boolean> {
+/** 要看的一段，和看的人。 */
+export interface WatchJob extends Span {
+  watcher: Watcher;
+}
+
+/** 打開的一支影片：想看哪幾段就看哪幾段，看完要 close()。 */
+export interface OpenFootage {
+  watch(job: WatchJob, options: WatchOptions): Promise<void>;
+  close(): void;
+}
+
+/** 打開一支影片準備看；這支手機解不開畫面的影片是 null。 */
+export async function openFootage(linked: LinkedMedia): Promise<OpenFootage | null> {
   // 解影片的程式比較大，用到才下載。
   const [{ openAsset }, { releaseCanvas }] = await Promise.all([import("./decode"), import("./image")]);
   const asset = await openAsset(linked);
+  const sink = asset.videoSink;
+  if (!sink) {
+    asset.input.dispose();
+    return null;
+  }
   const canvas = document.createElement("canvas");
-  try {
-    const sink = asset.videoSink;
-    if (!sink) return false;
-    // 每一格都要讀回來算：放在一般記憶體的畫布，不用一直從顯示晶片搬。
-    const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true })!;
-    let rested = performance.now();
-    for (const { from, to, watcher } of jobs) {
+  // 每一格都要讀回來算：放在一般記憶體的畫布，不用一直從顯示晶片搬。
+  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true })!;
+  let rested = performance.now();
+  return {
+    async watch({ from, to, watcher }, { signal, onSeconds }) {
       let reached = from;
       for await (const sample of sink.samples(asset.startTime + from, asset.startTime + to)) {
         const time = sample.timestamp - asset.startTime;
@@ -82,10 +96,22 @@ export async function watchFrames(linked: LinkedMedia, jobs: ReadonlyArray<Span 
         }
       }
       if (to > reached) onSeconds(to - reached);
-    }
+    },
+    close() {
+      releaseCanvas(canvas);
+      asset.input.dispose();
+    },
+  };
+}
+
+/** 看一支影片的幾段；這支手機解不開畫面的影片是 false。 */
+export async function watchFrames(linked: LinkedMedia, jobs: readonly WatchJob[], options: WatchOptions): Promise<boolean> {
+  const footage = await openFootage(linked);
+  if (!footage) return false;
+  try {
+    for (const job of jobs) await footage.watch(job, options);
     return true;
   } finally {
-    releaseCanvas(canvas);
-    asset.input.dispose();
+    footage.close();
   }
 }

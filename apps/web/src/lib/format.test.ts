@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatLength } from "./format";
+import { formatBytes, formatLeft, formatLength, secondsLeft } from "./format";
 
 describe("formatBytes", () => {
   it("依大小換單位：小檔不會變成 0.0 MB，大檔用 GB", () => {
@@ -19,6 +19,25 @@ describe("formatBytes", () => {
     expect(formatBytes(-5)).toBe("0 B");
     expect(formatBytes(Number.NaN)).toBe("0 B");
     expect(formatBytes(Number.POSITIVE_INFINITY)).toBe("0 B");
+  });
+});
+
+describe("還要多久", () => {
+  it("一分鐘以上寫幾分幾秒；不會寫成「0 秒」「60 秒」", () => {
+    expect(formatLeft(0.2)).toBe("約剩 1 秒");
+    expect(formatLeft(45)).toBe("約剩 45 秒");
+    expect(formatLeft(59.3)).toBe("約剩 1 分 0 秒");
+    expect(formatLeft(124.2)).toBe("約剩 2 分 5 秒");
+  });
+
+  it("照目前的速度估；剛開始估不準、快好了不用說", () => {
+    expect(secondsLeft(30_000, 10, 90)).toBeCloseTo(270, 6);
+    expect(secondsLeft(60_000, 50, 50)).toBeCloseTo(60, 6);
+    expect(secondsLeft(4000, 10, 90)).toBeNull();
+    expect(secondsLeft(20_000, 1, 99)).toBeNull();
+    expect(secondsLeft(60_000, 95, 5)).toBeNull();
+    // 換了一步之後從 0 重新算：還沒有進度，不會除以零。
+    expect(secondsLeft(6000, 0, 100)).toBeNull();
   });
 });
 
