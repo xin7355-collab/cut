@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseEditkinText, serializeEditkin } from "@cut/project-adapter";
+import { BLACK_BACKDROP, buildView, createPhoneProject, parseEditkinText, serializeEditkin, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import {
   applyToSession, exportSession, hasChanges, markExported, MAX_REPLAY, needsExport, needsReview, openSession, redoSession, resetSession, restoreSession,
@@ -175,5 +175,87 @@ describe("工作階段", () => {
     // CRLF 會被記住並照樣寫回，不算排版不同；冒號後少空白才是 Editkin 不會寫出的排版。
     expect(needsReview(open(TEXT.replace(/\n/g, "\r\n")))).toBe(false);
     expect(needsReview(open(TEXT.replace('"revision": 3', '"revision":3')))).toBe(true);
+  });
+});
+
+describe("手機上做的專案：空的地方沒選過放什麼，就放模糊的同一個畫面", () => {
+  const { text: MADE } = createPhoneProject([{ name: "wide.mov", duration: 4, width: 1920, height: 1080 }], { name: "旅行", newId: () => "one", now: new Date("2026-12-20T00:00:00Z") });
+  const META = { key: "key-1", fileName: "旅行.editkin.json", createdAt: 1, origin: "phone" as const };
+  const made = (): Session => {
+    const session = openSession(META.fileName, MADE, META.key, META.createdAt, "phone");
+    if (!("history" in session)) throw new Error(session.message);
+    return session;
+  };
+  const edges = (session: Session) => buildView(session.history.present).backdrop;
+  const steps = ({ history: { past, present, future } }: Session) => [...past.map((step) => step.doc), present, ...future.map((step) => step.doc)].map((doc) => buildView(doc).backdrop);
+  /** 尾巴剪掉幾秒。 */
+  const trim = (session: Session, seconds = 1) => applyToSession(session, { type: "trim_clip_end", clipId: "clip-one", seconds }, 10);
+  const back = (state: ReturnType<typeof snapshot>, meta: Omit<typeof META, "origin"> & { origin?: "phone" | "file" } = META): Session => {
+    const restored = restoreSession(meta, MADE, state);
+    if (!("history" in restored)) throw new Error(restored.message);
+    return restored;
+  };
+  /** 0.20.0 存在手機裡的樣子：內容裡沒有這個設定。 */
+  const asBefore = (text: string): string => {
+    const parsed = parseEditkinText(text);
+    if (!parsed.ok) throw new Error(parsed.message);
+    const { cut: _, ...rest } = parsed.doc;
+    return serializeEditkin(rest, parsed.formatting);
+  };
+
+  it("新做的：不算修改過、不用復原；電腦存的檔案不動（黑的，和 Editkin 一樣）", () => {
+    expect([edges(made()), hasChanges(made()), made().log.length]).toEqual(["blur", false, 0]);
+    expect([edges(open()), sessionText(open())]).toEqual([null, TEXT]);
+    expect(edges(resetSession(trim(made())))).toBe("blur");
+  });
+
+  it("以前做到一半的：打開就是模糊的，每一步復原、重做都在，復原回去也不會變回黑的", () => {
+    const now = undoSession(trim(trim(made())));
+    const state = snapshot(now);
+    const old = { ...state, currentText: asBefore(state.currentText) };
+    expect(old.currentText).not.toBe(state.currentText);
+    const restored = back(old);
+    expect(restored.historyRestored).toBe(true);
+    expect(steps(restored)).toEqual(["blur", "blur", "blur"]);
+    expect(sessionText(restored)).toBe(state.currentText);
+    // 存回去的已經有這個設定：下次打開一樣接得起來。
+    expect(back(snapshot(restored)).historyRestored).toBe(true);
+    // 一步都沒改過的也是。
+    const untouched = back({ currentText: MADE, log: [], redo: [] });
+    expect([edges(untouched), hasChanges(untouched), untouched.historyRestored]).toEqual(["blur", false, true]);
+    // 同一份檔案當成電腦專案打開：照檔案裡寫的。
+    expect(edges(back({ currentText: MADE, log: [], redo: [] }, { ...META, origin: "file" }))).toBeNull();
+  });
+
+  it("以前選過模糊又改回黑色的：打開不會丟掉復原紀錄", () => {
+    const choose = (session: Session, backdrop: "blur" | null) => applyToSession(session, { type: "set_project_own", patch: { backdrop } }, 10);
+    const state = snapshot(choose(choose(made(), "blur"), null));
+    const restored = back({ ...state, currentText: asBefore(state.currentText) });
+    expect([restored.historyRestored, edges(restored), restored.history.past.length]).toEqual([true, "blur", 2]);
+  });
+
+  it("自己選了黑色：之後怎麼改、重新打開都是黑的；復原就回到模糊", () => {
+    const black = trim(applyToSession(made(), { type: "set_project_own", patch: { backdrop: BLACK_BACKDROP } }, 10));
+    const restored = back(snapshot(black));
+    expect([restored.historyRestored, steps(restored)]).toEqual([true, ["blur", null, null]]);
+    expect(edges(undoSession(undoSession(restored)))).toBe("blur");
+  });
+
+  it("回到以前存的版本：也是模糊的；和現在只差這個設定的，不多一筆紀錄", () => {
+    const short = trim(made());
+    const saved = asBefore(sessionText(short));
+    expect(replaceDocument(short, { label: "回到版本「短版」", text: saved })).toBe(short);
+    const restored = replaceDocument(trim(short), { label: "回到版本「短版」", text: saved, kind: "restore" }, 40);
+    if (!("history" in restored)) throw new Error(restored.message);
+    expect(sessionText(restored)).toBe(sessionText(short));
+    const again = back(snapshot(restored));
+    expect([again.historyRestored, steps(again)]).toEqual([true, ["blur", "blur", "blur", "blur"]]);
+  });
+
+  it("修改紀錄接不起來、只留得住目前內容的：一樣補上", () => {
+    const state = snapshot(trim(trim(made())));
+    const restored = back({ ...state, currentText: asBefore(state.currentText), log: state.log.slice(0, 1) });
+    expect([restored.historyRestored, edges(restored)]).toEqual([false, "blur"]);
+    expect((restored.history.present as JsonObject & { cut: JsonObject }).cut).toEqual({ backdrop: "blur" });
   });
 });

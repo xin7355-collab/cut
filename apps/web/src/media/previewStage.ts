@@ -33,7 +33,8 @@ export function elementSource(element: PictureElement | null): FrameSource | nul
   const height = video ? element.videoHeight : element.naturalHeight;
   const ready = video ? element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !element.seeking : element.complete;
   if (!ready || !width || !height) return null;
-  return { width, height, ...(video ? { moment: shownMoment(element) } : {}), draw: (ctx, rect) => ctx.drawImage(element, rect.x, rect.y, rect.width, rect.height) };
+  // 同一個 <img> 會換著顯示不同的照片：用現在真的顯示的那個網址分辨是哪一張。
+  return { width, height, ...(video ? { moment: shownMoment(element) } : { still: element.currentSrc }), draw: (ctx, rect) => ctx.drawImage(element, rect.x, rect.y, rect.width, rect.height) };
 }
 
 /** 影片或照片某一刻的靜止畫面。影音函式庫用到才下載：不用這種轉場的人不必多等。 */

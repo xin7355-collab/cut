@@ -119,7 +119,7 @@ export class TrackFrames {
           if (gradedOnce(segment)) gradeRaster(raster, segment.grade!, graders.get(this.use));
         }
       }
-      return stillFrames(this.still && rasterSource(this.still.raster, gradedOnce(segment)));
+      return stillFrames(this.still && { ...rasterSource(this.still.raster, gradedOnce(segment)), still: this.still });
     }
     const asset = opened.get(segment.assetId)!;
     const timestamps = frameTimestamps(segment, asset, fps, firstFrame, frameCount);

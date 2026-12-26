@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openProjectTool, openTool, seekSeconds, selectClip } from "./helpers";
+import { chooseBackdrop, clipButtons, expect, expectNoHorizontalOverflow, fixture, nav, openProjectTool, openTool, seekSeconds, selectClip } from "./helpers";
 import { areaColor, downloadVideo, exportVideo, makeVideo, probe, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
@@ -40,11 +40,10 @@ test("畫面比例：橫的影片改直式、全部填滿、轉 90°、往下移
   const layer = page.getByTestId("preview-layer");
   const frame = layer.locator("..");
 
-  // 第一支是橫的：畫布是 16:9。改成 9:16 直式：預覽框跟著變直，片段還是完整顯示（上下黑邊）。
-  await openProjectTool(page, "整支");
+  // 第一支是橫的：畫布是 16:9。改成 9:16 直式：預覽框跟著變直，片段還是完整顯示。空的地方選黑色，和 Editkin 一樣。
+  await chooseBackdrop(page, "黑色");
   const canvas = page.getByTestId("canvas-picker");
   await expect(canvas.locator("summary")).toContainText("16:9 橫式");
-  await canvas.locator("summary").click();
   await canvas.getByLabel("畫面比例", { exact: true }).selectOption("9:16");
   await expect(page.getByRole("button", { name: "復原：畫面比例：9:16 直式" })).toBeVisible();
   await expect(canvas.locator("summary")).toContainText("9:16 直式");

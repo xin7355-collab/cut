@@ -23,6 +23,8 @@ export interface FrameSource {
   graded?: boolean;
   /** 影片的哪一格（檔案裡的時間）：防手震照它查這一格要移多少；放慢時同一格會連續給好幾次，人在哪只要算一次。 */
   moment?: number;
+  /** 整段都是同一張（照片、定格）：是哪一張。模糊背景做一次就能一直用；影片每一格都不一樣，沒有這個。 */
+  still?: unknown;
   /** 人像去背：這一格裡人在哪；還沒算好是沒有（照原樣畫）。 */
   person?: PersonMask;
   /** 去背後放在後面的照片。 */
@@ -33,8 +35,8 @@ export interface FrameSource {
 
 /** 最糊的時候模糊多大（標準差佔畫面高度的比例）。 */
 const BLUR_SHARE = 0.04;
-/** 模糊背景：糊到看得出顏色和大概的形狀，再暗一點，前面的畫面才跳得出來。 */
-const BACKDROP_BLUR = 0.5;
+/** 模糊背景：糊到只剩顏色、認不出是什麼（認得出來會搶走注意力），再暗一點，前面的畫面才跳得出來。糊多少照短邊算，直的、橫的看起來才一樣。 */
+const BACKDROP_BLUR = 1;
 const BACKDROP_SHADE = "rgba(0, 0, 0, 0.25)";
 /** 去背後的模糊背景：先縮成這麼大（長邊）把人擦掉，再縮到這麼小（模糊）。後面那個是照輸出畫面的長邊算。 */
 const BEHIND_SIZE = 320;
@@ -47,13 +49,32 @@ const GRADE_STEP = 64;
 type Context = CanvasRenderingContext2D;
 
 /**
- * 主畫面的預覽要不要用畫布畫：有「前後兩段同時出現」或模糊、故障感的轉場，黑邊要換成別的背景，去背，用 CSS 做不出來；
+ * 主畫面的預覽要不要用畫布畫：有「前後兩段同時出現」或模糊、故障感的轉場，空的地方要放東西，去背，用 CSS 做不出來；
  * 防手震每一格移的都不一樣，用 CSS 移的話會和 <video> 換格的時間對不上，反而更抖。
+ * 手機上做的專案預設放模糊的背景：每一段都剛好蓋滿的話看不到它，照樣用 <video>，手機才不會白白變燙。
+ * sizeOf：這一段的影片、照片本身多大；還不知道的當作會露出來。
  */
-export function needsStage(segments: readonly VisualSegment[], backdrop: Backdrop | null): boolean {
-  return backdrop !== null
+export function needsStage(segments: readonly VisualSegment[], project: Size & Pick<StageProject, "backdrop">, sizeOf: (segment: VisualSegment) => Size | null): boolean {
+  const { backdrop } = project;
+  const covered = (segment: VisualSegment) => {
+    const source = sizeOf(segment);
+    return source !== null && covers(source, segment.transform, project, project);
+  };
+  return (backdrop === "blur" ? !segments.every(covered) : backdrop !== null)
     || segments.some((segment) => isCutOut(segment) || segment.steady !== undefined || needsPrevious(segment.transitions)
       || [segment.transitions?.in, segment.transitions?.out].some((item) => item?.kind === "blur" || item?.kind === "glitch"));
+}
+
+/** 片段原本的擺法（不算轉場）就蓋滿整個畫面。慢慢推近只會更大，不用另外算。size 是畫布多大，project 是片段的位置用哪個大小記的。 */
+export function covers(source: Size, transform: TransformView | undefined, size: Size, project: Size): boolean {
+  const content = snapped(containRect(source.width, source.height, size), size);
+  const back = inverseOf(placementOf(NO_EFFECT, transform, size, project) ?? IDENTITY);
+  // 畫布的四個角換回片段自己的座標：全部落在畫面內容裡就是蓋滿了（差不到半個像素不算）。
+  return back !== null && [[0, 0], [size.width, 0], [0, size.height], [size.width, size.height]].every(([px, py]) => {
+    const x = back.a * px! + back.c * py! + back.e;
+    const y = back.b * px! + back.d * py! + back.f;
+    return x >= content.x - 0.5 && x <= content.x + content.width + 0.5 && y >= content.y - 0.5 && y <= content.y + content.height + 0.5;
+  });
 }
 
 /** 這一刻片段自己的變化：轉場，加上鏡頭慢慢推近、拉遠。 */
@@ -113,6 +134,8 @@ export class Stage {
   private readonly layers = new Map<string, Context>();
   /** 「前一段的最後一格」畫好了沒。 */
   private holding = false;
+  /** 留著的模糊背景是哪一段、哪一張照片的。片段改過（濾鏡、角度）就是新的物件，會重做。 */
+  private softened: { segment: VisualSegment; still: unknown } | null = null;
 
   constructor(readonly size: Size, private readonly project: StageProject, private readonly graders: GraderPool) {}
 
@@ -152,6 +175,7 @@ export class Stage {
     for (const ctx of this.layers.values()) releaseCanvas(ctx.canvas);
     this.layers.clear();
     this.holding = false;
+    this.softened = null;
   }
 
   /** 工作用的畫布：第一次用到才建立，之後重複用。 */
@@ -188,50 +212,58 @@ export class Stage {
     if (!segment || !source) return;
     const effect = segmentEffectAt(segment, time);
     const transform = framingAt(segment, source, this.project, time, effect.scale);
-    const paint = (ctx: Context) => {
-      // 背景只跟著轉場一起動：慢慢推近的是前面的畫面。
-      this.background(ctx, segment, source, frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start), transform);
+    const behind = this.backdropOf(segment, source, transform);
+    // 背景只跟著轉場一起動：慢慢推近的是前面的畫面。
+    const moving = frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start);
+    const opacity = transform?.opacity ?? 1;
+    const compose = (ctx: Context) => {
+      if (behind === "blur" && opacity * effect.alpha < 1) {
+        // 模糊的背景是這一段自己的畫面：調淡、淡入淡出要整個一起變暗。各自變淡的話，後面那層會從前面透出來，
+        // 不透明度調到一半看起來幾乎沒變。先照沒變淡的畫好，再蓋一層半透明的黑，和整張一起變淡是同一回事。
+        this.background(ctx, segment, source, { ...moving, alpha: 1 }, behind);
+        this.place(ctx, segment, source, { ...effect, alpha: 1 }, transform && { ...transform, opacity: 1 }, "main");
+        paint(ctx, `rgba(0, 0, 0, ${1 - opacity * effect.alpha})`, { x: 0, y: 0, ...this.size });
+        return;
+      }
+      if (behind) this.background(ctx, segment, source, moving, behind);
       this.place(ctx, segment, source, effect, transform, "main");
     };
     if (effect.blur <= 0 && effect.glitch <= 0) {
-      paint(target);
+      compose(target);
       return;
     }
     const work = this.layer("work");
     fillBlack(work, this.size);
-    paint(work);
+    compose(work);
     if (effect.blur > 0) this.blur(work.canvas, effect.glitch > 0 ? work : target, effect.blur);
     if (effect.glitch > 0) this.glitch(work.canvas, target, effect.glitch, Math.round(time * this.project.fps));
   }
 
   /** 前面的畫面蓋不到的地方放什麼：去背的片段照自己選的，其他的照整支影片的設定。 */
-  private backdropOf(segment: VisualSegment, source: FrameSource): Backdrop | FrameSource | null {
+  private backdropOf(segment: VisualSegment, source: FrameSource, transform: TransformView | undefined): Backdrop | FrameSource | null {
     const { backdrop } = this.project;
     const { behind } = segment;
     // 「原本的背景弄模糊」：背景還在片段自己的範圍裡（place 畫的），外面和沒去背的一樣。
-    if (!cutOf(segment, source) || behind === "blur") return backdrop;
+    if (!cutOf(segment, source) || behind === "blur") {
+      // 已經蓋滿的片段看不到模糊背景，不用白做工（要多畫好幾次）；單一顏色照塗，去背的圖片後面才會是那個顏色。
+      return backdrop === "blur" && covers(source, transform, this.size, this.project) ? null : backdrop;
+    }
     if (behind !== undefined) return typeof behind === "string" ? behind : (source.behind ?? null);
     // 沒選後面放什麼：不能放模糊的自己，不然綠幕、拿掉的背景又從後面透出來。
     return backdrop === "blur" ? null : backdrop;
   }
 
   /** 把前面的畫面蓋不到的地方畫好：一個顏色、一張照片，或同一個畫面放大到蓋滿、弄模糊。 */
-  private background(ctx: Context, segment: VisualSegment, source: FrameSource, effect: FrameEffect, transform: TransformView | undefined): void {
-    const behind = this.backdropOf(segment, source);
-    // 已經蓋滿的片段看不到模糊背景，不用白做工（要多畫好幾次）；單一顏色照塗，去背的圖片後面才會是那個顏色。
-    if (!behind || (behind === "blur" && this.covers(source, transform))) return;
-    const { width, height } = this.size;
+  private background(ctx: Context, segment: VisualSegment, source: FrameSource, effect: FrameEffect, behind: Backdrop | FrameSource): void {
     const placement = placementOf(effect, undefined, this.size, this.project);
-    const soft = behind === "blur" ? this.soften(this.enlarged(segment, source), BACKDROP_BLUR) : null;
     ctx.save();
     if (placement) {
       ctx.globalAlpha = placement.alpha;
       place(ctx, placement);
     }
-    const all = { x: 0, y: 0, width, height };
-    if (soft) {
-      ctx.drawImage(soft.canvas, 0, 0, soft.width, soft.height, 0, 0, width, height);
-      paint(ctx, BACKDROP_SHADE, all);
+    const all = { x: 0, y: 0, ...this.size };
+    if (behind === "blur") {
+      this.softBackdrop(ctx, segment, source, all);
     } else if (typeof behind === "string") {
       paint(ctx, behind, all);
     } else {
@@ -241,18 +273,23 @@ export class Stage {
     ctx.restore();
   }
 
-  /** 片段原本的擺法（不算轉場）就蓋滿整個畫面。慢慢推近只會更大，不用另外算。 */
-  private covers(source: FrameSource, transform: TransformView | undefined): boolean {
-    const content = snapped(containRect(source.width, source.height, this.size), this.size);
-    const placement = placementOf(NO_EFFECT, transform, this.size, this.project);
-    if (placement && placement.alpha < 1) return false;
-    const back = inverseOf(placement ?? IDENTITY);
-    // 畫布的四個角換回片段自己的座標：全部落在畫面內容裡就是蓋滿了（差不到半個像素不算）。
-    return back !== null && [[0, 0], [this.size.width, 0], [0, this.size.height], [this.size.width, this.size.height]].every(([px, py]) => {
-      const x = back.a * px! + back.c * py! + back.e;
-      const y = back.b * px! + back.d * py! + back.f;
-      return x >= content.x - 0.5 && x <= content.x + content.width + 0.5 && y >= content.y - 0.5 && y <= content.y + content.height + 0.5;
-    });
+  /** 模糊的同一個畫面，再暗一點。照片、定格整段都一樣：做一次留著重複貼，播放、輸出時不用每一格都重新模糊。 */
+  private softBackdrop(ctx: Context, segment: VisualSegment, source: FrameSource, all: Rect): void {
+    const draw = (to: Context) => {
+      const soft = this.soften(this.enlarged(segment, source), BACKDROP_BLUR * (Math.min(all.width, all.height) / all.height));
+      to.drawImage(soft.canvas, 0, 0, soft.width, soft.height, 0, 0, all.width, all.height);
+      paint(to, BACKDROP_SHADE, all);
+    };
+    if (source.still === undefined) {
+      draw(ctx);
+      return;
+    }
+    const kept = this.layer("backdrop");
+    if (this.softened?.segment !== segment || this.softened.still !== source.still) {
+      draw(kept);
+      this.softened = { segment, still: source.still };
+    }
+    ctx.drawImage(kept.canvas, 0, 0);
   }
 
   /** 模糊背景的底：同一個畫面（濾鏡、方向都一樣）放大到蓋滿。只要一半大小：反正要弄模糊。 */

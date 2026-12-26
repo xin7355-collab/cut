@@ -77,7 +77,7 @@ describe("做成別的比例", () => {
     const locked = { ...wide(), tracks: (wide().tracks as JsonObject[]).map((track) => ({ ...track, locked: true })) };
     const { plan, notes } = version(locked, "9:16");
     expect(plan.video.map((segment) => segment.transform?.scale ?? 1)).toEqual([1, 1]);
-    expect(notes).toEqual(["2 段鎖住了或有動畫，照原本的大小放，可能會有黑邊。"]);
+    expect(notes).toEqual(["2 段鎖住了或有動畫，照原本的大小放，旁邊可能會空出來。"]);
   });
 });
 

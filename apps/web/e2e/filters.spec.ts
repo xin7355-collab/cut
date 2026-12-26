@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { NEUTRAL_COLOR, type ColorValues } from "@cut/editor-core";
 import { createGrade, filterPatch, FILTER_PRESETS } from "../src/media/color";
-import { clipButtons, expect, expectNoHorizontalOverflow, openTool, seekSeconds, selectClip } from "./helpers";
+import { chooseBackdrop, clipButtons, expect, expectNoHorizontalOverflow, openTool, seekSeconds, selectClip } from "./helpers";
 import { areaColor, downloadVideo, exportVideo, makePhoto, makeVideo, probe, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
@@ -55,6 +55,8 @@ test("濾鏡：預覽與輸出照 Editkin 的調色公式；黑邊維持全黑�
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([tan, narrow, plain]);
   await expect(clipButtons(page)).toHaveCount(3);
+  // 和 Editkin 一樣是黑邊，才比得出濾鏡只套在畫面內容上。
+  await chooseBackdrop(page, "黑色");
 
   await selectClip(page, 0);
   await openTool(page, "濾鏡");
@@ -130,6 +132,7 @@ test("濾鏡：照片也能套（整段只算一次），預覽與輸出一樣�
   await panel.getByLabel("每張照片顯示").selectOption("2");
   await panel.getByTestId("add-photo-input").setInputFiles(photos);
   await expect(clipButtons(page)).toHaveCount(3);
+  await chooseBackdrop(page, "黑色");
 
   await page.getByRole("button", { name: "片段：tan-a.jpg" }).click();
   await seekSeconds(page, 3);

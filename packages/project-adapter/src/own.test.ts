@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  backdropOf, buildView, captionLookOf, captionOwnProblem, clipOwnProblem, createPhoneProject, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, loopOf, maxZoom, motionOf,
+  backdropOf, BLACK_BACKDROP, buildView, captionLookOf, captionOwnProblem, clipOwnProblem, createPhoneProject, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, loopOf, maxZoom, motionOf,
   newGraphic, projectOwnProblem, shapeOf, sliceMotion, timingOf, validateEditable, withOwn, zoomAt, type JsonObject, type JsonValue, type NewGraphicFields,
 } from "./index";
 
@@ -48,6 +48,8 @@ describe("掌鏡自己的欄位（cut）", () => {
     expect(backdropOf({ cut: { backdrop: "red" } })).toBeNull();
     expect(projectOwnProblem({ cut: { backdrop: "red" } })).not.toBeNull();
     expect([backdropOf({}), projectOwnProblem({})]).toEqual([null, null]);
+    // 自己選的黑色存得起來（和沒選過分得開），畫出來和沒設定一樣。
+    expect([backdropOf({ cut: { backdrop: BLACK_BACKDROP } }), projectOwnProblem({ cut: { backdrop: BLACK_BACKDROP } })]).toEqual([null, null]);
   });
 
   it("逐字變色：一種模式加一個顏色；缺一個、不認得的都當作沒開，不影響背景", () => {

@@ -8,7 +8,7 @@ import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
 import { duckGain } from "../media/mastering";
 import { blockedNote, guardPlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
 import { clipBox, hits, placeOf, titleBox, type PlacedBox } from "../media/overlayPlace";
-import { duckWindows, isAnimated, isStepped, mainVolumes, overlaySegments, segmentIndexAt, sourceTimeAt, titlesOf, trackSounds, visualSegments, type Segment, type VisualSegment } from "../media/plan";
+import { duckWindows, isAnimated, isStepped, mainVolumes, overlaySegments, segmentIndexAt, sourceSizeOf, sourceTimeAt, titlesOf, trackSounds, visualSegments, type Segment, type VisualSegment } from "../media/plan";
 import { PLAYER_COUNT, PreviewSounds, setPlaybackSpeed } from "../media/previewSounds";
 import { PreviewCaptions, PreviewOverlays, PreviewTitles } from "../media/previewOverlays";
 import { CPU_PREVIEW_INTERVAL_MS, CPU_PREVIEW_PIXELS, PREVIEW_PIXELS, PreviewStage, previewPixels } from "../media/previewStage";
@@ -104,7 +104,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const ducks = useMemo(() => duckWindows(view), [view]);
   const overlays = useMemo(() => overlaySegments(view), [view]);
   const titles = useMemo(() => titlesOf(view), [view]);
-  const staged = useMemo(() => needsStage(segments, view.backdrop), [segments, view.backdrop]);
+  const staged = useMemo(() => needsStage(segments, view, ({ assetId }) => sourceSizeOf(view, media, assetId)), [segments, view, media]);
   const style = useMemo(() => captionDrawStyle(doc), [doc]);
   const fontEpoch = useFonts(style, view.captions, titles);
   const { captions, karaoke } = view;

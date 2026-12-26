@@ -15,9 +15,9 @@ async function startWith(page: Page, video: string) {
   return page.getByTestId("add-media");
 }
 
-test("加入照片和影片：照選的順序接在最後面、每次一筆可以復原；預覽顯示照片；輸出時照片整段同一張、比例不同加黑邊；重新整理後不用重選", async ({ page, media }) => {
+test("加入照片和影片：照選的順序接在最後面、每次一筆可以復原；預覽顯示照片；輸出時照片整段同一張、不變形；重新整理後不用重選", async ({ page, media }) => {
   test.setTimeout(180_000);
-  // 正方形照片放進橫式畫面：高度填滿、左右要有黑邊，不能被拉寬變形。
+  // 正方形照片放進橫式畫面：高度填滿、左右空出來的放模糊的同一張，不能被拉寬變形。
   const photo = makePhoto(media.dir, "photo.jpg", "yellow", 300, 300);
   const panel = await startWith(page, media.red);
   await panel.getByLabel("每張照片顯示").selectOption("2");
@@ -44,7 +44,7 @@ test("加入照片和影片：照選的順序接在最後面、每次一筆可�
   await page.getByRole("button", { name: "往後 1 秒" }).click();
   await expect(page.getByTestId("preview-photo")).toHaveCount(0);
 
-  // 輸出：0～3 秒紅、3～5 秒照片（黃、左右黑邊、靜音）、5～8 秒藍。
+  // 輸出：0～3 秒紅、3～5 秒照片（黃、左右是暗一點的黃、靜音）、5～8 秒藍。
   await exportVideo(page, "720p");
   const file = await downloadVideo(page);
   const info = probe(file);
@@ -53,8 +53,10 @@ test("加入照片和影片：照選的順序接在最後面、每次一筆可�
   const middle = Math.round(height / 2 - 60);
   const center = areaColor(file, 4, { x: Math.round(width / 2 - 60), y: middle, width: 120, height: 120 });
   expect(center[0] > 180 && center[1] > 180 && center[2] < 80, `第 4 秒中間是照片的黃色（實際 ${center}）`).toBe(true);
+  // 左右是模糊、暗一點的同一張：純色照片模糊後還是同一個顏色，剩四分之三亮；拉寬變形的話會和中間一樣亮。
   const side = areaColor(file, 4, { x: 8, y: middle, width: Math.round(width * 0.15), height: 120 });
-  expect(Math.max(...side), `第 4 秒左邊是黑邊（實際 ${side}）`).toBeLessThan(25);
+  for (const channel of [0, 1]) expect(side[channel]! / center[channel]!, `第 4 秒左邊是暗一點的黃色（實際 ${side}、中間 ${center}）`).toBeCloseTo(0.75, 1);
+  expect(side[2], `第 4 秒左邊沒有別的顏色（實際 ${side}）`).toBeLessThan(60);
   const [r1, g1, b1] = averageColor(file, 1.5);
   expect(r1 > 180 && g1 < 60 && b1 < 60, `第 1.5 秒是紅色（實際 ${[r1, g1, b1]}）`).toBe(true);
   const [r2, g2, b2] = averageColor(file, 6.5);

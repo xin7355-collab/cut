@@ -66,7 +66,7 @@ export function changeFormat(draft: Draft, format: Size, { media, measure, placi
   const locked = (mainVideoTrack(view)?.clips ?? []).filter((clip) => !framable(clip)).length;
   draft.apply([
     ...formatCommands(view, media, format, measure, placing === "blur" ? "fit" : "fill"),
-    // 自己選過背景（白色、某個顏色）的照樣用自己選的。
+    // 自己選過背景（白色、某個顏色）的照樣用自己選的；黑色的換掉，這一項寫的就是放模糊背景。
     ...(placing === "blur" && view.backdrop === null ? [{ type: "set_project_own", patch: { backdrop: "blur" } } as const] : []),
   ]);
   let nobody = 0;
@@ -82,7 +82,7 @@ export function changeFormat(draft: Draft, format: Size, { media, measure, placi
   }
   return [
     ...(nobody ? [`${nobody} 段沒看到人，畫面對著中間。`] : []),
-    ...(locked ? [`${locked} 段鎖住了或有動畫，照原本的大小放，可能會有黑邊。`] : []),
+    ...(locked ? [`${locked} 段鎖住了或有動畫，照原本的大小放，旁邊可能會空出來。`] : []),
   ];
 }
 

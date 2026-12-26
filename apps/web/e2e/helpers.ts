@@ -61,6 +61,15 @@ export async function openProjectTool(page: Page, name: "加入" | "聲音" | "�
   await expect(tab).toHaveAttribute("aria-selected", "true");
 }
 
+/** 片段蓋不到的地方（直的照片放進橫的影片，兩邊空出來的）放什麼。 */
+export async function chooseBackdrop(page: Page, label: "模糊的同一個畫面" | "黑色" | "白色" | "自己選顏色") {
+  await openProjectTool(page, "整支");
+  const canvas = page.getByTestId("canvas-picker");
+  const choice = canvas.getByLabel("空的地方放什麼");
+  if (!(await choice.isVisible())) await canvas.locator("summary").click();
+  await choice.selectOption({ label });
+}
+
 /** 「聲音」那組裡的一個工具：展開來（已經展開的不收起來）。 */
 export async function openSoundTool(page: Page, testId: "add-music" | "beat-cut" | "add-sound" | "record-voice"): Promise<Locator> {
   await openProjectTool(page, "聲音");

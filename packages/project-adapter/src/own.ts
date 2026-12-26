@@ -26,6 +26,9 @@ const SHAPES: ReadonlySet<unknown> = new Set<ClipShape>(["rounded", "circle"]);
 /** 畫面蓋不滿時後面放什麼：模糊放大的同一個畫面，或一個顏色；沒設定是黑色（Editkin 只有黑色）。 */
 export type Backdrop = "blur" | `#${string}`;
 
+/** 自己選的黑色。畫出來和沒設定一樣，但要存起來：手機上做的專案沒選過會自動放模糊的（session.ts），選了黑色就不能再幫他換掉。 */
+export const BLACK_BACKDROP: Backdrop = "#000000";
+
 /** 講到哪個字，哪個字變樣子：變色、唸過的都變色、加底色、唸到才出現。 */
 export type KaraokeMode = "word" | "fill" | "box" | "reveal";
 
@@ -150,9 +153,11 @@ export function karaokeOf(doc: JsonObject): Karaoke | null {
   return isKaraoke(karaoke) ? { mode: karaoke.mode as KaraokeMode, color: karaoke.color as Karaoke["color"] } : null;
 }
 
+/** 畫面蓋不滿時後面放什麼；null 是黑色（沒設定，或自己選了黑色）。 */
 export function backdropOf(doc: JsonObject): Backdrop | null {
   const { backdrop } = ownOf(doc);
-  return backdrop === "blur" || (typeof backdrop === "string" && HEX.test(backdrop)) ? (backdrop as Backdrop) : null;
+  const known = backdrop === "blur" || (typeof backdrop === "string" && HEX.test(backdrop));
+  return known && backdrop !== BLACK_BACKDROP ? (backdrop as Backdrop) : null;
 }
 
 /** 片段播到比例 u（0～1）時的倍數。用等比變化：放大一倍後再放大，看起來的速度才一樣，不會越後面越慢。 */

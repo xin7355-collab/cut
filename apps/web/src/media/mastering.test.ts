@@ -83,11 +83,12 @@ describe("響度量測（和 ffmpeg ebur128 比）", () => {
     expect(Math.abs(decibels(truePeak(signal)) - decibels(0.5))).toBeLessThan(0.25);
   });
 
-  it("低頻的真實峰值就是取樣峰值（和 ffmpeg 一樣）", () => {
-    for (const item of reference.loudness.filter((entry) => !entry.name.startsWith("12 kHz"))) {
-      expect(Math.abs(decibels(truePeak(generate(item.signal))) - item.truePeak), item.name).toBeLessThan(0.1);
-    }
-  });
+  // 一個案例一項：全部放在同一項要算三秒多，機器忙的時候會超過一項 5 秒的上限。
+  for (const item of reference.loudness.filter((entry) => !entry.name.startsWith("12 kHz"))) {
+    it(`低頻的真實峰值就是取樣峰值（和 ffmpeg 一樣）：${item.name}`, () => {
+      expect(Math.abs(decibels(truePeak(generate(item.signal))) - item.truePeak)).toBeLessThan(0.1);
+    });
+  }
 
   it("單聲道輸入當成兩邊一樣；不滿 100 毫秒的零頭不算", () => {
     const tone = generate({ segments: [{ seconds: 1.05, tones: [{ frequency: 1000, amplitude: 0.1 }] }] });

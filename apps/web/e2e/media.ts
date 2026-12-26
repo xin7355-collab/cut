@@ -136,7 +136,7 @@ export function makeSoundVideo(dir: string, name: string, samples: Float32Array)
   return path;
 }
 
-/** 純色照片：測「照片整段顯示同一張、比例和畫面不同時加黑邊」。副檔名決定格式（.jpg、.png）。 */
+/** 純色照片：測「照片整段顯示同一張、比例和畫面不同時旁邊放什麼」。副檔名決定格式（.jpg、.png）。 */
 export function makePhoto(dir: string, name: string, color: string, width: number, height: number): string {
   const path = join(dir, name);
   run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}`, "-frames:v", "1", path]);

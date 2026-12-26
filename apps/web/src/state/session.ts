@@ -1,5 +1,5 @@
 import {
-  buildInventory, editabilityOf, parseEditkinText, relayFileName, serializeEditkin, type JsonObject, type ParsedEditkin, type ParseFailure,
+  buildInventory, editabilityOf, ownOf, parseEditkinText, relayFileName, serializeEditkin, withOwn, type JsonObject, type ParsedEditkin, type ParseFailure,
 } from "@cut/project-adapter";
 import {
   applyEdit, commandLabel, createHistory, prepareExport, pushHistory, redo as redoHistory, undo as undoHistory,
@@ -57,16 +57,26 @@ export function newKey(): string {
   return globalThis.crypto.randomUUID();
 }
 
+/**
+ * 在手機上做的專案，沒選過「空的地方放什麼」就放模糊的同一個畫面：直的照片放進橫的影片，兩邊整片黑很突兀。
+ * 寫進專案裡，不是畫的時候才猜：預覽、封面、輸出、一次輸出好幾種比例、存出的檔案才會都一樣。
+ * 0.21.0 之前做的專案、存的版本沒有這個設定，打開、換回去的時候都要補。電腦存的檔案照 Editkin 的樣子（黑色），不動。
+ */
+function withBackdrop(doc: JsonObject, origin: SessionOrigin): JsonObject {
+  return origin === "phone" && ownOf(doc).backdrop === undefined ? withOwn(doc, { backdrop: "blur" }) : doc;
+}
+
 export function openSession(fileName: string, text: string, key = newKey(), now = Date.now(), origin: SessionOrigin = "file"): Session | ParseFailure {
   const parsed = parseEditkinText(text);
   if (!parsed.ok) return parsed;
+  const original = { ...parsed, doc: withBackdrop(parsed.doc, origin) };
   return {
     key,
     fileName,
     origin,
     originalText: text,
-    original: parsed,
-    history: createHistory(parsed.doc),
+    original,
+    history: createHistory(original.doc),
     log: [],
     redo: [],
     historyRestored: true,
@@ -129,10 +139,11 @@ export interface Replacement {
 
 /** 整份換掉（回到存過的版本、自動剪輯的結果），算一個可以復原的動作。和現在一模一樣時不動；內容讀不懂（資料壞掉）回傳錯誤。 */
 export function replaceDocument(session: Session, change: Replacement, now = Date.now()): Session | ParseFailure {
-  if (sessionText(session) === change.text) return session;
   const parsed = parseEditkinText(change.text);
   if (!parsed.ok) return parsed;
-  return { ...session, history: pushHistory(session.history, parsed.doc, change.label), log: [...session.log, { ...change, at: now, command: null }], redo: [] };
+  const doc = withBackdrop(parsed.doc, session.origin);
+  if (serializeEditkin(doc, session.original.formatting) === sessionText(session)) return session;
+  return { ...session, history: pushHistory(session.history, doc, change.label), log: [...session.log, { ...change, at: now, command: null }], redo: [] };
 }
 
 export interface ShortHistory {
@@ -185,12 +196,20 @@ export function snapshot(session: Session): StoredState {
   return { currentText: sessionText(session), log: session.log, redo: session.redo, exportedFileName };
 }
 
-function replay(original: ParsedEditkin, from: JsonObject, entry: LoggedEdit): JsonObject {
-  if (entry.command) return applyEdit(from, entry.command).doc;
+function replay({ original, origin }: Session, from: JsonObject, entry: LoggedEdit): JsonObject {
+  if (entry.command) return withBackdrop(applyEdit(from, entry.command).doc, origin);
   if (entry.text === undefined) return original.doc;
   const parsed = parseEditkinText(entry.text);
   if (!parsed.ok) throw new Error(parsed.message);
-  return parsed.doc;
+  return withBackdrop(parsed.doc, origin);
+}
+
+/** 重播出來的和存下來的一不一樣。0.21.0 之前存的沒有「空的地方放什麼」，補上再比。 */
+function sameAsStored(doc: JsonObject, { original: { formatting }, origin }: Session, stored: string): boolean {
+  const text = serializeEditkin(doc, formatting);
+  if (text === stored || origin !== "phone") return text === stored;
+  const parsed = parseEditkinText(stored);
+  return parsed.ok && serializeEditkin(withBackdrop(parsed.doc, origin), formatting) === text;
 }
 
 /**
@@ -213,15 +232,14 @@ export function restoreSession(meta: RestoreMeta, originalText: string, state: S
 function rebuild(meta: RestoreMeta, originalText: string, state: StoredState): Session | ParseFailure {
   const opened = openSession(meta.fileName, originalText, meta.key, meta.createdAt, meta.origin ?? "file");
   if (!("history" in opened)) return opened;
-  const { original } = opened;
   if (state.log.length <= MAX_REPLAY && state.redo.length <= MAX_REPLAY) {
     try {
-      let history = createHistory(original.doc);
-      for (const entry of state.log) history = pushHistory(history, replay(original, history.present, entry), entry.label);
-      if (serializeEditkin(history.present, original.formatting) === state.currentText) {
+      let { history } = opened;
+      for (const entry of state.log) history = pushHistory(history, replay(opened, history.present, entry), entry.label);
+      if (sameAsStored(history.present, opened, state.currentText)) {
         let cursor = history.present;
         const future = state.redo.map((entry) => {
-          cursor = replay(original, cursor, entry);
+          cursor = replay(opened, cursor, entry);
           return { doc: cursor, label: entry.label };
         });
         return { ...opened, history: { ...history, future }, log: state.log, redo: state.redo };
@@ -233,7 +251,7 @@ function rebuild(meta: RestoreMeta, originalText: string, state: StoredState): S
   if (state.currentText === originalText) return { ...opened, log: state.log, historyRestored: state.log.length === 0 };
   const current = parseEditkinText(state.currentText);
   if (!current.ok) return current;
-  return { ...opened, history: createHistory(current.doc), log: state.log, redo: [], historyRestored: false };
+  return { ...opened, history: createHistory(withBackdrop(current.doc, opened.origin)), log: state.log, redo: [], historyRestored: false };
 }
 
 export interface ExportFile {

@@ -1,8 +1,8 @@
-import { DEFAULT_KEYS, type SteadyPath } from "@cut/project-adapter";
+import { DEFAULT_KEYS, type Backdrop, type SteadyPath, type TransformView } from "@cut/project-adapter";
 import { describe, expect, it } from "vitest";
 import type { LinkedMedia } from "./library";
 import type { VisualSegment } from "./plan";
-import { fillScale, placementOf } from "./placement";
+import { fillScale, placementOf, type Size } from "./placement";
 import { framingAt, needsStage, segmentEffectAt, steadied, stillZoom, visibleBounds, type FrameSource } from "./stage";
 import { containRect, NO_EFFECT, type TransitionKind } from "./transitions";
 
@@ -11,22 +11,43 @@ const segment = (into: TransitionKind | null, out: TransitionKind | null = null)
   transitions: into || out ? { in: into && { kind: into, duration: 0.5 }, out: out && { kind: out, duration: 0.5 } } : undefined,
 });
 
+const CANVAS = { width: 1920, height: 1080 };
+/** 畫面放在 1920×1080 裡；影片本身多大不說的話就是一樣大（剛好蓋滿）。 */
+const staged = (segments: VisualSegment[], backdrop: Backdrop | null = null, size: Size | null = CANVAS) => needsStage(segments, { ...CANVAS, backdrop }, () => size);
+
 describe("needsStage：什麼時候預覽要整個用畫布畫", () => {
   it("只有前後兩段同時出現、模糊、故障感才要；沒有轉場、淡入淡出、旋轉照樣用 <video>", () => {
-    expect(needsStage([segment(null), segment("fade", "flash"), segment("spin", "whip")], null)).toBe(false);
-    expect(needsStage([segment(null), segment("dissolve")], null)).toBe(true);
-    expect(needsStage([segment(null, "blur")], null)).toBe(true);
-    expect(needsStage([segment("glitch")], null)).toBe(true);
+    expect(staged([segment(null), segment("fade", "flash"), segment("spin", "whip")])).toBe(false);
+    expect(staged([segment(null), segment("dissolve")])).toBe(true);
+    expect(staged([segment(null, "blur")])).toBe(true);
+    expect(staged([segment("glitch")])).toBe(true);
     // 前後同時出現的轉場只看入場那一邊：離場那邊自己什麼都不用變。
-    expect(needsStage([segment(null, "push-left")], null)).toBe(false);
+    expect(staged([segment(null, "push-left")])).toBe(false);
   });
 });
 
 describe("換背景、慢慢推近", () => {
-  it("黑邊換成別的背景時整個用畫布畫；慢慢推近用 CSS 就好", () => {
-    expect(needsStage([segment(null)], "blur")).toBe(true);
-    expect(needsStage([segment(null)], "#FFFFFF")).toBe(true);
-    expect(needsStage([{ ...segment(null), motion: { from: 1, to: 1.3 } }], null)).toBe(false);
+  const placed = (scale: number, more: Partial<TransformView> = {}): VisualSegment => ({ ...segment(null), transform: { x: 0, y: 0, scale, rotation: 0, opacity: 1, ...more } });
+  const TALL = { width: 1080, height: 1920 };
+
+  it("模糊背景：有露出來的地方才用畫布畫，都蓋滿的照樣用 <video>（省電）", () => {
+    expect(staged([segment(null)], "blur")).toBe(false);
+    expect(staged([segment(null)], "blur", TALL)).toBe(true);
+    // 只要有一段露出來就要。
+    const sizes = new Map([["a", CANVAS], ["b", { width: 1440, height: 1080 }]]);
+    const clips = ["a", "b"].map((clipId) => ({ ...segment(null), clipId }));
+    expect(needsStage(clips, { ...CANVAS, backdrop: "blur" }, ({ clipId }) => sizes.get(clipId)!)).toBe(true);
+    // 直的放大到填滿、橫的移開、縮小、轉歪；調淡的還是蓋滿（模糊的背景跟著一起變淡，不會透出來）。
+    expect(staged([placed(fillScale(TALL, CANVAS)!)], "blur", TALL)).toBe(false);
+    for (const clip of [placed(1, { x: 200 }), placed(0.9), placed(1, { rotation: 5 })]) expect(staged([clip], "blur")).toBe(true);
+    expect(staged([placed(1, { opacity: 0.5 })], "blur")).toBe(false);
+    // 還不知道影片多大：當作會露出來。沒有選背景（黑色）就不用。
+    expect([staged([segment(null)], "blur", null), staged([segment(null)], null, TALL)]).toEqual([true, false]);
+  });
+
+  it("自己選的顏色一直要用畫布畫（透明的圖片後面也要是那個顏色）；慢慢推近用 CSS 就好", () => {
+    expect(staged([segment(null)], "#FFFFFF")).toBe(true);
+    expect(staged([{ ...segment(null), motion: { from: 1, to: 1.3 } }])).toBe(false);
   });
 
   it("推近的倍數乘在轉場的縮放上，沒有轉場也會動；照片要先放大到最大的那個倍數", () => {
@@ -44,7 +65,7 @@ describe("防手震", () => {
   const steady: SteadyPath = { zoom: 1.2, times: Float64Array.of(0, 0.5), x: Float32Array.of(0, 0.03), y: Float32Array.of(0, -0.01), angle: Float32Array.of(0, 0.02) };
 
   it("每一格移的都不一樣：整個用畫布畫；定格的畫面照放大後的大小解", () => {
-    expect(needsStage([segment(null), { ...segment(null), steady }], null)).toBe(true);
+    expect(staged([segment(null), { ...segment(null), steady }])).toBe(true);
     expect(stillZoom({ ...segment(null), steady })).toBeCloseTo(1.2, 9);
   });
 
@@ -77,9 +98,9 @@ describe("去背、畫面跟著人", () => {
   const WIDE = { width: 1920, height: 1080 };
 
   it("去背要用畫布畫；只是跟著人走，用 CSS 就好", () => {
-    expect(needsStage([segment(null), { ...segment(null), person: true }], null)).toBe(true);
-    expect(needsStage([{ ...segment(null), chroma: DEFAULT_KEYS.green }], null)).toBe(true);
-    expect(needsStage([{ ...segment(null), follow: [[0, 0.3, 0.5]] }], null)).toBe(false);
+    expect(staged([segment(null), { ...segment(null), person: true }])).toBe(true);
+    expect(staged([{ ...segment(null), chroma: DEFAULT_KEYS.green }])).toBe(true);
+    expect(staged([{ ...segment(null), follow: [[0, 0.3, 0.5]] }])).toBe(false);
   });
 
   it("路徑記的是素材的時間：變速、倒轉、裁掉前面都對得到同一個畫面", () => {

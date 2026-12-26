@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, nav, openProjectTool, openTool, seekSeconds, selectClip } from "./helpers";
+import { chooseBackdrop, clipButtons, expect, expectNoHorizontalOverflow, nav, openProjectTool, openTool, seekSeconds, selectClip } from "./helpers";
 import { areaColor, band, downloadVideo, exportVideo, makePhoto, makeTalkVideo, makeVideo, maxGreen, probe, samples, test, type Area } from "./media";
 
 type Rgb = [number, number, number];
@@ -193,7 +193,7 @@ test("疊加：貼圖、透明 Logo、圓形子母畫面都畫在主畫面上面
   await expect(clipButtons(page)).toHaveCount(2);
 });
 
-test("黑邊換成模糊的同一個畫面、照片慢慢推近：直式輸出的上下不是黑的，方塊越來越大", async ({ page, media }) => {
+test("空的地方是模糊的同一個畫面、照片慢慢推近：直式輸出的上下不是黑的，方塊越來越大；換成白色", async ({ page, media }) => {
   test.setTimeout(240_000);
   // 橫的影片左紅右藍；照片正中間有一塊綠色（寬是照片的 1/4）。
   const video = makeVideo(media.dir, "backdrop.mp4", { color: "red", tone: 440, seconds: 2, draw: "drawbox=x=iw/2:y=0:w=iw/2:h=ih:color=blue:t=fill" });
@@ -220,8 +220,7 @@ test("黑邊換成模糊的同一個畫面、照片慢慢推近：直式輸出�
   const canvas = page.getByTestId("canvas-picker");
   await canvas.locator("summary").click();
   await canvas.getByLabel("畫面比例", { exact: true }).selectOption("9:16");
-  await canvas.getByLabel("上下、左右的黑邊換成").selectOption({ label: "同一個畫面放大、弄模糊" });
-  await expect(undoButton(page, "背景：模糊")).toBeVisible();
+  await expect(canvas.getByLabel("空的地方放什麼")).toHaveValue("blur");
   // 預覽也要換成畫布畫（<video> 加 CSS 畫不出模糊背景）。
   await expect(page.getByTestId("preview-stage")).toBeVisible();
   await expectNoHorizontalOverflow(page);
@@ -252,11 +251,10 @@ test("黑邊換成模糊的同一個畫面、照片慢慢推近：直式輸出�
   expect(Math.abs(after.width - 232), `最後約 232（實際 ${after.width}）`).toBeLessThan(6);
   expect(Math.abs(after.center - before.center), "從正中間推近").toBeLessThan(2);
 
-  // 換成自己選的顏色：上下就是那個顏色；復原回模糊。
+  // 換成白色：上下就是白的。
   await nav(page, "時間軸").click();
-  await openProjectTool(page, "整支");
-  if (!(await canvas.getByLabel("上下、左右的黑邊換成").isVisible())) await canvas.locator("summary").click();
-  await canvas.getByLabel("上下、左右的黑邊換成").selectOption({ label: "白色" });
+  await chooseBackdrop(page, "白色");
+  await expect(undoButton(page, "背景：白色")).toBeVisible();
   await exportVideo(page, "720p");
   expectColor(spot(await downloadVideo(page), 1, 0.5, 0.1), [255, 255, 255], 12, "白色的背景");
 });
