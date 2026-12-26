@@ -84,6 +84,12 @@ export function segmentEffectAt(segment: VisualSegment, time: number): FrameEffe
   return segment.motion ? { ...effect, scale: effect.scale * zoomAt(segment.motion, (time - segment.start) / length) } : effect;
 }
 
+/** 這一刻畫出來的樣子只看影片放到哪一格：沒有正在轉場、慢慢推近、跟著人走，也不用等去背算好。step 是一格多長。 */
+export function settledAt(segment: VisualSegment, time: number, step: number): boolean {
+  return segmentEffectAt(segment, time) === NO_EFFECT && !segment.follow && !isCutOut(segment)
+    && heldTransitionAt(segment.transitions, time - segment.start, step) === null;
+}
+
 /** 這一刻片段的擺法：使用者調的位置；開了「跟著人」的，把人移到中間。zoom 是推近、轉場放大的倍數。 */
 export function framingAt(segment: VisualSegment, picture: Size | null, project: Size & { fps: number }, time: number, zoom: number): TransformView | undefined {
   if (!segment.follow || !picture) return segment.transform;
@@ -213,6 +219,7 @@ export class Stage {
     const effect = segmentEffectAt(segment, time);
     const transform = framingAt(segment, source, this.project, time, effect.scale);
     const behind = this.backdropOf(segment, source, transform);
+    const picture = behind === "blur" ? this.once(source, placementOf(effect, transform, this.size, this.project)) : source;
     // 背景只跟著轉場一起動：慢慢推近的是前面的畫面。
     const moving = frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start);
     const opacity = transform?.opacity ?? 1;
@@ -220,13 +227,13 @@ export class Stage {
       if (behind === "blur" && opacity * effect.alpha < 1) {
         // 模糊的背景是這一段自己的畫面：調淡、淡入淡出要整個一起變暗。各自變淡的話，後面那層會從前面透出來，
         // 不透明度調到一半看起來幾乎沒變。先照沒變淡的畫好，再蓋一層半透明的黑，和整張一起變淡是同一回事。
-        this.background(ctx, segment, source, { ...moving, alpha: 1 }, behind);
-        this.place(ctx, segment, source, { ...effect, alpha: 1 }, transform && { ...transform, opacity: 1 }, "main");
+        this.background(ctx, segment, picture, { ...moving, alpha: 1 }, behind);
+        this.place(ctx, segment, picture, { ...effect, alpha: 1 }, transform && { ...transform, opacity: 1 }, "main");
         paint(ctx, `rgba(0, 0, 0, ${1 - opacity * effect.alpha})`, { x: 0, y: 0, ...this.size });
         return;
       }
-      if (behind) this.background(ctx, segment, source, moving, behind);
-      this.place(ctx, segment, source, effect, transform, "main");
+      if (behind) this.background(ctx, segment, picture, moving, behind);
+      this.place(ctx, segment, picture, effect, transform, "main");
     };
     if (effect.blur <= 0 && effect.glitch <= 0) {
       compose(target);
@@ -237,6 +244,30 @@ export class Stage {
     compose(work);
     if (effect.blur > 0) this.blur(work.canvas, effect.glitch > 0 ? work : target, effect.blur);
     if (effect.glitch > 0) this.glitch(work.canvas, target, effect.glitch, Math.round(time * this.project.fps));
+  }
+
+  /**
+   * 旁邊放模糊的同一個畫面時，影片的同一格要畫兩次（背景、前面）：只從影片取一次、留在畫布上，兩次都從那一份畫。
+   * 從影片取圖比從畫布取慢很多（沒有顯示晶片的 WebKit 上，1080p 一次 50 毫秒以上，畫布只要 3 毫秒），播放、輸出時每一格都要。
+   * 只用在沒縮放、沒轉的片段（直的影片直接放進橫的，大多是這樣）：照原大小搬過去，看不出差別。動過的多畫一次會變糊，照舊直接從影片畫。
+   */
+  private once(source: FrameSource, placement: Placement | null): FrameSource {
+    const { a, b, c, d, e, f } = placement ?? IDENTITY;
+    if (source.still !== undefined || a !== 1 || b !== 0 || c !== 0 || d !== 1 || !Number.isInteger(e) || !Number.isInteger(f)) return source;
+    const content = snapped(containRect(source.width, source.height, this.size), this.size);
+    const left = Math.floor(content.x);
+    const top = Math.floor(content.y);
+    const sheet = this.sheet("picture", { width: Math.ceil(content.x + content.width) - left, height: Math.ceil(content.y + content.height) - top });
+    source.draw(sheet, { ...content, x: content.x - left, y: content.y - top });
+    const { canvas } = sheet;
+    return {
+      ...source,
+      draw(ctx, rect) {
+        if (rect.width === content.width && rect.height === content.height) ctx.drawImage(canvas, rect.x - (content.x - left), rect.y - (content.y - top));
+        // 模糊的背景：最外面那一圈可能只畫到半個像素，放大後整圈會暗一點，不要。
+        else ctx.drawImage(canvas, 1, 1, canvas.width - 2, canvas.height - 2, rect.x, rect.y, rect.width, rect.height);
+      },
+    };
   }
 
   /** 前面的畫面蓋不到的地方放什麼：去背的片段照自己選的，其他的照整支影片的設定。 */

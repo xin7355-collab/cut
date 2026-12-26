@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { LinkedMedia } from "./library";
 import type { VisualSegment } from "./plan";
 import { fillScale, placementOf, type Size } from "./placement";
-import { framingAt, needsStage, segmentEffectAt, steadied, stillZoom, visibleBounds, type FrameSource } from "./stage";
+import { framingAt, needsStage, segmentEffectAt, settledAt, steadied, stillZoom, visibleBounds, type FrameSource } from "./stage";
 import { containRect, NO_EFFECT, type TransitionKind } from "./transitions";
 
 const segment = (into: TransitionKind | null, out: TransitionKind | null = null): VisualSegment => ({
@@ -23,6 +23,22 @@ describe("needsStage：什麼時候預覽要整個用畫布畫", () => {
     expect(staged([segment("glitch")])).toBe(true);
     // 前後同時出現的轉場只看入場那一邊：離場那邊自己什麼都不用變。
     expect(staged([segment(null, "push-left")])).toBe(false);
+  });
+});
+
+describe("settledAt：影片停在同一格時，畫出來的會不會變（不會變就不用重畫）", () => {
+  const at = (one: VisualSegment, ...times: number[]) => times.map((time) => settledAt(one, time, 1 / 30));
+
+  it("轉場進行中每一刻都不一樣，過了就停著；和前一段合在一起的轉場也是", () => {
+    expect(at(segment(null), 0, 1, 1.99)).toEqual([true, true, true]);
+    expect(at(segment("fade", "whip"), 0, 0.4, 1, 1.6)).toEqual([false, false, true, false]);
+    expect(at(segment("dissolve"), 0, 0.4, 0.5, 1)).toEqual([false, false, true, true]);
+  });
+
+  it("慢慢推近、跟著人走、去背（人在哪要等它算好）一直要重畫；調過位置、防手震的不用", () => {
+    const always: Partial<VisualSegment>[] = [{ motion: { from: 1, to: 1.3 } }, { follow: [[0, 0.3, 0.5]] }, { person: true }, { chroma: DEFAULT_KEYS.green }];
+    for (const more of always) expect(at({ ...segment(null), ...more }, 1), JSON.stringify(more)).toEqual([false]);
+    expect(at({ ...segment(null), transform: { x: 9, y: 0, scale: 2, rotation: 5, opacity: 0.5 } }, 1)).toEqual([true]);
   });
 });
 

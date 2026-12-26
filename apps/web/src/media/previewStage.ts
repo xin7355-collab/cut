@@ -7,7 +7,7 @@ import { isCutOut, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./pl
 import type { Size } from "./placement";
 import { PreviewCutout } from "./previewCutout";
 import { shownMoment } from "./shownFrame";
-import { Stage, steadied, stillZoom, type FrameSource, type StageProject } from "./stage";
+import { settledAt, Stage, steadied, stillZoom, type FrameSource, type StageProject } from "./stage";
 import { heldTransitionAt, needsPrevious } from "./transitions";
 
 /** 預覽最多畫多少像素：預覽畫面不大，720p 已經比 iPhone 上的預覽框還細。 */
@@ -15,6 +15,11 @@ export const PREVIEW_PIXELS = 1280 * 720;
 /** 不能用顯示晶片、改用 CPU 套濾鏡、去背時：解析度降低、播放中最多每 0.1 秒畫一次，不讓播放卡住。 */
 export const CPU_PREVIEW_PIXELS = 640 * 400;
 export const CPU_PREVIEW_INTERVAL_MS = 100;
+/**
+ * 播放時螢幕一秒更新 60 次，影片通常只有 30 格，照片整段都一樣：同一格不重畫，手機才不會白白變燙。
+ * 還是最多隔這麼久就重畫一次：手機把網頁放到背景時可能清掉畫布，不重畫的話那一段會一直是空的。
+ */
+const SAME_FRAME_MS = 1000;
 
 /** 顯示大小（CSS 像素）換成畫布像素：照螢幕的密度，但總數不超過 limit。 */
 export function previewPixels(box: Size, limit: number): Size {
@@ -73,6 +78,8 @@ export class PreviewStage {
   private stageKey = "";
   private lastIndex = -1;
   private lastPaint = 0;
+  /** 畫布上現在是哪一段的哪一格；還會自己變的（正在轉場、去背還在算）是 null。 */
+  private painted: { stage: Stage; segment: VisualSegment; at: unknown } | null = null;
   /** 留著的是哪一段的最後一格、正在解哪一段的。 */
   private held: string | null = null;
   private grabbing: string | null = null;
@@ -107,6 +114,9 @@ export class PreviewStage {
     }
     const shown = frame.expected ? elementSource(frame.element) : null;
     if (frame.expected && !shown) return;
+    const now = shown && segment && settledAt(segment, time, 1 / project.fps) ? { stage, segment, at: shown.still ?? shown.moment } : null;
+    if (frame.playing && now && this.painted?.stage === stage && this.painted.segment === segment && this.painted.at === now.at
+      && performance.now() - this.lastPaint < SAME_FRAME_MS) return;
     const picture = shown && segment ? steadied(segment, shown, frame.media) : shown;
     const source = picture && segment ? this.cutout.dress(segment, picture, { media: frame.media, box: stage.size, use: "main", playing: frame.playing }) : picture;
     if (source === "waiting") return;
@@ -117,6 +127,7 @@ export class PreviewStage {
     stage.draw(ctx, segment, source, time);
     // 給測試看的：現在畫的是哪一段，去背好了沒。
     this.canvas.dataset.cutout = !segment || !isCutOut(segment) ? "none" : segment.person && !source?.person ? "waiting" : "done";
+    this.painted = now;
     this.lastIndex = index;
     this.lastPaint = performance.now();
   }
@@ -126,6 +137,7 @@ export class PreviewStage {
     this.cutout.dispose();
     this.stage?.dispose();
     this.stage = null;
+    this.painted = null;
     this.held = null;
     releaseCanvas(this.canvas);
   }

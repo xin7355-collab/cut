@@ -167,6 +167,79 @@ test("空的地方跟著那一段一起調淡、套濾鏡；點那一段就能�
   await expect(page.getByTestId("preview-stage")).toBeVisible();
 });
 
+test("播放時不做白工（省電）：照片整段只畫幾次、影片一格只取一次圖；影片照樣一直動，換到下一段馬上換", async ({ page, media }) => {
+  test.setTimeout(120_000);
+  const wide = makeVideo(media.dir, "wide.mp4", { color: hex(NAVY), tone: 440, seconds: 2 });
+  const photos = [makePhoto(media.dir, "green.png", hex(GREEN), 540, 960), makePhoto(media.dir, "orange.png", hex(ORANGE), 540, 960)];
+  // 直的影片會動：畫布沒跟著畫的話，看到的會一直是同一個顏色。
+  const tall = makeVideo(media.dir, "tall.mp4", { color: "0x7030A0", tone: 660, seconds: 2, width: 360, height: 640, draw: "hue=h=180*t" });
+  await start(page, wide, photos, [tall]);
+  // 第二張照片從 4.5 秒剪開、後半段換成黑白：前後是同一張照片，只比「是不是同一張」的話，後半段會有一陣子還是彩色的。
+  await go(page, 4);
+  for (let index = 0; index < 15; index += 1) await page.getByRole("button", { name: "往後 1 格" }).click();
+  await selectClip(page, 2);
+  await openTool(page, "剪接");
+  await page.getByRole("button", { name: "在播放頭分割" }).click();
+  await expect(clipButtons(page)).toHaveCount(5);
+  await selectClip(page, 3);
+  await openTool(page, "濾鏡");
+  await page.getByTestId("color-picker").getByLabel("濾鏡", { exact: true }).selectOption({ label: "黑白" });
+  for (let index = 0; index < 5; index += 1) await page.getByRole("button", { name: "往前 1 秒" }).click();
+  await expect(page.getByTestId("timecode")).toHaveText("00:00:00");
+
+  await page.evaluate(() => {
+    const seen = { photo: 0, taken: 0, painted: 0, colors: [] as string[], late: [] as string[], back: [] as string[] };
+    Object.assign(window, { __seen: seen });
+    const draw = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (this: CanvasRenderingContext2D, ...args: unknown[]) {
+      Reflect.apply(draw, this, args);
+      const canvas = this.canvas as HTMLCanvasElement;
+      const photo = document.querySelector('[data-testid="preview-photo"]') !== null;
+      const { videoWidth, videoHeight } = document.querySelector<HTMLVideoElement>('[data-testid="preview-video"]')!;
+      const tall = !photo && videoHeight > videoWidth;
+      if (tall && args[0] instanceof HTMLVideoElement) seen.taken += 1;
+      if (canvas.dataset?.testid !== "preview-stage") return;
+      if (photo) seen.photo += 1;
+      if (tall) seen.painted += 1;
+      // 第一張照片（2～4 秒）剛畫好，畫布就被手機清掉（網頁放到背景會這樣）：最慢一秒後要自己補回來。
+      if (photo && seen.photo === 1) setTimeout(() => this.clearRect(0, 0, canvas.width, canvas.height), 100);
+    };
+    setInterval(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="preview-stage"]')!;
+      const ctx = canvas.getContext("2d")!;
+      const at = (x: number) => [...ctx.getImageData(Math.round(canvas.width * x), Math.round(canvas.height / 2), 1, 1).data].slice(0, 3).join(",");
+      const now = `${at(0.5)} ${at(0.1)}`;
+      if (seen.colors.at(-1) !== now) seen.colors.push(now);
+      // 播放頭先畫畫面才更新秒數：秒數已經過了 4.6 秒，畫面一定要是黑白的了。
+      const clock = document.querySelector('[data-testid="timecode"]')!.textContent!;
+      if (clock >= "00:04:18" && clock < "00:05:24") seen.late.push(at(0.5));
+      if (clock >= "00:03:15" && clock < "00:03:26") seen.back.push(at(0.5));
+    }, 50);
+  });
+  await page.getByRole("button", { name: "播放預覽" }).click();
+  await expect(page.getByRole("button", { name: "暫停預覽" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "播放預覽" })).toBeVisible({ timeout: 40_000 });
+
+  const seen = await page.evaluate(() => (window as unknown as { __seen: { photo: number; taken: number; painted: number; colors: string[]; late: string[]; back: string[] } }).__seen);
+  const colors = seen.colors.map((pair) => pair.split(" ").map((color) => color.split(",").map(Number) as Rgb));
+  const near = (actual: Rgb, wanted: Rgb) => Math.max(...actual.map((value, index) => Math.abs(value - wanted[index]!))) <= 14;
+  for (const [picture, side, what] of [[NAVY, NAVY, "橫的影片"], [GREEN, dim(GREEN, SHADE), "第一張照片"], [ORANGE, dim(ORANGE, SHADE), "第二張照片"]] as const) {
+    expect(colors.some(([middle, left]) => near(middle!, picture) && near(left!, side)), `播放時看得到${what}（實際 ${seen.colors.slice(0, 12).join(" | ")}）`).toBe(true);
+  }
+  const spread = seen.late.map((color) => color.split(",").map(Number)).map((color) => Math.max(...color) - Math.min(...color));
+  expect(spread.length, "後半段有看到").toBeGreaterThan(0);
+  expect(Math.max(...spread), `同一張照片的後半段一開始就是黑白的（實際 ${seen.late.slice(0, 6).join(" | ")}）`).toBeLessThan(8);
+  expect(seen.back.length, "清掉之後有看到").toBeGreaterThan(0);
+  for (const color of seen.back) expectColor(color.split(",").map(Number) as Rgb, GREEN, 14, "畫布被清掉的照片補回來了");
+  expect(seen.colors.length, "直的影片一直在變色").toBeGreaterThan(8);
+  // 每畫一次貼兩張（背景、前面）。兩張照片一共 4 秒，每次更新螢幕都重畫的話有好幾百次。
+  expect(seen.photo, "照片那 4 秒貼了幾次").toBeLessThan(40);
+  expect(seen.photo).toBeGreaterThan(0);
+  // 直的影片也是一格貼兩張，但是兩張共用同一份：從影片取圖很慢，一格只取一次。
+  expect(seen.taken, "直的影片取了幾次圖").toBeGreaterThan(8);
+  expect(seen.taken, `每一格只從影片取一次（貼了 ${seen.painted} 張）`).toBeLessThanOrEqual(seen.painted / 2 + 1);
+});
+
 /** 手機裡存的這個專案（IndexedDB）；給 text 就把內容換成它。 */
 const stored = (page: Page, text?: string) => page.evaluate((text) => new Promise<{ currentText: string; log: unknown[] } | undefined>((resolve, reject) => {
   const open = indexedDB.open("cut-relay");
