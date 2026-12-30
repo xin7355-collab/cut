@@ -838,6 +838,17 @@ describe("字幕", () => {
   });
 });
 
+describe("旁白稿", () => {
+  it("存在專案上，和其他設定互不影響；清空就拿掉，太長的不收", () => {
+    const doc = load("penghu-trip");
+    const blurred = edit(doc, { type: "set_project_own", patch: { backdrop: "blur" } });
+    const written = edit(blurred, { type: "set_project_own", patch: { script: "今天去澎湖。\n海水很清。" } });
+    expect(written.cut).toEqual({ backdrop: "blur", script: "今天去澎湖。\n海水很清。" });
+    expect(edit(written, { type: "set_project_own", patch: { script: null } })).toEqual(blurred);
+    expect(errorCode(() => edit(doc, { type: "set_project_own", patch: { script: "字".repeat(3001) } }))).toBe("OUT_OF_RANGE");
+  });
+});
+
 describe("相容性保護", () => {
   it("新版專案改一句字幕：輸出只差那一行，新版欄位一個位元組都不動", () => {
     const text = fixtureText("newer-schema.editkin.json");

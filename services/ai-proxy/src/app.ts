@@ -1,12 +1,13 @@
 import {
-  checkOrdersRequest, checkPlanRequest, checkPostRequest, checkTranslateRequest, MAX_BODY_BYTES, MAX_ORDER_TOKENS, MAX_POST_TOKENS, MAX_REPLY_TOKENS, MAX_TRANSLATE_TOKENS,
-  ordersMessages, parseOrdersReply, parsePlanReply, parsePostReply, parseTranslateReply, passcodeCharsOk, planMessages, postMessages, PROTOCOL_VERSION, translateMessages,
+  checkOrdersRequest, checkPlanRequest, checkPostRequest, checkScriptRequest, checkTranslateRequest, MAX_BODY_BYTES, MAX_ORDER_TOKENS, MAX_POST_TOKENS, MAX_REPLY_TOKENS,
+  MAX_SCRIPT_TOKENS, MAX_TRANSLATE_TOKENS, ordersMessages, parseOrdersReply, parsePlanReply, parsePostReply, parseScriptReply, parseTranslateReply, passcodeCharsOk, planMessages,
+  postMessages, PROTOCOL_VERSION, scriptMessages, translateMessages,
   type ChatMessage, type Checked, type CheckResponse, type ErrorResponse, type JobResponse,
 } from "@cut/director-protocol";
 import { DEFAULT_LIMITS, parseLimit, periodKeys, type ConsumeResult, type Limits, type PeriodKeys, type Usage } from "./quota";
 
 /**
- * AI 剪輯導演、字幕翻譯、打字叫它剪、寫標題簡介的代理服務（Cloudflare Worker 的主體，純函式，測試直接呼叫）。
+ * AI 剪輯導演、字幕翻譯、打字叫它剪、寫標題簡介、寫旁白稿的代理服務（Cloudflare Worker 的主體，純函式，測試直接呼叫）。
  * 為什麼要有這一層：AI 金鑰不能放在網頁（GitHub Pages 是公開的），手機只拿得到「通關密語」，
  * 金鑰只在這裡；也在這裡擋次數上限、檢查格式，AI 回覆不合格就換模型（ai-model-router）。
  * 隱私：只收字幕（編號、秒數、文字）和使用者打的那句話，沒有影片、聲音、檔名；不寫 log、不存內容。
@@ -301,6 +302,14 @@ const JOBS: Readonly<Record<string, JobHandler>> = {
     parse: parsePostReply,
     maxTokens: MAX_POST_TOKENS,
     result: "標題和簡介",
+  }),
+  "/narrate": aiJob({
+    check: checkScriptRequest,
+    messages: scriptMessages,
+    parse: (text, { seconds }) => parseScriptReply(text, seconds),
+    maxTokens: MAX_SCRIPT_TOKENS,
+    result: "旁白稿",
+    withoutAi: "自己打的稿子",
   }),
 };
 

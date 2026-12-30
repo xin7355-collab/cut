@@ -1,6 +1,6 @@
 # AI 服務（Cloudflare Worker）
 
-四個 AI 功能（挑句子、字幕翻譯、看懂使用者打的一句話、寫發文的標題簡介）的代理：AI 金鑰只放在這裡，手機用通關密語呼叫。設定步驟（手機）見 [docs/AI_SETUP.md](../../docs/AI_SETUP.md)；
+五個 AI 功能（挑句子、字幕翻譯、看懂使用者打的一句話、寫發文的標題簡介、寫旁白稿）的代理：AI 金鑰只放在這裡，手機用通關密語呼叫。設定步驟（手機）見 [docs/AI_SETUP.md](../../docs/AI_SETUP.md)；
 設計與取捨見 [docs/DECISIONS.md](../../docs/DECISIONS.md)「AI 剪輯導演最小可用版」。
 
 | 路徑 | 做什麼 |
@@ -11,6 +11,7 @@
 | `POST /translate` | 送一段字幕，回每一句的翻譯（要通關密語，扣 1 次） |
 | `POST /orders` | 送使用者打的一句話和影片的基本資料，回要做的剪輯動作（只能從清單裡選；要通關密語，扣 1 次） |
 | `POST /describe` | 送字幕文字，回 3 個標題、簡介、Hashtag（要通關密語，扣 1 次） |
+| `POST /narrate` | 送使用者寫的說明、字幕文字、要講幾秒，回一句一句的旁白稿（要通關密語，扣 1 次） |
 
 加新的 AI 功能：在 `packages/director-protocol` 寫請求檢查、提示詞、回覆檢查，再到 `src/app.ts` 的 `JOBS` 加一筆；
 通關密語、次數、保活、錯誤訊息都共用。

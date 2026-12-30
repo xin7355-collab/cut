@@ -7,18 +7,21 @@ import { askInParts, type AskOptions, type AskSummary, type ServiceSettings } fr
 /** 發文用的標題、簡介、Hashtag：請 AI 看字幕寫草稿，使用者改過自己貼上去。 */
 
 /** 字幕太長時平均挑幾句（一定有第一句和最後一句）：只送前面幾分鐘的話，寫出來的標題會漏掉後半支。 */
-export function sampleLines(texts: readonly string[]): string[] {
+export function sampleLines(texts: readonly string[], most: { lines: number; chars: number } = { lines: MAX_POST_LINES, chars: MAX_POST_CHARS }): string[] {
   const lines = texts.map((text) => truncateChars(text.replace(/\s+/g, " ").trim(), MAX_POST_LINE_CHARS)).filter(Boolean);
-  for (let count = Math.min(lines.length, MAX_POST_LINES); count > 1; count -= 1) {
+  for (let count = Math.min(lines.length, most.lines); count > 1; count -= 1) {
     const picked = Array.from({ length: count }, (_, index) => lines[Math.round((index * (lines.length - 1)) / (count - 1))]!);
-    if (picked.reduce((sum, line) => sum + charCount(line), 0) <= MAX_POST_CHARS) return picked;
+    if (picked.reduce((sum, line) => sum + charCount(line), 0) <= most.chars) return picked;
   }
   return lines.slice(0, 1);
 }
 
+/** 影片裡的字幕，照時間順序。 */
+export const captionTexts = (view: ProjectView): string[] => [...view.captions].sort((a, b) => a.start - b.start).map(({ text }) => text);
+
 /** 要送給 AI 的東西；沒有字幕、也沒寫在拍什麼是 null（AI 只能亂編）。 */
 export function postRequest(view: ProjectView, about: string): PostRequest | null {
-  const lines = sampleLines([...view.captions].sort((a, b) => a.start - b.start).map(({ text }) => text));
+  const lines = sampleLines(captionTexts(view));
   const said = truncateChars(about.trim(), MAX_ABOUT_CHARS);
   return lines.length || said ? { v: PROTOCOL_VERSION, about: said, lines } : null;
 }

@@ -223,6 +223,7 @@ jobs:
           try_ai translate "翻譯" '{"v":1,"to":"en","part":{"index":1,"count":1},"lines":[{"n":1,"t":"大家好，今天要介紹澎湖的海"},{"n":2,"t":"這裡的海水非常清澈，適合浮潛"}]}'
           try_ai orders "看懂一句話" '{"v":1,"text":"弄得有活力一點，長度一分鐘左右","film":{"seconds":180,"clips":6,"captions":true,"music":false}}'
           try_ai describe "寫標題和簡介" '{"v":1,"about":"","lines":["大家好，今天要介紹澎湖的海","這裡的海水非常清澈，適合浮潛"]}'
+          try_ai narrate "寫旁白稿" '{"v":1,"about":"帶兩個小孩去澎湖三天，海水很清","seconds":10,"tone":"chat","lines":[]}'
 
       - name: Rebuild the web page with the service address
         if: steps.config.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'

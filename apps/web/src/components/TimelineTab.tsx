@@ -33,6 +33,7 @@ import { Mosaic } from "./Mosaic";
 import { MyStyles } from "./MyStyles";
 import { OverlayTools } from "./OverlayTools";
 import { PreviewPlayer, type PreviewControls } from "./PreviewPlayer";
+import { Prompter } from "./Prompter";
 import { recordingBar, RecordingCountdown, RecordVoice, useNarration } from "./RecordVoice";
 import { ChangeVoices } from "./SoundTools";
 import { PairPhotos } from "./SidePicker";
@@ -236,6 +237,7 @@ export function TimelineTab(props: TimelineProps) {
               bar={recordingBar(narration)}
             />
           </div>
+          {narration.prompt ? <Prompter prompt={narration.prompt} onJump={narration.jump} /> : null}
           <CopyProgress sessionKey={session.key} />
         </>
       ) : session.origin === "phone" && segments.length ? (
@@ -297,7 +299,7 @@ export function TimelineTab(props: TimelineProps) {
             <AddMusic controller={controller} view={view} playhead={aligned} active={group === "sound" && !selected} />
             <BeatCut controller={controller} view={view} active={group === "sound" && !selected} onPreview={previewBeat} onBeats={setBeats} />
             <AddSound controller={controller} view={view} playhead={aligned} />
-            <RecordVoice narration={narration} view={view} playhead={aligned} />
+            <RecordVoice controller={controller} narration={narration} view={view} playhead={aligned} />
             <ChangeVoices controller={controller} view={view} />
           </div>
         ) : null}

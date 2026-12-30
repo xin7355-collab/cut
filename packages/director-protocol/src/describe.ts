@@ -1,4 +1,4 @@
-import { charCount, extractJson, inline, isRecord, PROTOCOL_VERSION, truncateChars, type ChatMessage, type Checked } from "./shared";
+import { charCount, extractJson, inline, isRecord, looksSimplified, PROTOCOL_VERSION, truncateChars, type ChatMessage, type Checked } from "./shared";
 
 /**
  * 寫發文用的標題、簡介、Hashtag（POST /describe）：手機送字幕文字（太長就平均挑幾句）和使用者自己寫的一句說明。
@@ -70,9 +70,6 @@ export function postMessages({ about, lines }: PostRequest): ChatMessage[] {
   return [{ role: "system", content: system }, { role: "user", content: user }];
 }
 
-/** 只有簡體字才有的常用字：AI 偶爾會寫成簡體，發文時很明顯。日文也用的（国、学、点…）不列，Hashtag 可能有日文。 */
-const SIMPLIFIED = /[这们时说过还为对发动现样开关问题见东车长门马鱼鸟让给变实觉边爱乐听读语请谢欢绍岛湾热闹讲课]/g;
-
 const cleaned = (value: string) => value.replace(/\s+/g, " ").trim();
 
 /** 檢查 AI 寫的文案；不合格回 null（服務端會換更強的模型重試）。 */
@@ -85,6 +82,5 @@ export function parsePostReply(text: string): PostReply | null {
   // 有的 AI 會漏掉 #、或在一個標籤裡放空白（貼上去只有第一個詞是標籤）。
   const hashtags = [...new Set((data.hashtags as string[]).map((tag) => `#${tag.replace(/[\s#]+/g, "")}`).filter((tag) => tag.length > 1 && charCount(tag) <= MAX_HASHTAG_CHARS))].slice(0, HASHTAGS.max);
   if (titles.length < POST_TITLES || titles.some((title) => charCount(title) > MAX_TITLE_CHARS) || !description || hashtags.length < HASHTAGS.min) return null;
-  const simplified = new Set([...titles, description, ...hashtags].join("").match(SIMPLIFIED) ?? []);
-  return simplified.size >= 3 ? null : { titles, description, hashtags };
+  return looksSimplified([...titles, description, ...hashtags].join("")) ? null : { titles, description, hashtags };
 }

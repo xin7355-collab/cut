@@ -74,7 +74,7 @@ export function ChangeVoices({ controller, view }: { controller: SessionControll
             if (voice !== "mixed") change(voice);
           }}
         />
-      ) : <p>現在沒有人聲可以變：加影片，或用「錄旁白」錄一段。</p>}
+      ) : <p>現在沒有人聲可以變：加影片，或用「錄旁白、提詞機」錄一段。</p>}
       <p>只變其中一段：點那一段，在「剪接」最下面。</p>
       <Help summary="會怎麼變？哪些不會變？">
         <p>低沉、可愛是把聲音變低、變高，講話快慢不變。電話像從話筒裡聽到的。機器人是同一個音高、平平的聲音。</p>

@@ -257,6 +257,7 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊�
 | 字幕 | `cut.style` | 這一句和整部片不一樣的地方：`color`、`outlineColor`、`outlineWidth`、`backgroundColor`、`fontFamily`、`alignment`、`marginV`、`bold`、`italic`（意思和 `captionStyle` 一樣），加上 `scale`（字是整部片的幾倍大，0.3～4） |
 | 字幕 | `cut.marks` | 重點字：這一句裡要放大、變色的詞，例如 `["三十五塊", "免費"]`。記的是詞、不是第幾個字：改了字、詞不見了就不放大。最多 20 個，一個最多 60 個字 |
 | 專案（最上層） | `cut.emphasis` | 重點字的樣子：`{ "color": null, "scale": 1.35 }`。`color` 是 `#RRGGBB`，`null` 是自動（照每一句的字和底色挑看得清楚的）；`scale` 是旁邊的字的幾倍大（1～2）。沒有就是這組預設值 |
+| 專案（最上層） | `cut.script` | 要唸的旁白稿（文字，換行照留），最多 3,000 個字。只在錄旁白時給提詞機用，不會出現在影片裡；沒有稿子就沒有這個欄位（0.28.0） |
 
 素材（`assets[]`）多用到的值（0.16.0，都是 Editkin 本來就有的欄位）：
 

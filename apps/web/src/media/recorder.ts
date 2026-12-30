@@ -13,13 +13,22 @@ export interface RecordedVoice {
   elapsed: number;
 }
 
+export interface Heard {
+  /** 上次問過之後的聲音（一秒 rate 個取樣）。太久才問（超過半秒）只有最後那一段。 */
+  sound: Float32Array;
+  /** 這一段最大聲多少（0～1），畫音量條用。 */
+  level: number;
+}
+
 export interface Microphone {
   /** 開始錄；真的開始了才回來。 */
   start(): Promise<void>;
   /** 開始錄的那一刻（performance.now()）。 */
   readonly startedAt: number;
-  /** 現在的音量 0～1，畫音量條用；量不到是 null。 */
-  level(): number | null;
+  /** 麥克風現在聽到什麼；量不到是 null。 */
+  heard(): Heard | null;
+  /** heard() 的聲音一秒幾個取樣。 */
+  readonly rate: number;
   /** 錄到目前為止最大聲是多少（0～1）；量不到是 null。 */
   peak(): number | null;
   /** 錄音自己停了（來電、切到別的 App、麥克風被拔掉）的原因；還好好的是 null。 */
@@ -108,19 +117,27 @@ function capture(stream: MediaStream, context: AudioContext | null, close: () =>
   recorder.addEventListener("error", stopped("錄音出錯了"));
 
   const analyser = context?.createAnalyser() ?? null;
-  const wave = new Float32Array(2048);
+  // 規格最多留 32768 個取樣（48 kHz 是 0.68 秒）：網頁忙一下、晚一點才來問，也不會漏聽。
+  const wave = new Float32Array(32768);
+  let until = context?.currentTime ?? 0;
+  let level = 0;
   let highest = 0;
   if (context && analyser) {
     analyser.fftSize = wave.length;
     context.createMediaStreamSource(stream).connect(analyser);
   }
-  const level = () => {
+  const heard = () => {
     // 沒在跑的時候讀到的全是 0：那是「量不到」，不是「沒聲音」。
-    if (!analyser || context?.state !== "running") return null;
+    if (!context || !analyser || context.state !== "running") return null;
+    const now = context.currentTime;
+    const count = Math.min(wave.length, Math.round((now - until) * context.sampleRate));
+    until = now;
     analyser.getFloatTimeDomainData(wave);
-    const value = wave.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
-    highest = Math.max(highest, value);
-    return Math.min(1, value);
+    const sound = wave.slice(wave.length - count);
+    // 聲音是一批一批送來的，藍牙耳機一批比較久：還沒有新的，音量條先停在上一次。
+    if (count) level = sound.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
+    highest = Math.max(highest, level);
+    return { sound, level: Math.min(1, level) };
   };
 
   let startedAt = 0;
@@ -135,11 +152,13 @@ function capture(stream: MediaStream, context: AudioContext | null, close: () =>
       startedAt = performance.now();
       await started;
       startedAt = performance.now();
+      highest = 0;
     },
     get startedAt() {
       return startedAt;
     },
-    level,
+    heard,
+    rate: context?.sampleRate ?? 0,
     peak: () => (highest > 0 ? highest : null),
     interrupted: () => reason,
     async stop() {

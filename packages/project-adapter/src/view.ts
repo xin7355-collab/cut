@@ -7,7 +7,7 @@ import { schemaStatusOf, type SchemaStatus } from "./format";
 import { graphicsOf, type GraphicView } from "./graphics";
 import type { Mosaic, MosaicStyle } from "./mosaic";
 import {
-  backdropOf, behindOf, duckOf, emphasisOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, mosaicOf, mosaicStyleOf, motionOf, shapeOf, sideOf, steadyOf, voiceOf, type Backdrop,
+  backdropOf, behindOf, duckOf, emphasisOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, mosaicOf, mosaicStyleOf, motionOf, scriptOf, shapeOf, sideOf, steadyOf, voiceOf, type Backdrop,
   type ClipShape, type Emphasis, type Karaoke, type LoopPart, type SlowZoom, type VoiceKind,
 } from "./own";
 import type { SideBySide } from "./side";
@@ -159,6 +159,8 @@ export interface ProjectView {
   backdrop: Backdrop | null;
   /** 馬賽克遮成什麼樣子、多大（整個專案一組）。 */
   mosaicStyle: MosaicStyle;
+  /** 錄旁白時要唸的稿子；沒有是空的。 */
+  script: string;
   editable: Editability;
 }
 
@@ -366,6 +368,7 @@ export function buildView(doc: JsonObject): ProjectView {
     graphics,
     backdrop: backdropOf(doc),
     mosaicStyle: mosaicStyleOf(doc),
+    script: scriptOf(doc),
     editable,
   };
 }

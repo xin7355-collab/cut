@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  backdropOf, BLACK_BACKDROP, buildView, captionLookOf, captionMarksOf, captionOwnProblem, clipOwnProblem, createPhoneProject, DEFAULT_EMPHASIS, emphasisOf, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, loopOf, maxZoom, motionOf,
-  newGraphic, projectOwnProblem, shapeOf, sliceMotion, timingOf, validateEditable, voiceOf, withOwn, zoomAt, type JsonObject, type JsonValue, type NewGraphicFields,
+  backdropOf, BLACK_BACKDROP, buildView, captionLookOf, captionMarksOf, captionOwnProblem, clipOwnProblem, createPhoneProject, DEFAULT_EMPHASIS, emphasisOf, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, loopOf, MAX_SCRIPT_CHARS, maxZoom,
+  motionOf, newGraphic, projectOwnProblem, scriptOf, shapeOf, sliceMotion, timingOf, validateEditable, voiceOf, withOwn, zoomAt, type JsonObject, type JsonValue, type NewGraphicFields,
 } from "./index";
 
 describe("慢慢推近、拉遠", () => {
@@ -87,6 +87,17 @@ describe("掌鏡自己的欄位（cut）", () => {
       const broken: JsonObject = { cut: { backdrop: "blur", emphasis } };
       expect([emphasisOf(broken), backdropOf(broken)], JSON.stringify(emphasis)).toEqual([DEFAULT_EMPHASIS, "blur"]);
       expect(projectOwnProblem(broken), JSON.stringify(emphasis)).toMatch(/重點字/);
+    }
+  });
+
+  it("旁白稿：換行照存；太長、不是字的當作沒有，不影響其他設定", () => {
+    const script = "今天去澎湖。\n海水很清。";
+    expect([scriptOf({ cut: { script } }), projectOwnProblem({ cut: { script } })]).toEqual([script, null]);
+    expect([scriptOf({}), scriptOf({ cut: { script: "字".repeat(MAX_SCRIPT_CHARS) } }).length]).toEqual(["", MAX_SCRIPT_CHARS]);
+    for (const wrong of ["字".repeat(MAX_SCRIPT_CHARS + 1), 3, ["今天"], null] as JsonValue[]) {
+      const broken: JsonObject = { cut: { backdrop: "blur", script: wrong } };
+      expect([scriptOf(broken), backdropOf(broken)]).toEqual(["", "blur"]);
+      expect(projectOwnProblem(broken)).toBe("旁白稿最多 3,000 個字");
     }
   });
 

@@ -106,3 +106,11 @@ export function extractJson(text: string): unknown {
     return undefined;
   }
 }
+
+/** 只有簡體字才有的常用字：AI 偶爾會寫成簡體，發文、唸稿時很明顯。日文也用的（国、学、点…）不列，Hashtag 可能有日文。 */
+const SIMPLIFIED = /[这们时说过还为对发动现样开关问题见东车长门马鱼鸟让给变实觉边爱乐听读语请谢欢绍岛湾热闹讲课]/g;
+
+/** 三個不同的簡體字才算：一兩個可能是引用別人的話。 */
+export function looksSimplified(text: string): boolean {
+  return new Set(text.match(SIMPLIFIED) ?? []).size >= 3;
+}

@@ -91,6 +91,8 @@ export interface ProjectOwnPatch {
   emphasis?: Emphasis | null;
   /** 馬賽克遮成什麼樣子、多大（null = 預設）。 */
   mosaic?: MosaicStyle | null;
+  /** 錄旁白時要唸的稿子（null = 沒有）。 */
+  script?: string | null;
 }
 
 /** 掌鏡自己的素材設定（存在 asset.cut）；null = 拿掉，沒寫 = 不動。 */

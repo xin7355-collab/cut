@@ -69,6 +69,9 @@ export type VoiceKind = "deep" | "cute" | "phone" | "robot";
 
 const VOICES: ReadonlySet<unknown> = new Set<VoiceKind>(["deep", "cute", "phone", "robot"]);
 
+/** 旁白稿最多幾個字：照一般速度唸要十幾分鐘，再長的多半是貼錯東西（整份專案檔會跟著變大）。 */
+export const MAX_SCRIPT_CHARS = 3000;
+
 const HEX = /^#[0-9a-f]{6}$/i;
 
 function zoomOk(value: unknown): value is number {
@@ -178,12 +181,13 @@ export function mosaicOf(asset: JsonObject): Mosaic | null {
   return mosaicFrom(ownOf(asset).mosaic);
 }
 
-/** 專案的設定（背景、字幕變色、重點字、馬賽克的樣子）哪裡不合法。 */
+/** 專案的設定（背景、字幕變色、重點字、馬賽克的樣子、旁白稿）哪裡不合法。 */
 export function projectOwnProblem(doc: JsonObject): string | null {
-  const { backdrop, karaoke, emphasis, mosaic } = ownOf(doc);
+  const { backdrop, karaoke, emphasis, mosaic, script } = ownOf(doc);
   if (backdrop !== undefined && backdrop !== "blur" && !(typeof backdrop === "string" && HEX.test(backdrop))) return "背景的設定不對";
   if (karaoke !== undefined && !isKaraoke(karaoke)) return "字幕跟著聲音變色的設定不對";
   if (emphasis !== undefined && !isEmphasis(emphasis)) return "重點字的顏色或大小不對";
+  if (script !== undefined && !isScript(script)) return `旁白稿最多 ${MAX_SCRIPT_CHARS.toLocaleString("en-US")} 個字`;
   return mosaicStyleProblem(mosaic);
 }
 
@@ -210,6 +214,16 @@ function isEmphasis(value: unknown): value is JsonObject {
 export function emphasisOf(doc: JsonObject): Emphasis {
   const { emphasis } = ownOf(doc);
   return isEmphasis(emphasis) ? { color: emphasis.color as Emphasis["color"], scale: emphasis.scale as number } : DEFAULT_EMPHASIS;
+}
+
+function isScript(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_SCRIPT_CHARS;
+}
+
+/** 錄旁白時要唸的稿子（一句一行也可以，整段也可以）；沒有是空的。 */
+export function scriptOf(doc: JsonObject): string {
+  const { script } = ownOf(doc);
+  return isScript(script) ? script : "";
 }
 
 /** 畫面蓋不滿時後面放什麼；null 是黑色（沒設定，或自己選了黑色）。 */

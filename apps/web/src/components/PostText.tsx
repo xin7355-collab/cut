@@ -11,11 +11,9 @@ import { copyText } from "../lib/share";
 import { toast } from "../lib/toast";
 import { holdScreen } from "../lib/wakeLock";
 import { AiError, aiErrorText, aiNotReady, AiPrivacy, AiProgress, AiServiceSettings } from "./AiService";
-import { Button, Section } from "./ui";
+import { Button, Section, textBoxClass } from "./ui";
 
 type Status = { kind: "idle" } | { kind: "running"; progress: PartProgress | null } | { kind: "error"; message: string };
-
-const TEXT_BOX = "block w-full rounded-xl bg-slate-900 px-3 py-2 text-base leading-relaxed text-slate-100 placeholder:text-slate-500 disabled:opacity-60";
 
 const copy = (what: string, text: string) => void copyText(text).then((ok) => toast(ok ? `已複製${what}：到要發文的 App 貼上。` : "這個瀏覽器不允許複製：長按文字，選取後複製。", ok ? "success" : "error"));
 
@@ -78,7 +76,7 @@ export function PostText({ controller, view }: { controller: SessionController; 
           maxLength={MAX_ABOUT_CHARS}
           placeholder="例如：帶兩個小孩去澎湖三天，重點是海鮮和沙灘"
           aria-label="這支影片在拍什麼"
-          className={TEXT_BOX}
+          className={textBoxClass}
         />
       </label>
       {status.kind === "running" ? <AiProgress progress={status.progress} doing="請 AI 寫標題和簡介" label="請 AI 寫的進度" testId="post-text-progress" onCancel={() => question.current?.abort()} /> : (
@@ -107,7 +105,7 @@ export function PostText({ controller, view }: { controller: SessionController; 
           </div>
           <label className="block">
             <span className="mb-1 block text-xs text-slate-400">簡介和 Hashtag（可以直接改）</span>
-            <textarea value={draft.body} onChange={(event) => change({ body: event.target.value })} rows={8} aria-label="簡介和 Hashtag" className={TEXT_BOX.replace("bg-slate-900", "bg-slate-800")} />
+            <textarea value={draft.body} onChange={(event) => change({ body: event.target.value })} rows={8} aria-label="簡介和 Hashtag" className={textBoxClass.replace("bg-slate-900", "bg-slate-800")} />
           </label>
           <Button className="w-full" disabled={!draft.body.trim()} onClick={() => copy("簡介和 Hashtag", draft.body)}>複製簡介和 Hashtag</Button>
           <p className="text-amber-200">AI 沒看過影片，只看字幕和你寫的說明：人名、地點、價錢、日期自己確認過再發。</p>

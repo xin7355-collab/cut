@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import {
-  MAX_BODY_BYTES, MAX_ORDER_TOKENS, MAX_POST_TOKENS, MAX_REPLY_TOKENS, MAX_TRANSLATE_TOKENS, ordersMessages, planMessages, postMessages, translateMessages,
-  type OrdersRequest, type PlanRequest, type PostRequest, type TranslateRequest,
+  MAX_BODY_BYTES, MAX_ORDER_TOKENS, MAX_POST_TOKENS, MAX_REPLY_TOKENS, MAX_SCRIPT_TOKENS, MAX_TRANSLATE_TOKENS, ordersMessages, planMessages, postMessages, scriptMessages,
+  translateMessages, type OrdersRequest, type PlanRequest, type PostRequest, type ScriptRequest, type TranslateRequest,
 } from "@cut/director-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handle, type Deps, type Env } from "./app";
@@ -104,7 +104,7 @@ describe("/health 與 CORS", () => {
     expect((await handle(request("/check", { method: "POST", body: "{}" }), env(), deps)).status).toBe(405);
     const missing = await read(await handle(request("/nope"), env(), deps));
     expect(missing.status).toBe(404);
-    expect(missing.body.message).toContain("/plan、/translate、/orders、/describe");
+    expect(missing.body.message).toContain("/plan、/translate、/orders、/describe、/narrate");
     // 物件內建的屬性名稱不是路徑。
     expect((await handle(request("/constructor", { method: "POST", body: "{}" }), env(), deps)).status).toBe(404);
   });
@@ -284,7 +284,7 @@ describe("/translate", () => {
   });
 });
 
-describe("/orders、/describe", () => {
+describe("/orders、/describe、/narrate", () => {
   it("打字叫它剪：每一件事都要看得懂、段數不能超過影片有的，才收", async () => {
     const body: OrdersRequest = { v: 1, text: "弄得有活力一點，第二段不要", film: { seconds: 40, clips: 3, captions: false, music: true } };
     const REPLY = '{"orders":[{"do":"style","style":"viral"},{"do":"delete_clip","clip":2}],"cannot":""}';
@@ -311,6 +311,20 @@ describe("/orders、/describe", () => {
     expect(messages).toEqual(postMessages(body));
     expect(options.maxTokens).toBe(MAX_POST_TOKENS);
     expect([REPLY, '{"titles":["只有一個"],"description":"有","hashtags":["#a","#b","#c"]}'].map(options.validate)).toEqual([true, false]);
+  });
+
+  it("寫旁白稿：長度要和影片差不多才收，註記拿掉", async () => {
+    const body: ScriptRequest = { v: 1, about: "全家去澎湖", seconds: 10, tone: "chat", lines: [] };
+    const REPLY = '{"lines":["（輕快音樂）","今天帶你們去澎湖看海。","旁白：這裡的水真的很清，小朋友玩到不想回家。"]}';
+    const { deps, chat } = makeDeps();
+    chat.mockResolvedValueOnce(REPLY);
+    expect((await read(await handle(request("/narrate", { method: "POST", body: JSON.stringify(body) }), env(), deps))).body).toMatchObject({
+      ok: true, reply: { lines: ["今天帶你們去澎湖看海。", "這裡的水真的很清，小朋友玩到不想回家。"] },
+    });
+    const [, , messages, options] = chat.mock.calls[0]!;
+    expect(messages).toEqual(scriptMessages(body));
+    expect(options.maxTokens).toBe(MAX_SCRIPT_TOKENS);
+    expect([REPLY, '{"lines":["今天去看海。"]}'].map(options.validate)).toEqual([true, false]);
   });
 });
 

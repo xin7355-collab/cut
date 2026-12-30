@@ -147,7 +147,7 @@ function phoneCaptions(): JsonObject {
   };
 }
 
-/** 手機專案加上馬賽克（素材、專案的 cut）、變聲（片段的 cut）、重點字（字幕、專案的 cut）。Editkin 開檔會略過，剪輯的結果要和沒有這些時一樣。 */
+/** 手機專案加上馬賽克（素材、專案的 cut）、變聲（片段的 cut）、重點字（字幕、專案的 cut）、旁白稿（專案的 cut）。Editkin 開檔會略過，剪輯的結果要和沒有這些時一樣。 */
 function phoneOwn(): JsonObject {
   const doc = phoneMade();
   const flat = (value: number) => Float32Array.of(value, value);
@@ -155,7 +155,7 @@ function phoneOwn(): JsonObject {
   const mosaic: JsonObject = { seen: [[0, 4.27]], tracks: [{ id: "face-1", kind: "face", best: 1.5, ...path, unsure: [[2, 2.5]] }] };
   return {
     ...doc,
-    [OWN_KEY]: { mosaic: { face: "blur", spot: "solid", grow: 1.5 }, emphasis: { color: null, scale: 1.6 } },
+    [OWN_KEY]: { mosaic: { face: "blur", spot: "solid", grow: 1.5 }, emphasis: { color: null, scale: 1.6 }, script: "今天去澎湖。\n海水很清。" },
     assets: asObjects(doc.assets).map((asset, index) => (index === 0 ? { ...asset, [OWN_KEY]: { mosaic } } : asset)),
     tracks: asObjects(doc.tracks).map((track) => ({ ...track, clips: asObjects(track.clips).map((clip) => ({ ...clip, [OWN_KEY]: { voice: "deep" } })) })),
     captions: [{ id: "caption-1", text: "一球只要三十五塊", start: 0.5, duration: 2, [OWN_KEY]: { marks: ["三十五塊"] } }],

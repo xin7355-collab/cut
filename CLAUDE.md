@@ -67,7 +67,7 @@
 ## 7. 本專案資訊
 - 用途：「掌鏡」（2026-12-06 由「接力剪」改名；網址、repo、套件名 `@cut/*`、儲存鍵 `cut.*` 都不變）——與 Editkin 相容（非官方）的手機剪輯工具：
   - 手機剪輯：從相簿選影片、剪輯，直接在 iPhone 輸出 MP4（不需要電腦，影片不上傳；聲音要 iOS 26）。
-  - AI 剪輯導演：看字幕挑出要剪的句子（本機規則；可選雲端 AI，只送字幕文字），逐句確認後一次剪、可復原；字幕翻譯、發文標題也用同一個雲端 AI。
+  - AI 剪輯導演：看字幕挑出要剪的句子（本機規則；可選雲端 AI，只送字幕文字），逐句確認後一次剪、可復原；字幕翻譯、發文標題、旁白稿也用同一個雲端 AI。
   - 自動剪輯：一鍵剪成 15 秒～3 分鐘的短影音（可「換一版」）、打字說想怎麼剪。
   - 接力：電腦存的 `.editkin.json` 在 iPhone 上改字幕、切片段，存成新檔帶回電腦用 Editkin 輸出。
   - 研究與計畫在 `docs/`（PROJECT_AUDIT、ARCHITECTURE、IMPLEMENTATION_PLAN、DECISIONS）；和 Editkin 的相容性在 `docs/editkin-compatibility/`（REPORT、SCHEMA、IMPORT-EXPORT、KNOWN-LIMITATIONS）。
@@ -92,6 +92,7 @@
     內建音效 `sounds.ts`（清單＋打在點上的時間）＋`public/sounds/`、內建配樂 `songs.ts`（清單＋用到哪一段）＋`public/music/`（0.20.0），都是 CC0、用到才下載（`bundledSounds.ts`）、
     專案檔只記代號：檔名不能改、內容也不能換（手機一直留著舊的），要換就用新檔名；放音效 `addSound.ts`、
     旁白 `narration.ts`（對時間，Node 可測）＋`recorder.ts`＋`recordingFile.ts`＋`components/RecordVoice.tsx`、
+    提詞機（0.28.0，稿子存 `cut.script`）`syllables.ts`（數音節）→ `prompter.ts`（捲到哪裡）＋`script.ts`（稿子、請 AI 寫）都 Node 可測＋`components/Prompter.tsx`、`ScriptField.tsx`（規則的數字是量真人錄音來的）、
     卡點 `beats.ts`（找拍子，Node 可測）＋`beatMeter.ts`＋`beatCuts.ts`（算剪哪裡）。
     預覽的聲音都走 `previewSounds.ts`＋`audioOut.ts`（iOS 不能設 `volume`，音量經 Web Audio；別的地方要出聲先呼叫 `takeSound()`，兩邊才不會一起響）；自動剪之後疊在上面的聲音跟著移：`cutShift.ts` 的 `cutBatch()`。
     變聲（0.27.0，片段的 `cut.voice`）：效果 `voiceChange.ts`（Node 可測，預覽與輸出同一份）＋預覽 `speaker.ts`＋`voiceWorklet.ts`、輸出 `exportAudio.ts`、誰能變 `voices.ts`。
@@ -142,9 +143,9 @@
     單句樣式 `project-adapter/src/captionLook.ts`＋`captionPresets.ts`；預覽、封面、輸出都用 `captionPainter.ts` 畫，不要各寫一次。
     重點字（0.27.0，`captions[].cut.marks` 記的是詞、專案的 `cut.emphasis` 是樣子）：挑 `media/keyWords.ts`（規則；加規則要補沒看過的句子考一次）、`captionMarks.ts`、`keyWordEdit.ts` 都 Node 可測。
   - AI 剪輯導演：`apps/web/src/media/director.ts`（本機規則、勾選的句子換成剪輯指令，Node 可測）＋`directorService.ts`＋`components/AIDirector.tsx`；
-    AI 翻譯：`media/translate.ts`＋`components/TranslateCaptions.tsx`；聽不懂的話問 AI：`media/ordersService.ts`；發文的標題、簡介：`media/postText.ts`＋`components/PostText.tsx`。
+    AI 翻譯：`media/translate.ts`＋`components/TranslateCaptions.tsx`；聽不懂的話問 AI：`media/ordersService.ts`；發文的標題、簡介：`media/postText.ts`＋`components/PostText.tsx`；寫旁白稿：`media/script.ts`。
     都共用 `media/aiService.ts`（切段、一次送一段、重試、部分失敗）與 `components/AiService.tsx`（設定、錯誤、進度）；
-    `packages/director-protocol/`（`plan.ts`、`translate.ts`、`orders.ts`、`describe.ts`）：手機與服務共用的格式、提示詞、回覆檢查（改了兩邊一起測）。E2E 的假服務在 `e2e/ai-service.ts`。
+    `packages/director-protocol/`（`plan.ts`、`translate.ts`、`orders.ts`、`describe.ts`、`narrate.ts`）：手機與服務共用的格式、提示詞、回覆檢查（改了兩邊一起測）。E2E 的假服務在 `e2e/ai-service.ts`。
   - `services/ai-proxy/`：AI 代理服務（Cloudflare Worker）：金鑰只在這裡、通關密語、每日／每月次數上限（Durable Object）；`Deploy AI service` 工作流部署。
     `src/vendor/model_router.cjs` 是 skl `ai-model-router` 原封複製（不要改：改 skl 那份再整份複製）。本機測試 `npx wrangler dev`（步驟見 services/ai-proxy/README.md）。
   - `supabase/migrations/`：雲端資料表與 RPC（還沒部署）；測試 `npm run db:test`（開暫時的 PostgreSQL，不連正式環境）。

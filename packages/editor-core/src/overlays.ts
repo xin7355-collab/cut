@@ -119,7 +119,7 @@ export function setClipOwn(doc: JsonObject, clipId: string, patch: ClipOwnPatch)
   return replaceTrackClips(doc, trackIndex, asObjects(track.clips).map((item) => (item === clip ? updated : item)));
 }
 
-const PROJECT_OWN_KEYS: ReadonlySet<string> = new Set<keyof ProjectOwnPatch>(["backdrop", "karaoke", "emphasis", "mosaic"]);
+const PROJECT_OWN_KEYS: ReadonlySet<string> = new Set<keyof ProjectOwnPatch>(["backdrop", "karaoke", "emphasis", "mosaic", "script"]);
 
 export function setProjectOwn(doc: JsonObject, patch: ProjectOwnPatch): JsonObject {
   requireTimeline(doc);

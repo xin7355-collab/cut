@@ -4,3 +4,4 @@ export * from "./plan";
 export * from "./translate";
 export * from "./orders";
 export * from "./describe";
+export * from "./narrate";

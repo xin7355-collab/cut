@@ -24,6 +24,9 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
   return <section className={`rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-lg ${className}`}>{children}</section>;
 }
 
+/** 可以打好幾行字的框。 */
+export const textBoxClass = "block w-full rounded-xl bg-slate-900 px-3 py-2 text-base leading-relaxed text-slate-100 placeholder:text-slate-500 disabled:opacity-60";
+
 /** 收合那一列前面的箭頭，打開就轉下來。只看自己這一層：用 group-open 的話，外層打開時裡面收著的也會跟著轉。 */
 export function FoldArrow() {
   return <span className="mr-1 inline-block transition-transform in-[details[open]>summary]:rotate-90">›</span>;
