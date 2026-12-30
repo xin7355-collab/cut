@@ -40,6 +40,16 @@ export interface Karaoke {
   readonly color: `#${string}`;
 }
 
+/** 字幕的重點字變成什麼顏色、是旁邊的字的幾倍大；整部片一組。color 是 null：照每一句的字和底色挑看得清楚的。 */
+export interface Emphasis {
+  readonly color: `#${string}` | null;
+  readonly scale: number;
+}
+
+/** 比旁邊的字小就不叫重點了；超過兩倍，一行放不了幾個字。 */
+export const EMPHASIS_SCALE = { min: 1, max: 2 } as const;
+export const DEFAULT_EMPHASIS: Emphasis = { color: null, scale: 1.35 };
+
 /**
  * 自動接到片尾的背景音樂切成好幾段：song 是這一首的代號（每一段都一樣），part 是第幾段（從 1 開始）。
  * 要記第幾段：中間的影片刪掉後，後面幾段先往前補，光看時間會認錯哪一段才是開頭。
@@ -53,6 +63,11 @@ export interface LoopPart {
 const MAX_LOOP_KEY = 64;
 
 const KARAOKE_MODES: ReadonlySet<unknown> = new Set<KaraokeMode>(["word", "fill", "box", "reveal"]);
+
+/** 變聲：低沉、可愛（變高）、電話、機器人。原本的聲音不存。 */
+export type VoiceKind = "deep" | "cute" | "phone" | "robot";
+
+const VOICES: ReadonlySet<unknown> = new Set<VoiceKind>(["deep", "cute", "phone", "robot"]);
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -68,12 +83,13 @@ export function ownOf(target: JsonObject): JsonObject {
 
 /** 片段的畫面設定哪裡不合法（null = 沒有設定，或合法）。 */
 export function clipOwnProblem(clip: JsonObject): string | null {
-  const { motion, shape, whole, loop, duck, cutout, behind, follow, steady, side } = ownOf(clip);
+  const { motion, shape, whole, loop, duck, voice, cutout, behind, follow, steady, side } = ownOf(clip);
   if (motion !== undefined && (!isObject(motion) || !zoomOk(motion.from) || !zoomOk(motion.to))) return `推近、拉遠的倍數要在 ${ZOOM_RANGE.min}～${ZOOM_RANGE.max} 之間`;
   if (shape !== undefined && !SHAPES.has(shape)) return "畫面的形狀不對";
   if (whole !== undefined && typeof whole !== "boolean") return "「整支都顯示」的設定不對";
   if (loop !== undefined && !isLoopPart(loop)) return "「自動接到片尾」的設定不對";
   if (duck !== undefined && !duckOk(duck)) return "「講話時影片原聲多大聲」要在 0～1 之間";
+  if (voice !== undefined && !VOICES.has(voice)) return "變聲的設定不對";
   if (cutout !== undefined && cutout !== "person") return "去背的設定不對";
   if (behind !== undefined && !isBehind(behind)) return "去背之後「後面放什麼」的設定不對";
   if (follow !== undefined && !(isObject(follow) && isFollowPath(follow.path))) return "「畫面跟著人」的資料不對";
@@ -118,6 +134,12 @@ export function duckOf(clip: JsonObject): number | null {
   return duckOk(duck) ? duck : null;
 }
 
+/** 這段的聲音變成哪一種；沒有變是 null。 */
+export function voiceOf(clip: JsonObject): VoiceKind | null {
+  const { voice } = ownOf(clip);
+  return VOICES.has(voice) ? (voice as VoiceKind) : null;
+}
+
 /** 只留人（手機上的 AI 去背）。 */
 export function isPersonOnly(clip: JsonObject): boolean {
   return ownOf(clip).cutout === "person";
@@ -156,11 +178,12 @@ export function mosaicOf(asset: JsonObject): Mosaic | null {
   return mosaicFrom(ownOf(asset).mosaic);
 }
 
-/** 專案的設定（背景、字幕變色、馬賽克的樣子）哪裡不合法。 */
+/** 專案的設定（背景、字幕變色、重點字、馬賽克的樣子）哪裡不合法。 */
 export function projectOwnProblem(doc: JsonObject): string | null {
-  const { backdrop, karaoke, mosaic } = ownOf(doc);
+  const { backdrop, karaoke, emphasis, mosaic } = ownOf(doc);
   if (backdrop !== undefined && backdrop !== "blur" && !(typeof backdrop === "string" && HEX.test(backdrop))) return "背景的設定不對";
   if (karaoke !== undefined && !isKaraoke(karaoke)) return "字幕跟著聲音變色的設定不對";
+  if (emphasis !== undefined && !isEmphasis(emphasis)) return "重點字的顏色或大小不對";
   return mosaicStyleProblem(mosaic);
 }
 
@@ -176,6 +199,17 @@ function isKaraoke(value: unknown): value is JsonObject {
 export function karaokeOf(doc: JsonObject): Karaoke | null {
   const { karaoke } = ownOf(doc);
   return isKaraoke(karaoke) ? { mode: karaoke.mode as KaraokeMode, color: karaoke.color as Karaoke["color"] } : null;
+}
+
+function isEmphasis(value: unknown): value is JsonObject {
+  return isObject(value) && (value.color === null || (typeof value.color === "string" && HEX.test(value.color)))
+    && isFiniteNumber(value.scale) && value.scale >= EMPHASIS_SCALE.min && value.scale <= EMPHASIS_SCALE.max;
+}
+
+/** 重點字的樣子；沒設定是預設（顏色自動、大一點）。 */
+export function emphasisOf(doc: JsonObject): Emphasis {
+  const { emphasis } = ownOf(doc);
+  return isEmphasis(emphasis) ? { color: emphasis.color as Emphasis["color"], scale: emphasis.scale as number } : DEFAULT_EMPHASIS;
 }
 
 /** 畫面蓋不滿時後面放什麼；null 是黑色（沒設定，或自己選了黑色）。 */

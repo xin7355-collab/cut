@@ -13,6 +13,7 @@ import { PLAIN_PACE, type EditStyle } from "./editStyles";
 import type { Sighting } from "./follow";
 import { changeFormat, clipsToFollow, type CanvasFormat, type Placing } from "./formats";
 import { keySentences, sentenceShots, sentencesOf } from "./keyLines";
+import { markedCaptions, pickCommand } from "./keyWordEdit";
 import type { LinkedMedia } from "./library";
 import { styleCommands, type StyleParts } from "./myStyle";
 import type { Size } from "./placement";
@@ -46,7 +47,7 @@ export class ShortError extends Error {
 /** auto：字幕夠多就照講的話，不然照畫面。ai：請雲端 AI 看字幕挑句子。 */
 export type PickBy = "auto" | "scene" | "talk" | "ai";
 
-export interface ShortStyle extends Pick<EditStyle, "shot" | "hook" | "punch" | "ambience" | "song"> {
+export interface ShortStyle extends Pick<EditStyle, "shot" | "hook" | "punch" | "keyWords" | "ambience" | "song"> {
   label: string;
   parts: (size: Size) => StyleParts;
   title: TitleLook;
@@ -343,6 +344,11 @@ export async function makeShort(base: JsonObject, options: ShortOptions, tools: 
     draft.apply(styleCommands(draft.view, style.label, style.parts(draft.view), new Set(["caption", "color", "transition"])).command);
     draft.apply(planSlowZoom(draft.view, "photos", "turns", DEFAULT_ZOOM).commands);
     if (style.punch) draft.apply(punchCommands(draft.view));
+    const words = style.keyWords && draft.view.captionStyle && !markedCaptions(draft.view).length ? pickCommand(draft.view) : null;
+    if (words) {
+      draft.apply(words.command);
+      notes.push(`${words.captions.length} 句字幕的重點字放大、變色了：要改、要拿掉，到「字幕」的「樣式」。`);
+    }
   }
   if (title.trim()) draft.apply(headline(draft.view, title.trim(), style?.title ?? null, tools)?.command ?? null);
 

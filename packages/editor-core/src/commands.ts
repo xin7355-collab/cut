@@ -1,5 +1,6 @@
 import type {
-  Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, FollowPath, JsonObject, Karaoke, MosaicData, MosaicStyle, SideData, SlowZoom, SpeedPoint, SteadyData, TimedSound,
+  Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, Emphasis, FollowPath, JsonObject, Karaoke, MosaicData, MosaicStyle, SideData, SlowZoom, SpeedPoint, SteadyData, TimedSound,
+  VoiceKind,
 } from "@cut/project-adapter";
 
 export interface CaptionInput {
@@ -66,6 +67,8 @@ export interface ClipOwnPatch {
   loop?: string | null;
   /** 旁白：這段播的時候，影片本身的聲音剩幾倍（0～1，0 = 關掉）；null = 照原樣。 */
   duck?: number | null;
+  /** 變聲（null = 原本的聲音）。只有影片、旁白可以，音樂和音效不行。 */
+  voice?: VoiceKind | null;
   /** 只留人（AI 去背）。 */
   cutout?: "person" | null;
   /** 去背之後，後面放什麼（null = 不放）。 */
@@ -84,6 +87,8 @@ export interface ProjectOwnPatch {
   backdrop?: Backdrop | null;
   /** 講到哪個字，哪個字變色。 */
   karaoke?: Karaoke | null;
+  /** 字幕的重點字變成什麼顏色、多大（null = 預設）。 */
+  emphasis?: Emphasis | null;
   /** 馬賽克遮成什麼樣子、多大（null = 預設）。 */
   mosaic?: MosaicStyle | null;
 }
@@ -98,6 +103,8 @@ export interface AssetOwnPatch {
 export interface CaptionOwnPatch {
   /** 這一句和整部片不一樣的樣式，整組換掉（null = 和整部片一樣）。 */
   style?: CaptionLook | null;
+  /** 這一句要放大、變色的重點字，整組換掉（null 或空的 = 沒有）。 */
+  marks?: readonly string[] | null;
 }
 
 /** 轉場：Editkin 的 CreativeTransition。presetId 是 Editkin 的轉場樣式（例如 luma_fade），duration 是秒。 */

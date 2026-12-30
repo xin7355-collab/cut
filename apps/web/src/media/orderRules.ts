@@ -1,5 +1,6 @@
 import {
-  BAD_SHOTS, CAPTION_PLACES, FACES_TO_HIDE, MAX_ORDER_TEXT, MAX_ORDERS, ORDER_COLORS, ORDER_FILTERS, ORDER_FORMATS, ORDER_MOODS, ORDER_RATE, ORDER_SECONDS, ORDER_STYLES, ORDER_TRANSITIONS, truncateChars, type FilmFacts, type Order,
+  BAD_SHOTS, CAPTION_PLACES, FACES_TO_HIDE, MAX_ORDER_TEXT, MAX_ORDERS, ORDER_COLORS, ORDER_FILTERS, ORDER_FORMATS, ORDER_MOODS, ORDER_RATE, ORDER_SECONDS, ORDER_STYLES, ORDER_TRANSITIONS, truncateChars,
+  type FilmFacts, type Order, type VOICE_CHANGES,
 } from "@cut/director-protocol";
 import { formatClock } from "@cut/project-adapter";
 import { apart, clipsIn, NUMBER, numberOf, PIECE, pointedAt, secondsIn, spansIn, timed } from "./orderPlaces";
@@ -61,6 +62,8 @@ const COLORS: Names<keyof typeof ORDER_COLORS> = [
 const INK = "[白黃橘橙紅粉紫藍綠黑]+";
 /** 說要改成什麼顏色；「白色的跟背景糊在一起」「黃色看不清楚」是在抱怨現在的顏色。「白色的看不到換黑的」要的是「換」後面那個。 */
 const TO_INK = new RegExp(`(?:[改換變用要弄調設]|成).{0,4}?${INK}`);
+/** 「不要白色」不是要白色。 */
+const REFUSED_INK = new RegExp(`不(?:[要想是用]|喜歡).{0,2}${INK}色?的?`, "g");
 const PLAIN_INK = new RegExp(`^(?:字幕|文字|字|的|顏色|全部|都)*${INK}色?(?:的|字|字幕|就好|好了|(?:比較|更).{1,4})*$|字幕?.{0,2}${INK}色(?!的?(?:[跟和看太很好]|在.{1,8}(?:看|不|糊))|.*(?:醜|糊|怪|不))`);
 /** 講得出數字、形狀的比例。 */
 const RATIOS: Names<keyof typeof ORDER_FORMATS> = [["9:16", /9[:比]16|九比十六/], ["16:9", /16[:比]9|十六比九/], ["4:5", /4[:比]5|四比五/], ["4:3", /4[:比]3|四比三/], ["1:1", /方形|方的|1[:比]1|一比一/]];
@@ -189,6 +192,31 @@ const ELSEWHERE: Names<string> = [
 ];
 /** 遮起來。「人拍模糊的刪掉」「臉糊掉了」說的是拍壞了，不是要遮。 */
 const HIDE = /馬賽克|打碼|碼(?:一下|掉|起來)|遮(?:一下|起來|住|掉|$)|遮(?!到).{0,3}臉|不[要用必]再?遮(?!到)|(?:臉|人|牌).{0,4}(?:模糊[掉化處]|[打弄]模?糊|塗[黑滿掉])|[把將].{0,6}(?:臉|人|牌)模糊$|(?:模糊[掉化處]?|塗[黑滿])(?!.{0,2}的).{0,3}(?:臉|人)|蓋住.{0,4}(?:路人|臉|東西)/;
+/** 說的是人的聲音。「可愛的音樂」「電話聲好吵」不是要變聲：一定要說到人的聲音，還要說「變成」「像」這種話。 */
+const VOICE = "(?:聲音?|嗓[音子]|音調|[講說]話|口氣|人聲|旁白|配音)";
+const VOICE_KINDS: Names<Exclude<keyof typeof VOICE_CHANGES, "none">> = [
+  ["robot", /機器人|機械[音聲]?|電子音/], ["phone", /電話|話筒|對講機|收音機/], ["cute", /可愛|娃娃音|卡通|花栗鼠|童音|尖|細/], ["deep", /低沉|低音|渾厚|磁性|粗/],
+];
+const VOICE_LIKE = `(?:${VOICE_KINDS.map(([, { source }]) => source).join("|")})`;
+const TURN = "[變改換弄調轉用像套加配]", LIKE = "(?:[成得為做作像是很更]|比較|一?[個點種]|[那這]種|在|從|講|說)*";
+/** 「聲音變低沉」「旁白用機器人的」「聲音低沉一點」；「我的聲音很低沉」只是在說它現在怎樣。 */
+const TO_VOICE = new RegExp(`${VOICE}(?:.{0,4}(?:${TURN}|聽起來|處理成)${LIKE}|要?${LIKE.replace("很", "")}(?=${VOICE_LIKE}(?:一?[點些]|$)))${VOICE_LIKE}(?!.*[剪刪留])`);
+/** 「變成機器人的聲音」「像講電話那樣的聲音」；只說「機器人的聲音」也是，電話不是（可能是錄到鈴聲）。 */
+const OF_VOICE = new RegExp(`(?:${TURN}|想?要)${LIKE}${VOICE_LIKE}(?:一?[點些]|的|那[種樣]|一樣|般)*(?:[講說]話)?的?${VOICE}|^(?!.*(?:電話|話筒))${VOICE_LIKE}(?:一?點|的|那種)*${VOICE}$|^(?:機器人|娃娃音|童音|花栗鼠|[機電][械子]音)$`);
+/** 「音調高一點」說的是聲音的高低；「聲音高一點」「聲音調高」是要大聲。 */
+const PITCH = /(?:(?:^|[^聲])音調|嗓[音子]).{0,5}?([高低])/;
+const VOICE_CHANGE = /變聲|變音(?!樂|效)/;
+/** 「不要讓人認出我的聲音」「聲音打碼」「聲音變好笑一點」：要變，沒說變成哪一種（或沒有那一種）。 */
+const SOME_VOICE = new RegExp(`(?:認不?得?出|聽不?得?出).{0,8}(?:聲|是我|是誰|本人)|聲音?(?!.*臉).{0,8}(?:認不?得?出|聽不出|打碼|馬賽克|遮|[改變換]掉)|${VOICE}.{0,4}${TURN}${LIKE}(?:好笑|搞笑|有趣|滑稽|特別|奇怪|怪|不一樣|不同|酷|恐怖|可怕|惡魔|魔音|怪獸|鬼|外星人|別的|另|$)|[換變]${LIKE}(?:別的|另外?一?種|不同的?)?${VOICE}$|(?:好笑|搞笑|滑稽|奇怪|恐怖|惡魔|怪獸|外星人)的?${VOICE}$`);
+/** 變回來。「恢復原本的聲音」也可能是關掉過：變聲、音量都沒動過的話，orderRun.ts 會說。 */
+const VOICE_BACK = new RegExp(`${VOICE}.{0,6}(?:[變改換調]回|還原|恢復|復原)|(?:[變改換調]回|還原|恢復).{0,6}${VOICE}`);
+/** 換成別人的聲音做不到。 */
+const SOMEONE_ELSE = "(?:[男女]|小孩|小朋友|老人|阿[公嬤伯姨]|別人|明星|名人|主播)";
+const SOMEONES_VOICE = new RegExp(`(?:${TURN}|想?要)成?.{0,4}${SOMEONE_ELSE}[生人的]*${VOICE}|${VOICE}.{0,4}${TURN}成?${SOMEONE_ELSE}`);
+const WHICH_VOICE = "變聲有四種：低沉、可愛、電話、機器人。說「聲音變低沉」「第 2 段聲音變機器人」就可以；要先聽聽看，到「聲音」的「變聲」選。";
+const NOT_SOMEONE = "沒辦法變成別人的聲音，只能變得不一樣：要低一點說「聲音變低沉」，要高一點說「聲音變可愛」。";
+const VOICE_SPAN = "只變其中幾秒：把播放頭移過去，先「在播放頭分割」，再點那一段，「剪接」最下面有「變聲」。";
+
 /** 不要遮了。聽錯的話臉會露出來：說的一定要是馬賽克，同一句裡剛好有「刪掉」「不要」不算（「不要聲音遮臉」「臉遮起來不要露出來」）。 */
 const UNCOVER = "(?:馬賽克|打碼|遮臉|遮的).{0,4}(?:[拿去關刪移]掉|取消|移除|解除|不[想需]?[要用必][了啦吧]*$)|(?:不[想需]?[要用必]|沒有?要|(?:^|[^特分區個])別|取消|[拿去關刪]掉|移除|解除)(?:[再有加打給幫把的那這些上都]|全部|所有|任何|人?臉)*(?:馬賽克|打碼|遮(?![到住]))";
 const UNCOVERS = new RegExp(UNCOVER);
@@ -214,6 +242,22 @@ const SIDE_NEXT = "只有緊接著的兩段可以並排：先說「第 5 段移�
 const NO_SOUND = "要關掉聲音，說「影片的聲音關掉」；是聽不到聲音的話，先看 iPhone 有沒有開靜音。";
 const OTHER_TITLE = "改標題：點畫面上的標題，就能改字、大小、顏色、位置，或刪掉。";
 const OTHER_CAPTION = "字幕的字型、粗體、底色、外框：到「字幕」的「樣式」。";
+const KEY = "(?:重點|關鍵|重要)";
+/** 字幕裡的重點字：「重點字」「關鍵字」「重要的那幾個字」。 */
+export const KEY_WORD = new RegExp(`${KEY}的?(?:那?[幾些]個?)?(?:文?字|詞)`);
+const AMOUNT = "(?:價[錢格]|金額|數字)";
+/** 沒說到「字」，但說要標出來、強調。「剪重點」「把重點畫面放大」說的是畫面；「重點是字幕要大」也不是；「標上價錢」是要加字。 */
+const STAND_OUT = "(?:強調|明顯|顯眼|[凸突][顯出]|跳出)";
+const KEY_SHOWN = new RegExp(`${KEY}(?![是在就]).{0,6}(?:標(?![題籤準])|${STAND_OUT})|${AMOUNT}.{0,4}${STAND_OUT}|(?:標[示註記]?|強調|[凸突]顯)出?來?.{0,3}${KEY}|(?:強調|[凸突]顯)(?:一下|出來)?.{0,3}${AMOUNT}|字幕.{0,4}[有加]${KEY}$`);
+const DRESSED = `(?:放大|[變改弄]大|大一?[點些號]|大大的|變色|顏色|${INK}色)`;
+/** 「字幕裡重要的地方放大」「價錢用紅色」。 */
+const KEY_DRESSED = new RegExp(`(?:字幕.{0,6}${KEY}|${KEY}(?![是在就]).{1,6}字幕?|${AMOUNT})(?![是在就]).{0,6}${DRESSED}|^[把將]?(?:每一?個|所有的?|全部的?)?${KEY}(?:都|要|再|用|[變改弄標換]成?|(?:不同|不一樣|別|其[他它]|另[一外]種)的?)*${DRESSED}`);
+/** 指定是哪幾個字：「把「免費」放大」「把免費兩個字變紅色」。 */
+const THOSE_WORDS = new RegExp(`^(?:[把將讓]|字幕裡?的?)*[\ue000-\uf8ff].{0,8}${DRESSED}|[兩二三四五六幾\d]個字(?:都|要|全部)*(?:用|變成?|改成?)?${DRESSED}`);
+const WHICH_WORDS = "要放大哪幾個字可以自己選：到「字幕」的「逐句」點那一句，再點那個詞；再點一下就拿掉。";
+const WHICH_KEY_COLOR = `重點字要什麼顏色？有${spell(ORDER_COLORS)}。說「重點字變紅色」就可以。`;
+const KEY_LOOKS = "重點字可以改大小和顏色：到「字幕」的「樣式」調。字型、外框和旁邊的字一樣，也不能畫線、加動畫；要全部拿掉，說「重點字拿掉」。";
+const NOT_ONLY_AMOUNTS = "除了價錢、數字，「免費」「一定要」、地名這類的字也會一起放大；不要的，到「字幕」的「逐句」點一下就拿掉。";
 const OTHER_MUSIC = `要放指定的歌、自己的音樂：到「聲音」的「背景音樂」按「＋ 選音樂檔」。內建的都沒有人唱，有${spell(ORDER_MOODS)}：說「音樂換成輕快的」就可以。`;
 export const MUSIC_SPAN = "音樂是從開頭一路放到最後，大小聲也是整首一起。要從中間開始、中途換一首：把播放頭移過去，到「聲音」的「背景音樂」加，從「播放頭」開始；要提早停：點時間軸上綠色的那一條，取消「比影片短就從頭再放」，再剪短。";
 const MUSIC_STOPS = "音樂放到一半就沒了：點時間軸上綠色的那一條，勾「比影片短就從頭再放，一路接到片尾」。";
@@ -278,11 +322,11 @@ export const ordersOf = (item: Found): readonly Order[] => (isOrder(item) ? [ite
 
 /** 聽懂要做什麼、少了內容，和說了哪些事就算回答了。 */
 const ASKS_BACK: ReadonlyMap<Found, ReadonlyArray<Order["do"]>> = new Map<Found, ReadonlyArray<Order["do"]>>([
-  [VAGUE.caption, ["caption_size", "caption_place", "caption_color", "word_by_word", "remove_captions"]], [VAGUE.music, ["music", "song"]], [WHICH_TITLE, ["title"]], [WHICH_ENDING, ["ending"]],
-  [WHICH_FILTER, ["filter"]], [WHICH_STYLE, ["style"]], [WHICH_FORMAT, ["format"]], [WHICH_TRANSITION, ["transitions"]], [WHICH_COLOR, ["caption_color"]], [WHICH_SPAN, ["cut"]],
+  [VAGUE.caption, ["caption_size", "caption_place", "caption_color", "word_by_word", "key_words", "remove_captions"]], [VAGUE.music, ["music", "song"]], [WHICH_TITLE, ["title"]], [WHICH_ENDING, ["ending"]],
+  [WHICH_FILTER, ["filter"]], [WHICH_STYLE, ["style"]], [WHICH_FORMAT, ["format"]], [WHICH_TRANSITION, ["transitions"]], [WHICH_COLOR, ["caption_color"]], [WHICH_KEY_COLOR, ["key_words"]], [WHICH_SPAN, ["cut"]],
 ]);
 /** 「轉場不要太花」「不要直式的」「字幕不要白色」自己就說完了。 */
-const COMPLETE: readonly Found[] = [WHICH_FORMAT, WHICH_TRANSITION, WHICH_COLOR];
+const COMPLETE: readonly Found[] = [WHICH_FORMAT, WHICH_TRANSITION, WHICH_COLOR, WHICH_KEY_COLOR];
 /** 一句話切成兩半時，切錯的那一半常常長這樣。 */
 export const asksBack = (item: Found) => ASKS_BACK.has(item) && !COMPLETE.includes(item);
 /** 別句已經說了：「不要直的，要橫的」不用再問要哪一種比例。沒有要重新挑畫面，也不用提醒會剪到什麼。 */
@@ -341,6 +385,12 @@ export const cutsOneEnd = (text: string, seconds: number) => ONE_END.test(timed(
 /** 只說了是哪一頭，還沒說要剪幾秒：下一句可能會補上。 */
 export const isPart = (found: Found) => found === WHICH_SPAN;
 
+/** 字幕要放哪裡；「在正中間會擋到臉」是在抱怨，不是要放中間。 */
+function placeSaid(text: string): keyof typeof CAPTION_PLACES | null {
+  const place = named(PLACES, text);
+  return place && (place === "higher" || place === "lower" || (WANTS_PLACE.test(text) && !IN_THE_WAY.test(text))) ? place : null;
+}
+
 /** 音樂要放哪一種、換哪一首（大小聲、拿掉已經先看過了）。 */
 function songIn({ text, times, quoted, film }: Heard): Found[] {
   const song = (mood?: keyof typeof ORDER_MOODS | null): Order => ({ do: "song", ...(mood ? { mood } : {}) });
@@ -377,6 +427,17 @@ function songIn({ text, times, quoted, film }: Heard): Found[] {
 }
 
 const RULES: readonly Rule[] = [
+  // 變聲要最先聽：「不要變聲」不是別碰它，「旁白變低沉」不是在問旁白怎麼錄。
+  ({ text, times, clips, film }) => {
+    if (MUSIC.test(text) || /音效|字幕|標題/.test(text) || (HIDE.test(text) && /臉/.test(text))) return null;
+    const about = VOICE_CHANGE.test(text);
+    const back = VOICE_BACK.test(text) || ((about || (OF_VOICE.test(text) && !/電話|話筒/.test(text))) && (REMOVE.test(text) || /不[要用想].{0,2}變/.test(text)));
+    const wanted = about || TO_VOICE.test(text) || OF_VOICE.test(text);
+    const [, pitch] = text.match(PITCH) ?? [];
+    const kind = back ? "none" : wanted ? named(VOICE_KINDS, text) : pitch ? (pitch === "高" ? "cute" : "deep") : null;
+    if (!kind) return SOMEONES_VOICE.test(text) ? [NOT_SOMEONE] : about || SOME_VOICE.test(text) ? [WHICH_VOICE] : null;
+    return spansIn(times, film.seconds).length || (!clips.length && SONG_PART.test(text)) ? [VOICE_SPAN] : eachClip(clips, { do: "voice", voice: kind });
+  },
   ({ text, times }) => (ASKS_TO_KEEP.test(text) && !secondsIn(times).length && !/[剪縮]成|[剪縮]短/.test(text) ? [KEEP_SHOT] : null),
   // 招呼、客氣話、「改三個地方：」「其他的不要動」：不用做什麼。
   ({ text }) => (/^(?:非常|真的)?(?:謝謝[你您]?們?|感謝[你您]?|感恩|拜託|辛苦了?|抱歉|歹勢|就這樣|好嗎|好不好|可以嗎|行嗎|謝啦|麻煩了?|thanks?|thx|ok|哈囉|嗨|hi|[你您大家]{1,2}好|好了?|了解|收到|知道了?|對啊?|沒[錯事]|(?:我)?按錯了?|蛤|天啊|哎[呀唷]|唉|哈+|q+|xd+|[了啊喔哦啦吧呢耶欸])+$/i.test(text)
@@ -397,6 +458,26 @@ const RULES: readonly Rule[] = [
     return hint ? [hint] : null;
   },
 
+  // 要在「挑精彩的」和「字幕」前面：「自動挑重點字」不是重新剪片，「重點字拿掉」不是把字幕全部刪掉。
+  ({ text, times, clips, film }) => {
+    if (/標題|字卡|浮水印/.test(text)) return null;
+    const dressed = KEY_SHOWN.test(text) || KEY_DRESSED.test(text);
+    if (!KEY_WORD.test(text) && !dressed) return THOSE_WORDS.test(text) ? [WHICH_WORDS] : null;
+    const liked = text.replace(REFUSED_INK, "");
+    const [ink] = liked.match(TO_INK) ?? (/看不|醜|怪|不[清明]/.test(liked) ? null : liked.match(new RegExp(`${INK}(?=色|的|$)`))) ?? [];
+    // 「重點字往上移」：和旁邊的字是同一行，要動就整句一起動。
+    const place = placeSaid(text);
+    if (place && !ink && !dressed && !new RegExp(DRESSED).test(text)) return null;
+    if (clips.length || spansIn(times, film.seconds).length || /第.{1,3}句|[這那]一?句/.test(text)) return [WHICH_WORDS];
+    if (/[粗斜]體|字型|[外邊]框|底[線色]|畫.{0,3}線|動畫|閃|抖|彈|不[要用](?:再|一直)*變色|怎麼|在哪|哪[裡邊]/.test(liked)) return [KEY_LOOKS];
+    if (!ink && (liked !== text || new RegExp(`${INK}色`).test(liked))) return [WHICH_KEY_COLOR];
+    if (REMOVE.test(liked) || /不[要用必想](?:再|把)*(?:標|挑|強調|放大|[這那]些)|[變改]回/.test(liked)) return [{ do: "key_words", on: false }];
+    const size = /(?:太|有夠|有點|[這那]麼)大|小一?[點些號]|縮小|[變調改弄要]小/.test(liked) ? "smaller" : /(?:太|很|好|超|有夠|有點|[這那]麼)小|[更再很超]大|大一?[點些號]|不夠|[更再]明顯/.test(liked) ? "bigger" : null;
+    return [
+      { do: "key_words", on: true, ...(ink ? { color: named(COLORS, ink)! } : {}), ...(size ? { size } : {}) }, ...(place ? [{ do: "caption_place", place } as const] : []),
+      ...(KEY_WORD.test(text) || !new RegExp(AMOUNT).test(text) ? [] : [NOT_ONLY_AMOUNTS]),
+    ];
+  },
   ({ text, clips }) => {
     if (!HIDE.test(text) || TEXT_COVERS.test(text)) return null;
     const look = /塗[黑滿掉]/.test(text) ? "solid" : /模糊|糊/.test(text) ? "blur" : null;
@@ -525,12 +606,13 @@ const RULES: readonly Rule[] = [
     else if (/小一?[點些號]|縮小|[變調改弄要]小/.test(text)) found.push({ do: "caption_size", change: "smaller" });
     else if (/大一?[點些號]|放大|加大|[變調改弄要]大|大字|大大的/.test(text)) found.push({ do: "caption_size", change: "bigger" });
     else if (/搶戲|搶眼|顯眼/.test(text)) found.push({ guess: [{ do: "caption_size", change: "smaller" }], yields: "any" });
-    const place = named(PLACES, text);
-    if (place && (place === "higher" || place === "lower" || (WANTS_PLACE.test(text) && !IN_THE_WAY.test(text)))) found.push({ do: "caption_place", place });
-    else if (/擋|[遮蓋][到住]/.test(text)) found.push({ guess: [{ do: "caption_place", place: place === "middle" ? "bottom" : place === "top" ? "lower" : "higher" }] });
-    // 「白色字黑色底」：底色是另一回事，不能當成字的顏色；「不要白色」也不是要白色。
+    const place = placeSaid(text);
+    const now = named(PLACES, text);
+    if (place) found.push({ do: "caption_place", place });
+    else if (/擋|[遮蓋][到住]/.test(text)) found.push({ guess: [{ do: "caption_place", place: now === "middle" ? "bottom" : now === "top" ? "lower" : "higher" }] });
+    // 「白色字黑色底」：底色是另一回事，不能當成字的顏色。
     const inks = text.replace(new RegExp(`${INK}色?的?[底框邊]色?`, "g"), "");
-    const liked = inks.replace(new RegExp(`不(?:[要想是用]|喜歡).{0,2}${INK}色?的?`, "g"), "");
+    const liked = inks.replace(REFUSED_INK, "");
     const [ink] = (/底色/.test(liked) ? null : liked.match(TO_INK) ?? liked.match(PLAIN_INK)) ?? [];
     if (ink) found.push({ do: "caption_color", color: named(COLORS, ink)! });
     else if (liked !== inks) found.push(WHICH_COLOR);
@@ -690,7 +772,7 @@ const RULES: readonly Rule[] = [
   ({ text, times, clips, film }) => {
     const found: Found[] = [];
     // 「留下有小孩的畫面」「有海的地方要留著」：說了內容，手機挑不出來。
-    const picking = /[留找挑選].*(?:畫面|鏡頭|片段|地方|部分|精彩|重點|好看)|(?:畫面|鏡頭|片段|地方|部分|精彩|重點|好看).*(?:留|[挑選找]出)|只要(?:有|.+的(?:畫面|鏡頭|片段|地方|部分))/.test(text);
+    const picking = /[留找挑選].*(?:畫面|鏡頭|片段|地方|部分|精彩|重點|好看)|剪[出成]?最?(?:精彩|重點|好看)|(?:畫面|鏡頭|片段|地方|部分|精彩|重點|好看).*(?:留|[挑選找]出)|只要(?:有|.+的(?:畫面|鏡頭|片段|地方|部分))/.test(text);
     const content = picking && times.replace(PLAIN_PICK, "") !== "";
     // 「三分多鐘誰看得完，濃縮成三四十秒」：要的是「成」後面那個。
     const [, goal] = times.match(/(?:[成到為剩]|壓在|控制在|抓)[^<\d]{0,4}<([\d.]+)>/) ?? [];
@@ -742,7 +824,7 @@ const RULES: readonly Rule[] = [
 ];
 
 /** 「字幕跟音樂都不要」：同一個動作做在兩樣東西上，當成兩句各聽一次。 */
-export const THING = "字幕|(?:背景)?音樂|配樂|聲音|原音|人聲|轉場|濾鏡|空白的?|停頓|(?:太|拍|模)?(?:暗|晃|糊|壞|重複)的?";
+export const THING = "重點字|字幕|(?:背景)?音樂|配樂|聲音|原音|人聲|轉場|濾鏡|空白的?|停頓|(?:太|拍|模)?(?:暗|晃|糊|壞|重複)的?";
 const PAIR = new RegExp(`(${THING})(?:[、和跟及與]|還有|以及)(${THING})`);
 
 /** 一小句 → 聽懂的事；聽不懂是 null。 */

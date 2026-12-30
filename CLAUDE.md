@@ -94,6 +94,7 @@
     旁白 `narration.ts`（對時間，Node 可測）＋`recorder.ts`＋`recordingFile.ts`＋`components/RecordVoice.tsx`、
     卡點 `beats.ts`（找拍子，Node 可測）＋`beatMeter.ts`＋`beatCuts.ts`（算剪哪裡）。
     預覽的聲音都走 `previewSounds.ts`＋`audioOut.ts`（iOS 不能設 `volume`，音量經 Web Audio；別的地方要出聲先呼叫 `takeSound()`，兩邊才不會一起響）；自動剪之後疊在上面的聲音跟著移：`cutShift.ts` 的 `cutBatch()`。
+    變聲（0.27.0，片段的 `cut.voice`）：效果 `voiceChange.ts`（Node 可測，預覽與輸出同一份）＋預覽 `speaker.ts`＋`voiceWorklet.ts`、輸出 `exportAudio.ts`、誰能變 `voices.ts`。
     播放器跟著播放頭一律用 `timeKeeper.ts`（聲音、子母畫面共用，Node 可測），不要自己比 `currentTime`（WebKit 會報得比聽到的快）；讀到檔頭前不能設時間：從中間開始放用 `playFrom()`。
   - `apps/web/src/media/stage.ts`：畫一格（位置 → 濾鏡 → 轉場），輸出（`render.ts`＋`frames.ts`）和預覽（`previewStage.ts`）共用：新的畫面效果加在這裡，不要兩邊各寫一次。
     平常預覽走 `<video>`＋CSS，`needsStage()` 說需要時才用畫布。片段蓋不到的地方：手機上做的專案沒選過就是模糊的同一個畫面（`state/session.ts` 的 `withBackdrop()` 寫進專案），電腦存的檔案維持黑色。
@@ -139,6 +140,7 @@
     輸出的聲音照 Editkin 0.15（背景音樂靠素材 `role: "background-music"` 判斷）；改了要和 `tests/fixtures/audio-reference.json` 比（`npm run audio:reference` 重產，要 ffmpeg）。
   - 字幕分頁（0.15.0，`components/CaptionsTab.tsx` 四組工具）：逐字變色 `media/captionWords.ts`（拆字、估每個字的時間，Node 可測）＋`voiceMeter.ts`（量人聲找停頓）；
     單句樣式 `project-adapter/src/captionLook.ts`＋`captionPresets.ts`；預覽、封面、輸出都用 `captionPainter.ts` 畫，不要各寫一次。
+    重點字（0.27.0，`captions[].cut.marks` 記的是詞、專案的 `cut.emphasis` 是樣子）：挑 `media/keyWords.ts`（規則；加規則要補沒看過的句子考一次）、`captionMarks.ts`、`keyWordEdit.ts` 都 Node 可測。
   - AI 剪輯導演：`apps/web/src/media/director.ts`（本機規則、勾選的句子換成剪輯指令，Node 可測）＋`directorService.ts`＋`components/AIDirector.tsx`；
     AI 翻譯：`media/translate.ts`＋`components/TranslateCaptions.tsx`；聽不懂的話問 AI：`media/ordersService.ts`；發文的標題、簡介：`media/postText.ts`＋`components/PostText.tsx`。
     都共用 `media/aiService.ts`（切段、一次送一段、重試、部分失敗）與 `components/AiService.tsx`（設定、錯誤、進度）；

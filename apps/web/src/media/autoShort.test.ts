@@ -272,6 +272,22 @@ describe("一鍵短影音：樣子", () => {
     expect(new Set(clips.map(({ transform }) => transform.scale))).toEqual(new Set([1, PUNCH_SCALE]));
   });
 
+  it("網紅、廣告這種風格：字幕的重點字自動放大，並說在哪裡改；安靜的風格、自己點過重點字的不動", async () => {
+    const doc = edit(movie([30]), ...say([1, 6, "一球只要三十五塊"], [6, 12, "真的超級好吃"], [12, 18, "先吃再說"]));
+    const marksIn = (result: JsonObject) => viewOf(result).captions.map(({ marks }) => marks);
+    const viral = await run(doc, { style: styleOf("viral"), by: "scene", seconds: 30 });
+    expect(marksIn(viral.doc)).toEqual([["三十五塊"], ["超級好吃"], []]);
+    expect(viral.notes).toContain("2 句字幕的重點字放大、變色了：要改、要拿掉，到「字幕」的「樣式」。");
+    for (const [style, from] of [[styleOf("cinema"), doc], [styleOf("viral"), edit(doc, { type: "set_caption_own", captionId: "line-3", patch: { marks: ["先吃"] } })]] as const) {
+      const result = await run(from, { style, by: "scene", seconds: 30 });
+      expect(marksIn(result.doc)).toEqual(marksIn(from));
+      expect(result.notes.join()).not.toContain("重點字");
+    }
+    // 沒有字幕樣式的專案，字幕不會畫出來：挑了也看不到，不能說改了幾句。
+    const bare = await run({ ...doc, captionStyle: null }, { style: styleOf("viral"), by: "scene", seconds: 30 });
+    expect([marksIn(bare.doc), bare.notes.join().includes("重點字")]).toEqual([[[], [], []], false]);
+  });
+
   it("照片慢慢推近、拉遠；影片不動", async () => {
     const photos = async (doc: JsonObject) => {
       const tools = shortToolsFor();
@@ -311,6 +327,17 @@ describe("一鍵短影音：樣子", () => {
           clips.slice(1).forEach((clip, index) => expect(clip.start).toBeCloseTo(clips[index]!.end, 6));
         }
       }
+    }
+  });
+});
+
+describe("一鍵短影音：變了聲的", () => {
+  it("剪完還是變了聲的（變聲常常是不想讓人認出來，不能剪一剪就變回原本的聲音）", async () => {
+    const base = movie([20, 20]);
+    const changed: EditCommand[] = ["clip-1", "clip-2"].map((clipId) => ({ type: "set_clip_own", clipId, patch: { voice: "robot" } }));
+    const style = styleOf("viral");
+    for (const doc of [(await run(edit(base, ...changed), { style })).doc, (await run(edit(base, ...changed, ...say([1, 4, "第一句話"], [6, 9, "第二句話"], [21, 24, "第三句話"])), { by: "talk", style })).doc]) {
+      expect(new Set(mainOf(viewOf(doc)).map(({ voice }) => voice))).toEqual(new Set(["robot"]));
     }
   });
 });

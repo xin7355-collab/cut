@@ -10,15 +10,17 @@ import { MUSIC_SPAN, ordersOf, type Found } from "./orderRules";
 const does = (...kinds: Order["do"][]) => (order: Order) => kinds.includes(order.do);
 const removes = (order: Order) =>
   ["cut", "delete_clip", "remove_bad", "remove_silence", "remove_captions", "shorten"].includes(order.do) || ("change" in order && (order.change === "remove" || order.change === "mute"))
-  || ("transition" in order && order.transition === "none") || ("filter" in order && order.filter === "none") || ("move" in order && order.move === "none") || ("on" in order && !order.on) || ("who" in order && order.who === "none");
+  || ("transition" in order && order.transition === "none") || ("filter" in order && order.filter === "none") || ("move" in order && order.move === "none") || ("on" in order && !order.on) || ("who" in order && order.who === "none")
+  || ("voice" in order && order.voice === "none");
 
 const MENTIONS: ReadonlyArray<readonly [RegExp, (order: Order) => boolean]> = [
   [/音樂|配樂|bgm|伴奏/i, does("music", "song", "sound")],
-  [/聲(?!的?音樂)|音量|收音|原音|靜音/, does("sound", "music", "remove_silence")],
-  [/字幕|字(?=[要小大太放往在用改變會跳])|[白黃橘橙紅粉紫藍綠黑]色的?字|大大的字/, does("caption_size", "caption_place", "caption_color", "word_by_word", "remove_captions", "title", "ending")],
+  [/聲(?!的?音樂)|音量|收音|原音|靜音/, does("sound", "music", "remove_silence", "voice")],
+  [/變聲|低沉|機器人/, does("voice")],
+  [/字幕|字(?=[要小大太放往在用改變會跳])|[白黃橘橙紅粉紫藍綠黑]色的?字|大大的字/, does("caption_size", "caption_place", "caption_color", "word_by_word", "key_words", "remove_captions", "title", "ending")],
   [/標題/, does("title", "ending")],
   [/轉場|過場/, does("transitions")],
-  [/濾鏡|[顏配]色|色調|黑白|復古|鮮[豔艷]/, does("filter", "brighten", "caption_color", "word_by_word")],
+  [/濾鏡|[顏配]色|色調|黑白|復古|鮮[豔艷]/, does("filter", "brighten", "caption_color", "word_by_word", "key_words")],
   [/倍/, does("speed", "caption_size")],
   // 「音樂輕快一點」說的不是影片快慢。
   [/[快慢]一?點|加速|放慢|快轉|慢動作/, does("speed", "style", "shorten", "slow_zoom", "song")],

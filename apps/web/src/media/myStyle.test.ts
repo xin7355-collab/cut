@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyEdit, type EditCommand } from "@cut/editor-core";
-import { buildView, createPhoneProject, type JsonObject } from "@cut/project-adapter";
+import { buildView, createPhoneProject, DEFAULT_EMPHASIS, type JsonObject } from "@cut/project-adapter";
 import { FILTER_PRESETS, filterOf, filterPatch } from "./color";
 import { describeStyle, styleCommands, styleOf, type StylePart } from "./myStyle";
 
@@ -64,6 +64,17 @@ describe("我的風格", () => {
     // 0.15.0 以前存的風格沒有這一項：不動現在的設定。
     const { karaoke: _none, ...old } = parts;
     expect(buildView(applyEdit(coloured, styleCommands(buildView(coloured), "舊的", old, ALL).command!).doc).karaoke).toEqual(karaoke);
+
+    // 重點字的顏色、大小也一起帶；哪些字是重點不帶。
+    const emphasis = { color: "#FF3B30", scale: 1.6 } as const;
+    const loud = styleOf(buildView(applyEdit(styled(), { type: "set_project_own", patch: { emphasis } }).doc));
+    expect([loud.emphasis, parts.emphasis, describeStyle(loud)]).toEqual([emphasis, null, expect.stringContaining("字幕 72 級（重點字 160%）")]);
+    const louder = applyEdit(target, styleCommands(buildView(target), "旅遊", loud, ALL).command!).doc;
+    expect(buildView(louder).emphasis).toEqual(emphasis);
+    expect(buildView(applyEdit(louder, all.command!).doc).emphasis).toEqual(DEFAULT_EMPHASIS);
+    // 0.27.0 以前存的風格沒有這一項：不動現在的設定。
+    const { emphasis: _unset, ...older } = parts;
+    expect(buildView(applyEdit(louder, styleCommands(buildView(louder), "舊的", older, ALL).command!).doc).emphasis).toEqual(emphasis);
 
     const onlyColor = styleCommands(buildView(target), "旅遊", parts, new Set<StylePart>(["color"]));
     const colored = buildView(applyEdit(target, onlyColor.command!).doc);

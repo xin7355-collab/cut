@@ -36,6 +36,7 @@ export const ORDER_MOODS = {
 export const FACES_TO_HIDE = { all: "每一張臉都遮", others: "最大的那張臉不遮，其他都遮（路人、別人）", none: "臉都不要遮" } as const;
 export const MOSAIC_LOOKS = { blocks: "馬賽克", blur: "模糊", solid: "塗滿" } as const;
 export const SOUND_CHANGES = { louder: "大聲一點", softer: "小聲一點", mute: "關掉" } as const;
+export const VOICE_CHANGES = { none: "原本的聲音", deep: "低沉", cute: "可愛", phone: "電話", robot: "機器人" } as const;
 
 export const ORDER_SECONDS = { min: 5, max: 600 } as const;
 export const ORDER_RATE = { min: 0.25, max: 4 } as const;
@@ -72,10 +73,14 @@ export type Order =
   | { do: "caption_place"; place: keyof typeof CAPTION_PLACES }
   | { do: "caption_color"; color: keyof typeof ORDER_COLORS }
   | { do: "word_by_word"; on: boolean }
+  /** 字幕裡的重點放大、變色。沒寫 color、size 是照現在的設定。 */
+  | { do: "key_words"; on: boolean; color?: keyof typeof ORDER_COLORS; size?: keyof typeof CAPTION_SIZES }
   | { do: "music"; change: keyof typeof MUSIC_CHANGES }
   /** 放一首內建的配樂，原本的換掉。沒寫 mood 是哪一首都可以。 */
   | { do: "song"; mood?: keyof typeof ORDER_MOODS }
-  | { do: "sound"; change: keyof typeof SOUND_CHANGES; clip?: number };
+  | { do: "sound"; change: keyof typeof SOUND_CHANGES; clip?: number }
+  /** 變聲。沒寫 clip 是整支的人聲（旁白也算）。 */
+  | { do: "voice"; voice: keyof typeof VOICE_CHANGES; clip?: number };
 
 /** 這支影片現在的樣子：AI 才知道「最後一段」是第幾段、有沒有音樂可以調。不含檔名、字幕內容。 */
 export interface FilmFacts {
@@ -143,10 +148,12 @@ const KINDS: Record<Order["do"], Kind> = {
   caption_place: { fields: { place: oneOf(CAPTION_PLACES) }, example: '{"do":"caption_place","place":"top"}', means: `字幕位置：${choices(CAPTION_PLACES)}` },
   caption_color: { fields: { color: oneOf(ORDER_COLORS) }, example: '{"do":"caption_color","color":"yellow"}', means: `字幕顏色：${choices(ORDER_COLORS)}` },
   word_by_word: { fields: { on: flag }, example: '{"do":"word_by_word","on":true}', means: "字幕講到哪個字就變色（false 是關掉）" },
+  key_words: { fields: { on: flag, "color?": oneOf(ORDER_COLORS), "size?": oneOf(CAPTION_SIZES) }, example: '{"do":"key_words","on":true}', means: `自動把字幕裡的重點（價錢、數字、「免費」「一定要」這類的字）放大、變色，旁邊的字不變；false 是全部拿掉。說了顏色才加 "color"（和 caption_color 一樣的寫法）；說要比現在更大、更小才加 "size"：${choices(CAPTION_SIZES)}。不能指定是哪幾個字，要使用者到「字幕」的「逐句」自己點` },
   remove_captions: { fields: {}, example: '{"do":"remove_captions"}', means: "刪掉全部字幕" },
   music: { fields: { change: oneOf(MUSIC_CHANGES) }, example: '{"do":"music","change":"softer"}', means: `背景音樂：${choices(MUSIC_CHANGES)}` },
   song: { fields: { "mood?": oneOf(ORDER_MOODS) }, example: '{"do":"song","mood":"happy"}', means: `加背景音樂，或換一首；沒說哪種感覺就不要寫 "mood"。只有這幾種內建的，指定歌名、歌手的做不到。${choices(ORDER_MOODS)}` },
   sound: { fields: { change: oneOf(SOUND_CHANGES), "clip?": clipNumber }, example: '{"do":"sound","change":"louder"}', means: `影片原本的聲音（人講話、現場聲），只改某一段時加上 "clip":第幾段。${choices(SOUND_CHANGES)}` },
+  voice: { fields: { voice: oneOf(VOICE_CHANGES), "clip?": clipNumber }, example: '{"do":"voice","voice":"deep"}', means: `變聲，讓講話的聲音聽起來不一樣，只改某一段時加上 "clip":第幾段。只有這幾種，不能變成某個人的聲音：${choices(VOICE_CHANGES)}` },
 };
 
 /** 檢查一件事寫得對不對，只留認得的欄位；不對回 null。 */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Order } from "@cut/director-protocol";
-import { BACKGROUND_MUSIC_ROLE, NARRATION_ROLE, SOUND_EFFECT_ROLE, type JsonObject, type ProjectView } from "@cut/project-adapter";
+import { BACKGROUND_MUSIC_ROLE, DEFAULT_EMPHASIS, NARRATION_ROLE, SOUND_EFFECT_ROLE, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import type { EditCommand } from "@cut/editor-core";
 import { makeShort } from "./autoShort";
 import { musicOf } from "./beatCuts";
@@ -8,6 +8,7 @@ import { filterOf } from "./color";
 import { EDIT_STYLES } from "./editStyles";
 import type { FaceTrace } from "./faceTrace";
 import type { Sighting } from "./follow";
+import { markedCaptions } from "./keyWordEdit";
 import { mosaicItems, unseenPictures, type FaceJob } from "./mosaicEdit";
 import { orderProblem, runOrders, type OrderOptions, type OrderTools } from "./orderRun";
 import { orderText } from "./orders";
@@ -239,6 +240,49 @@ describe("照著說的做", () => {
     expect(viewOf(none.doc).captions).toEqual([]);
   });
 
+  it("重點字：挑出來放大、換顏色、再大一點、全部拿掉；沒做成的說為什麼", async () => {
+    const doc = edit(movie([8]), ...say([1, 3, "一球只要三十五塊"], [3, 5, "先吃再說"], [5, 7, "真的超級好吃"]));
+    const marksIn = (result: JsonObject) => viewOf(result).captions.map(({ marks }) => marks);
+    const picked = await run(doc, [{ do: "key_words", on: true }]);
+    expect([picked.done, picked.notes]).toEqual([["2 句字幕的重點字放大、變色"], []]);
+    expect([marksIn(picked.doc), viewOf(picked.doc).emphasis]).toEqual([[["三十五塊"], [], ["超級好吃"]], DEFAULT_EMPHASIS]);
+    await refused(picked.doc, { do: "key_words", on: true }, "本來就是這樣了");
+    // 第一次就說了顏色、大一點：挑好就比旁邊大了，不用再加倍。
+    const red = await run(doc, [{ do: "key_words", on: true, color: "red", size: "bigger" }]);
+    expect([red.done, viewOf(red.doc).emphasis]).toEqual([["2 句字幕的重點字放大、變紅色"], { color: "#EF4444", scale: DEFAULT_EMPHASIS.scale }]);
+
+    // 使用者自己拿掉一句，之後只是要換顏色、大小：那一句不能又跑出來。
+    const own = edit(picked.doc, { type: "set_caption_own", captionId: "line-3", patch: { marks: null } });
+    const bigger = await run(own, [{ do: "key_words", on: true, size: "bigger", color: "white" }]);
+    expect([bigger.done, marksIn(bigger.doc), viewOf(bigger.doc).emphasis]).toEqual([["字幕的重點字再放大一點、變白色"], [["三十五塊"], [], []], { color: "#FFFFFF", scale: 1.55 }]);
+    const smaller = await run(own, [{ do: "key_words", on: true, size: "smaller" }]);
+    expect(viewOf(smaller.doc).emphasis).toEqual({ color: null, scale: 1.15 });
+    await refused(edit(own, { type: "set_project_own", patch: { emphasis: { color: null, scale: 2 } } }), { do: "key_words", on: true, size: "bigger" }, "重點字已經是最大了");
+    await refused(edit(own, { type: "set_project_own", patch: { emphasis: { color: null, scale: 1 } } }), { do: "key_words", on: true, size: "smaller" }, "重點字已經是最小了");
+
+    // 拿掉的只有重點字，字幕都還在。
+    const plain = await run(picked.doc, [{ do: "key_words", on: false }]);
+    expect(viewOf(plain.doc).captions.map(({ text, marks }) => [text, marks])).toEqual([["一球只要三十五塊", []], ["先吃再說", []], ["真的超級好吃", []]]);
+    await refused(plain.doc, { do: "key_words", on: false }, "本來就沒有重點字");
+    await refused(edit(movie([8]), ...say([1, 3, "先吃再說"])), { do: "key_words", on: true }, "可以自己選要放大的詞");
+    await refused(movie([8]), { do: "key_words", on: true }, "還沒有字幕");
+  });
+
+  it("重點字、逐字變色和風格一起說：風格已經做好的不會說成「本來就這樣」；說了不要，風格也不要自己挑", async () => {
+    const doc = edit(movie([30]), ...say([1, 4, "一球只要三十五塊"], [4, 8, "真的超級好吃"], [8, 12, "先吃再說"]));
+    const viral: Order[] = [{ do: "shorten", seconds: 15 }, { do: "style", style: "viral" }];
+    const auto = await run(doc, viral);
+    expect(markedCaptions(viewOf(auto.doc))).toHaveLength(2);
+    expect(auto.notes).toEqual([expect.stringContaining("2 句字幕的重點字放大、變色了")]);
+    const asked = await run(doc, [...viral, { do: "key_words", on: true, size: "bigger" }, { do: "word_by_word", on: true }]);
+    expect(asked.done).toEqual([expect.stringMatching(/^剪成/), "套用「網紅短影音」風格", "字幕講到哪個字就變色", "2 句字幕的重點字放大、變色"]);
+    expect(asked.notes.filter((note) => note.startsWith("沒有做"))).toEqual([]);
+    expect(viewOf(asked.doc).emphasis).toEqual(DEFAULT_EMPHASIS);
+    const without = await run(doc, [...viral, { do: "key_words", on: false }]);
+    expect(markedCaptions(viewOf(without.doc))).toEqual([]);
+    expect([without.done.at(-1), without.notes]).toEqual(["字幕的重點字拿掉，變回和旁邊一樣", []]);
+  });
+
   it("標題再說一次是換掉，不是疊上去；片尾同樣的字不重複放", async () => {
     const doc = movie([8]);
     const { doc: first } = await run(doc, [{ do: "title", text: "看海" }, { do: "ending", text: "謝謝觀看" }]);
@@ -409,6 +453,46 @@ describe("配樂換成內建的", () => {
   });
 });
 
+describe("變聲", () => {
+  const voice = (kind: "none" | "deep" | "robot", clip?: number): Order => ({ do: "voice", voice: kind, ...(clip ? { clip } : {}) });
+  const voices = (doc: JsonObject) => viewOf(doc).tracks.flatMap(({ clips }) => clips).filter((clip) => clip.voice).map((clip) => [clip.id, clip.voice]);
+  /** 影片、影片、照片、旁白、背景音樂。 */
+  const base = () => {
+    const doc = dressed(movie([4, 6, -3]));
+    return edit(doc, ...soundCommands(doc, "talk", 5, 3, { track: "voices", role: NARRATION_ROLE }));
+  };
+
+  it("整支：影片、旁白都變，照片、音樂不動；另外說了第幾段的，那一段照它自己的", async () => {
+    const { doc, done, notes } = await run(base(), [voice("robot", 2), voice("deep")]);
+    expect([voices(doc), notes]).toEqual([[["clip-1", "deep"], ["clip-2", "robot"], ["talk", "deep"]], []]);
+    expect(done).toEqual(["整支的聲音變成「低沉」", "第 2 段的聲音變成「機器人」"]);
+    const back = await run(doc, [voice("none")]);
+    expect([voices(back.doc), back.done]).toEqual([[], ["整支的聲音變回原本的"]]);
+  });
+
+  it("做不到的說原因：照片、本來就是、沒有聲音的影片", async () => {
+    const doc = base();
+    await refused(doc, voice("deep", 3), "照片沒有聲音");
+    await refused(doc, voice("none"), "本來就是這樣");
+    await refused(movie([-3]), voice("deep"), "沒有影片、旁白");
+    await refused(edit(movie([4]), { type: "set_clip_volume", clipId: "clip-1", volume: 0 }), voice("none"), "影片大聲一點");
+  });
+
+  it("影片的聲音關掉了：照樣設好，說現在聽不到、怎麼打開", async () => {
+    const { doc, notes } = await run(movie([4, 6]), [{ do: "sound", change: "mute" }, voice("deep")]);
+    expect(voices(doc)).toEqual([["clip-1", "deep"], ["clip-2", "deep"]]);
+    expect(notes).toEqual([expect.stringContaining("聽不到變聲")]);
+  });
+
+  it("有的在電腦上鎖住了：其他的照變，說有幾段沒變；全部鎖住就說做不到", async () => {
+    const lock = (doc: JsonObject, ...ids: string[]) => ({ ...doc, tracks: (doc.tracks as JsonObject[]).map((track) => (ids.includes(String(track.id)) ? { ...track, locked: true } : track)) });
+    const { doc, done, notes } = await run(lock(base(), "voices"), [voice("deep")]);
+    expect(voices(doc)).toEqual([["clip-1", "deep"], ["clip-2", "deep"]]);
+    expect([done.length, notes]).toEqual([1, ["1 段鎖住了，聲音沒有變。"]]);
+    await refused(lock(base(), "voices", "video-main"), voice("deep"), "在電腦上鎖住了");
+  });
+});
+
 describe("遮臉", () => {
   /** 主角的大臉從頭到尾都在，路人的小臉只有一下子。 */
   const people = () => [fakeFace(0, 10, { height: 0.4 }), fakeFace(2, 5, { x: 0.1, height: 0.1 }), fakeFace(6, 8, { x: 0.9, height: 0.12 })];
@@ -500,7 +584,8 @@ const EVERY: Readonly<Record<Order["do"], Order>> = {
   filter: { do: "filter", filter: "mono" }, transitions: { do: "transitions", transition: "cut.blur" }, speed: { do: "speed", rate: 2 }, slow_zoom: { do: "slow_zoom", move: "in" },
   title: { do: "title", text: "標題" }, ending: { do: "ending", text: "再見" }, caption_size: { do: "caption_size", change: "smaller" }, caption_place: { do: "caption_place", place: "middle" },
   caption_color: { do: "caption_color", color: "red" }, word_by_word: { do: "word_by_word", on: true }, music: { do: "music", change: "softer" }, sound: { do: "sound", change: "mute" },
-  song: { do: "song", mood: "happy" }, side_by_side: { do: "side_by_side", clip: 1 }, hide_faces: { do: "hide_faces", who: "all" },
+  song: { do: "song", mood: "happy" }, side_by_side: { do: "side_by_side", clip: 1 }, hide_faces: { do: "hide_faces", who: "all" }, voice: { do: "voice", voice: "deep" },
+  key_words: { do: "key_words", on: true },
 };
 
 describe("清單上的每一種動作都真的有做", () => {

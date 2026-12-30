@@ -111,7 +111,7 @@ function captionBlocks(view: ProjectView, doc: JsonObject, measure: Measure): Bl
     return lines ? [{
       start: caption.start, end: caption.end,
       left: Math.min(...lines.map((line) => line.x)), right: Math.max(...lines.map((line) => line.x + line.width)),
-      top: Math.min(...lines.map((line) => line.y - line.height / 2)), bottom: Math.max(...lines.map((line) => line.y + line.height / 2)),
+      top: Math.min(...lines.map((line) => line.top)), bottom: Math.max(...lines.map((line) => line.top + line.height)),
     }] : [];
   });
 }

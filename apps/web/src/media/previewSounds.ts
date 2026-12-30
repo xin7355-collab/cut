@@ -1,9 +1,10 @@
-import { speedAt } from "@cut/project-adapter";
+import { speedAt, type VoiceKind } from "@cut/project-adapter";
 import { decodeSound, wakeAudio } from "./audioOut";
 import { mediaUrl, type LinkedMedia } from "./library";
 import { edgeFade, musicFadeSeconds } from "./mastering";
 import { guardPlayback, setSource } from "./mediaServer";
 import { sourceTimeAt, type AudioSegment, type Segment } from "./plan";
+import { Speaker, VoiceChanger } from "./speaker";
 import { TimeKeeper } from "./timeKeeper";
 
 type Media = ReadonlyMap<string, LinkedMedia>;
@@ -131,7 +132,7 @@ class EffectPlayer {
 
 interface Player extends PlayerState {
   element: HTMLAudioElement;
-  gain: GainNode | null;
+  speaker: Speaker | null;
   keeper: TimeKeeper;
   unguard: () => void;
 }
@@ -140,34 +141,40 @@ interface Player extends PlayerState {
  * 預覽時聲音軌的聲音（背景音樂、旁白、音效）跟著播放頭走：換段、跳轉、暫停都跟著。
  *
  * - iPhone 的 Safari 不理會 volume（永遠 100%），所以接到 Web Audio 的音量節點，預覽聽到的大小聲才和輸出一樣；
- *   沒有 Web Audio 的瀏覽器退回 volume（電腦瀏覽器有效）。影片本身調過音量時也一樣要接。
+ *   沒有 Web Audio 的瀏覽器退回 volume（電腦瀏覽器有效）。影片本身調過音量、變了聲時也一樣要接。
  * - iPhone 開始播有聲音的影片時會把正在放的 <audio> 暫停：每一格都檢查，被暫停的馬上接回去。
  */
 export class PreviewSounds {
   private context: AudioContext | null = null;
   private effects: EffectPlayer | null = null;
   private players: Player[];
-  private videoGain: GainNode | null = null;
+  private videoSpeaker: Speaker | null = null;
+  private changer: VoiceChanger | null = null;
 
-  constructor(elements: readonly HTMLAudioElement[], private readonly video: HTMLVideoElement) {
-    this.players = elements.map((element) => ({ element, gain: null, clipId: null, url: null, keeper: new TimeKeeper(element), unguard: guardPlayback(element) }));
+  /** onVoiceFail：變聲的程式載不起來，預覽會放原本的聲音。 */
+  constructor(elements: readonly HTMLAudioElement[], private readonly video: HTMLVideoElement, private readonly onVoiceFail: () => void = () => undefined) {
+    this.players = elements.map((element) => ({ element, speaker: null, clipId: null, url: null, keeper: new TimeKeeper(element), unguard: guardPlayback(element) }));
   }
 
   /**
    * 在使用者按下播放的當下呼叫。iPhone 只在點擊當下允許網頁開始出聲，而且每個播放器要各自允許一次：
    * 先全部播一下（接著 sync 會把還不用的停掉），之後播放頭走到音樂開始的地方，才能自己開始播。
+   * adjusted：影片本身的聲音調過（音量、變聲）；voiced：有哪一段要變聲。
    */
-  unlock(videoVolumeChanged: boolean): void {
+  unlock({ adjusted, voiced }: { adjusted: boolean; voiced: boolean }): void {
     this.context = wakeAudio(this.context);
     if (this.context) {
       this.effects ??= new EffectPlayer(this.context);
-      for (const player of this.players) player.gain ??= this.connect(player.element);
-      // 影片只有真的調過音量才接：接上之後就拆不掉，萬一 Web Audio 被系統中斷，影片會跟著沒聲音。
-      if (videoVolumeChanged) this.videoGain ??= this.connect(this.video);
+      // 上次沒載起來的再試一次。
+      // 離開這一頁時載到一半會失敗，那就不用說了。
+      if (voiced && (!this.changer || this.changer.state === "failed")) this.changer = new VoiceChanger(this.context, () => this.context && this.onVoiceFail());
+      for (const player of this.players) player.speaker ??= this.connect(player.element);
+      // 影片只有真的調過才接：接上之後就拆不掉，萬一 Web Audio 被系統中斷，影片會跟著沒聲音。
+      if (adjusted) this.videoSpeaker ??= this.connect(this.video);
     }
     for (const player of this.players) {
       if (!player.element.paused) continue;
-      this.setVolume(player, 0);
+      this.setSound(player, 0, null);
       player.element.play().catch(() => undefined);
     }
   }
@@ -190,10 +197,9 @@ export class PreviewSounds {
     });
   }
 
-  /** 影片本身的音量（0～2）。 */
-  setVideoVolume(volume: number): void {
-    if (this.videoGain) this.videoGain.gain.value = volume;
-    else this.video.volume = Math.min(1, Math.max(0, volume));
+  /** 影片本身的音量（0～2）、變聲。 */
+  setVideoSound(volume: number, voice: VoiceKind | null): void {
+    this.setSound({ element: this.video, speaker: this.videoSpeaker }, volume, voice);
   }
 
   pause(): void {
@@ -228,7 +234,7 @@ export class PreviewSounds {
     }
     setPlaybackSpeed(element, segment, time);
     if (loaded) keeper.follow(target);
-    this.setVolume(player, keeper.ready ? previewGain(segment, time) : 0);
+    this.setSound(player, keeper.ready ? previewGain(segment, time) : 0, segment.voice ?? null);
     element.dataset.clip = segment.clipId;
     element.dataset.volume = String(segment.volume);
     if (element.paused) element.play().catch(() => undefined);
@@ -240,16 +246,14 @@ export class PreviewSounds {
     if (!player.element.paused) player.element.pause();
   }
 
-  private setVolume({ gain, element }: Player, volume: number): void {
-    if (gain) gain.gain.value = volume;
+  private setSound({ element, speaker }: { element: HTMLMediaElement; speaker: Speaker | null }, volume: number, voice: VoiceKind | null): void {
+    if (speaker) speaker.set(volume, voice, this.changer);
     else element.volume = Math.min(1, Math.max(0, volume));
   }
 
-  private connect(element: HTMLMediaElement): GainNode | null {
+  private connect(element: HTMLMediaElement): Speaker | null {
     try {
-      const gain = this.context!.createGain();
-      this.context!.createMediaElementSource(element).connect(gain).connect(this.context!.destination);
-      return gain;
+      return new Speaker(this.context!, element);
     } catch {
       // 接不上就用 volume：電腦瀏覽器照樣調得到音量，iPhone 會是 100%。
       return null;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  backdropOf, BLACK_BACKDROP, buildView, captionLookOf, captionOwnProblem, clipOwnProblem, createPhoneProject, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, loopOf, maxZoom, motionOf,
-  newGraphic, projectOwnProblem, shapeOf, sliceMotion, timingOf, validateEditable, withOwn, zoomAt, type JsonObject, type JsonValue, type NewGraphicFields,
+  backdropOf, BLACK_BACKDROP, buildView, captionLookOf, captionMarksOf, captionOwnProblem, clipOwnProblem, createPhoneProject, DEFAULT_EMPHASIS, emphasisOf, graphicProblem, graphicsOf, GRAPHIC_SCHEMA, karaokeOf, loopOf, maxZoom, motionOf,
+  newGraphic, projectOwnProblem, shapeOf, sliceMotion, timingOf, validateEditable, voiceOf, withOwn, zoomAt, type JsonObject, type JsonValue, type NewGraphicFields,
 } from "./index";
 
 describe("慢慢推近、拉遠", () => {
@@ -64,6 +64,32 @@ describe("掌鏡自己的欄位（cut）", () => {
     expect(karaokeOf({})).toBeNull();
   });
 
+  it("重點字：記的是哪幾個詞，和單句樣式各管各的；太多、太長、不是字的整組不用", () => {
+    const caption: JsonObject = { cut: { marks: ["三十五塊", "免費"], style: { scale: 1.5 } } };
+    expect([captionMarksOf(caption), captionLookOf(caption), captionOwnProblem(caption)]).toEqual([["三十五塊", "免費"], { scale: 1.5 }, null]);
+    expect([captionMarksOf({}), captionOwnProblem({ cut: { marks: [] } })]).toEqual([[], null]);
+    const wrong: JsonValue[] = ["免費", [""], [1], Array.from({ length: 21 }, (_, index) => `${index}`), ["長".repeat(61)], null, { 0: "免費" }];
+    for (const marks of wrong) {
+      const broken: JsonObject = { cut: { marks, style: { scale: 1.5 } } };
+      expect([captionMarksOf(broken), captionLookOf(broken)], JSON.stringify(marks)).toEqual([[], { scale: 1.5 }]);
+      expect(captionOwnProblem(broken), JSON.stringify(marks)).toMatch(/重點字/);
+    }
+  });
+
+  it("重點字的樣子：顏色可以是自動（null）；壞掉的當作預設，不影響背景", () => {
+    const red = { color: "#FF3B30", scale: 1.6 };
+    expect([emphasisOf({ cut: { emphasis: red } }), projectOwnProblem({ cut: { emphasis: red } })]).toEqual([red, null]);
+    const automatic = { color: null, scale: 1.2 };
+    expect([emphasisOf({ cut: { emphasis: automatic } }), projectOwnProblem({ cut: { emphasis: automatic } })]).toEqual([automatic, null]);
+    expect(emphasisOf({})).toEqual(DEFAULT_EMPHASIS);
+    const wrong: JsonValue[] = [{ color: "red", scale: 1.5 }, { color: "#FF3B30" }, { scale: 1.5 }, { color: null, scale: 0.5 }, { color: null, scale: 2.1 }, "red", null];
+    for (const emphasis of wrong) {
+      const broken: JsonObject = { cut: { backdrop: "blur", emphasis } };
+      expect([emphasisOf(broken), backdropOf(broken)], JSON.stringify(emphasis)).toEqual([DEFAULT_EMPHASIS, "blur"]);
+      expect(projectOwnProblem(broken), JSON.stringify(emphasis)).toMatch(/重點字/);
+    }
+  });
+
   it("單句樣式：只存不一樣的欄位；有一個不合法就整組不用，檢查時說得出是哪一個", () => {
     const caption: JsonObject = { cut: { style: { color: "#FF0000", scale: 1.5, alignment: 5 } } };
     expect([captionLookOf(caption), captionOwnProblem(caption)]).toEqual([{ color: "#FF0000", scale: 1.5, alignment: 5 }, null]);
@@ -100,6 +126,12 @@ describe("掌鏡自己的欄位（cut）", () => {
       expect(clipOwnProblem({ cut: { loop } })).toMatch(/片尾/);
     }
     expect([loopOf({}), clipOwnProblem({})]).toEqual([null, null]);
+  });
+
+  it("變聲：只認得四種；不認得的當作原本的聲音，檢查時說得出來", () => {
+    for (const voice of ["deep", "cute", "phone", "robot"]) expect([voiceOf({ cut: { voice } }), clipOwnProblem({ cut: { voice } })]).toEqual([voice, null]);
+    for (const voice of ["alien", 1, null, ["deep"]] as JsonValue[]) expect([voiceOf({ cut: { voice } }), clipOwnProblem({ cut: { voice } })]).toEqual([null, "變聲的設定不對"]);
+    expect([voiceOf({}), clipOwnProblem({})]).toEqual([null, null]);
   });
 
   it("改一個欄位不動到別的（變速和推近存在一起）；全部拿掉連 cut 都不留", () => {

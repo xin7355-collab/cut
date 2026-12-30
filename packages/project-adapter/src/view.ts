@@ -1,14 +1,14 @@
 import { asObjects, isFiniteNumber, isObject, num, str, type JsonObject } from "./json";
 import { analyzeClip, externalReferences, type ClipAnalysis } from "./analysis";
-import { captionLookOf, type CaptionLook, type CaptionStyleView } from "./captionLook";
+import { captionLookOf, captionMarksOf, type CaptionLook, type CaptionStyleView } from "./captionLook";
 import { bundledSoundId } from "./create";
 import { chromaKeyOf, type Behind, type ChromaKey, type FollowPath } from "./cutout";
 import { schemaStatusOf, type SchemaStatus } from "./format";
 import { graphicsOf, type GraphicView } from "./graphics";
 import type { Mosaic, MosaicStyle } from "./mosaic";
 import {
-  backdropOf, behindOf, duckOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, mosaicOf, mosaicStyleOf, motionOf, shapeOf, sideOf, steadyOf, type Backdrop, type ClipShape,
-  type Karaoke, type LoopPart, type SlowZoom,
+  backdropOf, behindOf, duckOf, emphasisOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, mosaicOf, mosaicStyleOf, motionOf, shapeOf, sideOf, steadyOf, voiceOf, type Backdrop,
+  type ClipShape, type Emphasis, type Karaoke, type LoopPart, type SlowZoom, type VoiceKind,
 } from "./own";
 import type { SideBySide } from "./side";
 import type { SteadyPath } from "./steady";
@@ -94,6 +94,8 @@ export interface ClipView {
   loop: LoopPart | null;
   /** 這段播的時候，影片本身的聲音剩幾倍（旁白用）；null = 照原樣。 */
   duck: number | null;
+  /** 聲音變成哪一種（低沉、機器人…）；null = 原本的聲音。 */
+  voice: VoiceKind | null;
   /** 在電腦上關掉的圖層，或只用來控制別的圖層的（調整、控制圖層）：Editkin 不畫它本身、也不出聲。 */
   hidden: boolean;
   analysis: ClipAnalysis;
@@ -119,6 +121,8 @@ export interface CaptionView {
   translation: { text: string; language: string } | null;
   /** 這一句自己的樣式；和整部片一樣是 null。 */
   look: CaptionLook | null;
+  /** 這一句要放大、變色的重點字；沒有就是空的。 */
+  marks: readonly string[];
   templateOwned: boolean;
   deletable: boolean;
 }
@@ -147,6 +151,8 @@ export interface ProjectView {
   captionStyle: CaptionStyleView | null;
   /** 講到哪個字，哪個字變色；沒開是 null。 */
   karaoke: Karaoke | null;
+  /** 重點字變成什麼顏色、多大。 */
+  emphasis: Emphasis;
   /** 標題字卡、貼圖（Editkin 的 motionGraphics），照存檔的順序：後面的畫在上面。 */
   graphics: GraphicView[];
   /** 畫面蓋不滿時後面放什麼；null 是黑色。 */
@@ -285,6 +291,7 @@ export function buildView(doc: JsonObject): ProjectView {
         whole: isWhole(clip),
         loop: loopOf(clip),
         duck: duckOf(clip),
+        voice: voiceOf(clip),
         hidden: isHidden(clip.layer),
         analysis: analyzeClip(doc, trackIndex, clipIndex),
       };
@@ -307,6 +314,7 @@ export function buildView(doc: JsonObject): ProjectView {
       end: start + duration,
       translation,
       look: captionLookOf(caption),
+      marks: captionMarksOf(caption),
       templateOwned: isObject(caption.templateOwner),
       deletable: editable.captions && externalReferences(doc, id).length === 0,
     };
@@ -354,6 +362,7 @@ export function buildView(doc: JsonObject): ProjectView {
     captions,
     captionStyle,
     karaoke: karaokeOf(doc),
+    emphasis: emphasisOf(doc),
     graphics,
     backdrop: backdropOf(doc),
     mosaicStyle: mosaicStyleOf(doc),

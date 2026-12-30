@@ -49,6 +49,14 @@ describe("字幕會不會被 App 的按鈕蓋住", () => {
     expect(find(edit(TALL, caption("a"), margin(Math.round(edge - 45))))).not.toBeNull();
   });
 
+  it("重點字放大兩倍：多出來的高度往畫面裡面長，不會說成被擋住", () => {
+    const edge = Math.round(safeArea(TALL as never).bottom * 1920);
+    const big: EditCommand[] = [{ type: "set_caption_own", captionId: "a", patch: { marks: ["天氣"] } }, { type: "set_project_own", patch: { emphasis: { color: null, scale: 2 } } }];
+    expect(find(edit(TALL, caption("a"), margin(edge), ...big))).toBeNull();
+    const top = place(fixed(edit(TALL, caption("a"), margin(60, 8))).doc);
+    expect(find(edit(TALL, caption("a"), margin(top[0]!, 8), ...big))).toBeNull();
+  });
+
   it("只有一句是自己放的：只動那一句；整支的設定有問題才改整支的", () => {
     const one: EditCommand = { type: "set_caption_own", captionId: "b", patch: { style: { marginV: 40, color: "#FFD400" } } };
     const doc = edit(TALL, caption("a"), caption("b", 3), one);
@@ -94,6 +102,18 @@ describe("字卡會不會被 App 的按鈕蓋住", () => {
     expect(find(draft.doc)).toBeNull();
     // 字幕離下緣 384、兩行以內：字卡要整個在字幕上面。
     expect(overlaps(title, { cx: 540, cy: 1920 - 384 - 40, width: 400, height: 60, rotation: 0 })).toBe(false);
+  });
+
+  it("字幕裡有放大的重點字：字卡讓到更上面，不會壓到放大的字", () => {
+    const bottomOf = (...more: EditCommand[]) => {
+      const { view } = fixed(edit(TALL, caption("a", 0, 3), margin(72), titleCommand("name", 0, 3, { x: 0.3, y: 1430 / 1920, width: 0.4 }), ...more));
+      const box = titleBox(view.graphics[0]!, view, measure);
+      return box.cy + box.height / 2;
+    };
+    const { fontSize } = viewOf(TALL).captionStyle!;
+    // 放大 1.5 倍：多出半個字高，字卡也要多讓半個字高。
+    const marked = bottomOf({ type: "set_caption_own", captionId: "a", patch: { marks: ["天氣"] } }, { type: "set_project_own", patch: { emphasis: { color: null, scale: 1.5 } } });
+    expect(bottomOf() - marked).toBeCloseTo(fontSize / 2, 0);
   });
 
   it("本來就疊在一起的（故意的）、不同時間出現的不動", () => {

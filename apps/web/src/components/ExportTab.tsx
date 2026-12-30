@@ -24,6 +24,7 @@ export function ExportTab({ controller, onShow, onTool }: ExportTabProps) {
   // 手機建立的專案本身就是新作品：沒改過也能存成專案檔。
   const canSave = changed || phone;
   const timed = view.tracks.some((track) => track.clips.some((clip) => clip.timing));
+  const voiced = view.tracks.some((track) => track.clips.some((clip) => clip.voice));
   const rejected = clipsEditkinRejects(session.history.present).length;
 
   // 必須在點擊當下同步準備好檔案再呼叫分享：中間有 await，Safari 會判定不是使用者操作而拒絕。
@@ -78,6 +79,9 @@ export function ExportTab({ controller, onShow, onTool }: ExportTabProps) {
         ) : null}
         {mosaicUsed(view) ? (
           <p className="rounded-xl bg-amber-950/40 p-3 text-sm text-amber-100" data-testid="mosaic-warning">馬賽克只有掌鏡看得到：電腦版 Editkin 打開、輸出的影片都沒有遮。要遮好的影片，請用上面的「輸出影片」。</p>
+        ) : null}
+        {voiced ? (
+          <p className="rounded-xl bg-amber-950/40 p-3 text-sm text-amber-100" data-testid="voice-warning">變聲只有掌鏡聽得到：電腦版 Editkin 打開、輸出的影片都是原本的聲音。不想讓人認出聲音的話，請用上面的「輸出影片」。</p>
         ) : null}
         <Button tone={phone ? "neutral" : "primary"} className="w-full" disabled={!canSave} onClick={save}>
           {canSave && session.exported?.doc === session.history.present ? "再存一份" : phone ? "儲存專案檔" : "儲存修改後的專案檔"}

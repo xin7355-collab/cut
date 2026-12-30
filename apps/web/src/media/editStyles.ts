@@ -36,6 +36,8 @@ export interface EditStyle {
   hook?: true;
   /** 同一段剪開的地方一大一小，接起來比較不會跳。 */
   punch?: true;
+  /** 字幕的重點字自動放大、變色；自己點過重點字的影片不動。 */
+  keyWords?: true;
   /** 有配樂時，沒有人講話的畫面原本的聲音留幾成。 */
   ambience: number;
   filter: string | null;
@@ -59,17 +61,17 @@ export const EDIT_STYLES: readonly EditStyle[] = [
     caption: { size: 0.06, color: "#FFFFFF", outline: "#1F2937", karaoke: "off" }, title: "black-on-white", song: "casual-afternoon",
   },
   {
-    id: "viral", label: "網紅短影音", use: "TikTok、Reels、Shorts", shot: 1.5, hook: true, punch: true, ambience: 0.5, filter: "vivid",
+    id: "viral", label: "網紅短影音", use: "TikTok、Reels、Shorts", shot: 1.5, hook: true, punch: true, keyWords: true, ambience: 0.5, filter: "vivid",
     transition: { presetId: "lens_blur_cut", duration: 0.2, every: 3 },
     caption: { size: 0.078, color: "#FFFFFF", outline: "#000000", karaoke: "word" }, title: "yellow-outline", song: "power-of-the-beat",
   },
   {
-    id: "ad", label: "商業廣告", use: "商品、店家", shot: 2, hook: true, ambience: 0.3, filter: "bright",
+    id: "ad", label: "商業廣告", use: "商品、店家", shot: 2, hook: true, keyWords: true, ambience: 0.3, filter: "bright",
     transition: { presetId: "cut.push_left", duration: 0.35, every: 2 },
     caption: { size: 0.062, color: "#FFFFFF", outline: "#1D4ED8", panel: "#1D4ED8E6", karaoke: "off" }, title: "white-on-blue", song: "power-of-the-beat",
   },
   {
-    id: "food", label: "美食", use: "餐飲", shot: 2, hook: true, ambience: 0.6, filter: "warm",
+    id: "food", label: "美食", use: "餐飲", shot: 2, hook: true, keyWords: true, ambience: 0.6, filter: "warm",
     transition: { presetId: "lens_blur_cut", duration: 0.35, every: 3 },
     caption: { size: 0.065, color: "#FFF3C4", outline: "#7C2D12", karaoke: "off" }, title: "black-on-yellow", song: "casual-afternoon",
   },
@@ -79,7 +81,7 @@ export const EDIT_STYLES: readonly EditStyle[] = [
     caption: { size: 0.06, color: "#FFFFFF", outline: "#BE185D", karaoke: "off" }, title: "black-on-white", song: "a-place-i-call-home",
   },
   {
-    id: "sport", label: "熱血運動", use: "運動、活動", shot: 1.2, hook: true, punch: true, ambience: 0.5, filter: "punchy",
+    id: "sport", label: "熱血運動", use: "運動、活動", shot: 1.2, hook: true, punch: true, keyWords: true, ambience: 0.5, filter: "punchy",
     transition: { presetId: "prism_flash_cut", duration: 0.2, every: 2 },
     caption: { size: 0.075, color: "#FFE14D", outline: "#000000", italic: true, karaoke: "off" }, title: "yellow-outline", song: "techno-drive",
   },
@@ -94,14 +96,14 @@ export const EDIT_STYLES: readonly EditStyle[] = [
     caption: { size: 0.05, color: "#FFFFFF", outline: "#44403C", karaoke: "off" }, title: "white-plain", song: "summer-memories",
   },
   {
-    id: "funny", label: "搞笑娛樂", use: "趣味", shot: 1.8, punch: true, ambience: 0.8, filter: "vivid",
+    id: "funny", label: "搞笑娛樂", use: "趣味", shot: 1.8, punch: true, keyWords: true, ambience: 0.8, filter: "vivid",
     transition: { presetId: "cut.spin", duration: 0.35, every: 4 },
     caption: { size: 0.085, color: "#FFFFFF", outline: "#000000", karaoke: "box" }, title: "black-on-yellow", song: "happy-adventure",
   },
 ];
 
 /** 不套風格、或用自己存的風格時的節奏。 */
-export const PLAIN_PACE: Pick<EditStyle, "shot" | "hook" | "punch" | "ambience"> = { shot: 2.5, ambience: 0.6 };
+export const PLAIN_PACE: Pick<EditStyle, "shot" | "hook" | "punch" | "keyWords" | "ambience"> = { shot: 2.5, ambience: 0.6 };
 
 const round = (value: number) => Number(value.toFixed(1));
 

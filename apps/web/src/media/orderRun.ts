@@ -1,6 +1,6 @@
-import { BAD_SHOTS, ORDER_MOODS, type FilmFacts, type Order } from "@cut/director-protocol";
+import { BAD_SHOTS, ORDER_COLORS, ORDER_MOODS, type FilmFacts, type Order } from "@cut/director-protocol";
 import type { CaptionStylePatch, EditCommand } from "@cut/editor-core";
-import { buildView, formatClock, isFrozen, isObject, OWN_KEY, withOwn, type CaptionStyleView, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
+import { buildView, EMPHASIS_SCALE, formatClock, isFrozen, isObject, OWN_KEY, withOwn, type CaptionStyleView, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { formatLength } from "../lib/format";
 import type { AutoColorPlan } from "./autoColor";
 import {
@@ -13,6 +13,7 @@ import { FILTER_PRESETS, filterPatch } from "./color";
 import { Draft } from "./draft";
 import { followCommands, worthFollowing } from "./followEdit";
 import { clipsToFollow } from "./formats";
+import { clearCommand, markedCaptions, pickCommand } from "./keyWordEdit";
 import { faceJobs, hideFaces, keepFaces, mainFaces, mosaicItems, type FaceJob } from "./mosaicEdit";
 import type { FaceScan } from "./mosaicScan";
 import { styleCommands } from "./myStyle";
@@ -29,6 +30,7 @@ import { DEFAULT_STEADY_ZOOM } from "./steady";
 import { STEADY_WHY, steadyCommands } from "./steadyEdit";
 import { addTitle, headline, TITLE_TEMPLATES } from "./titleStyles";
 import { DEFAULT_TRANSITION_SECONDS, jointCommands, joints } from "./transitions";
+import { changeVoices, hasVoice, voicedClips } from "./voices";
 
 /**
  * 照使用者說的一件一件做（聽懂句子在 orders.ts）。全部做完才換掉使用者的專案，復原一次就全部回來。
@@ -78,10 +80,12 @@ const VOLUME = { louder: 1.5, softer: 0.6, most: 2 } as const;
 /** 本來關掉的聲音說「大聲一點」：影片回到原本的音量，音樂墊在底下。 */
 const UNMUTED = { clip: 1, music: 0.3 } as const;
 const CAPTION_SIZE = { bigger: 1.25, smaller: 0.8, min: 20, max: 160 } as const;
+/** 重點字大一點、小一點：旁邊的字的幾倍，加減多少。 */
+const KEY_WORD_STEP = { bigger: 0.2, smaller: -0.2 } as const;
 /** 字幕往上、往下一點：畫面高度的幾成。離邊緣最多 600（樣式面板的範圍）。 */
 const CAPTION_STEP = 0.06;
 const CAPTION_MARGIN = 600;
-const INKS: Readonly<Record<Kind<"caption_color">["color"], string>> = {
+const INKS: Readonly<Record<Kind<"caption_color">["color"], `#${string}`>> = {
   white: "#FFFFFF", yellow: "#FFE14D", orange: "#FB923C", red: "#EF4444", pink: "#F472B6", purple: "#A78BFA", blue: "#60A5FA", green: "#4ADE80", black: "#111827",
 };
 
@@ -126,7 +130,7 @@ export function orderProblem(order: Order, orders: readonly Order[], scene: Orde
       return count < 2 ? "只有一段，不用排。" : null;
     case "transitions":
       return count < 2 && !orders.some((other) => CUTTING.has(other.do)) ? "只有一段，沒有換畫面的地方。" : null;
-    case "caption_size": case "caption_place": case "caption_color": case "word_by_word": case "remove_captions":
+    case "caption_size": case "caption_place": case "caption_color": case "word_by_word": case "key_words": case "remove_captions":
       return !view.captions.length ? "還沒有字幕：到「字幕」用「自動字幕」產生。" : view.editable.captionStyle || order.do === "remove_captions" ? null : "這份專案的字幕樣式只能檢視。";
     case "hide_faces":
       return order.who === "none" && !mosaicItems(view, "face").some(({ track }) => !track.off) ? "現在沒有遮臉。" : null;
@@ -193,6 +197,33 @@ function captionPatch({ fontSize, translationFontSize, alignment, marginV, outli
   const margin = clamp(Math.round(marginV + (up === (row === 0) ? 1 : -1) * CAPTION_STEP * height), 0, CAPTION_MARGIN);
   if (margin === marginV) throw new Error(`字幕已經不能再往${up ? "上" : "下"}了：到「字幕」的「樣式」換位置。`);
   return { marginV: margin };
+}
+
+/** 重點字：挑出來放大、變色，或全部拿掉。seen 是使用者現在看到的影片；recut 是同一次有沒有重新剪過（風格可能已經挑好了）。回傳做了什麼。 */
+function keyWords(draft: Draft, { on, color, size }: Kind<"key_words">, seen: ProjectView, recut: boolean): string | void {
+  const { view } = draft;
+  const { emphasis } = view;
+  if (!on) {
+    const command = clearCommand(view);
+    if (!command && !recut) throw new Error("本來就沒有重點字。");
+    draft.apply(command);
+    return;
+  }
+  const marked = markedCaptions(view).length;
+  const shown = markedCaptions(seen).length > 0;
+  // 只是要改顏色、大小：不要再幫其他句子挑，沒有重點字的可能是使用者自己拿掉的。
+  const picked = marked && (color || size) ? null : pickCommand(view);
+  if (!picked && !marked) throw new Error("字幕裡沒有價錢、數字、「免費」這類的字。到「字幕」的「逐句」點一句，可以自己選要放大的詞。");
+  // 剛挑出來的本來就比旁邊大，「大一點」說的就是這個；已經看得到的才是要再大一點。
+  const step = size && (shown || size === "smaller") ? KEY_WORD_STEP[size] : 0;
+  const scale = Number(clamp(emphasis.scale + step, EMPHASIS_SCALE.min, EMPHASIS_SCALE.max).toFixed(2));
+  if (step && scale === emphasis.scale && !color) throw new Error(`重點字已經是最${size === "bigger" ? "大" : "小"}了。`);
+  const next = { color: color ? INKS[color] : emphasis.color, scale };
+  const restyled = next.color !== emphasis.color || next.scale !== emphasis.scale;
+  if (!picked && !restyled && shown) throw new Error("本來就是這樣了。可以說「重點字大一點」「重點字變紅色」。");
+  draft.apply(picked?.command ?? null);
+  if (restyled) draft.apply({ type: "set_project_own", patch: { emphasis: next } });
+  if (picked || !shown) return `${picked?.captions.length ?? marked} 句字幕的重點字放大、變${color ? ORDER_COLORS[color] : "色"}`;
 }
 
 function isDark(color: string): boolean {
@@ -366,11 +397,14 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
     const song = over && !swapped && !of("music").some(({ change }) => change === "remove") ? openingSong(current) : null;
     const linked = song && media.get(song.assetId);
     const seconds = shorten?.seconds ?? lastLength(history!.takes);
+    const look = styleOf(styleId);
+    // 說了「不要重點字」：風格也不要自己挑。
+    const plain = of("key_words").at(-1)?.on === false;
     const reshaped = shape !== null && (shape.width !== draft.view.width || shape.height !== draft.view.height);
     const by = over ? prefs.by : "auto";
     const placing = follow.length ? "follow" : prefs.placing;
     const result = await makeShort(draft.doc, {
-      seconds, by, style: styleOf(styleId), format: shape, placing, byTime: over && prefs.byTime, title: title?.text ?? "", takes: over ? history!.takes : [],
+      seconds, by, style: look && plain ? { ...look, keyWords: undefined } : look, format: shape, placing, byTime: over && prefs.byTime, title: title?.text ?? "", takes: over ? history!.takes : [],
       music: song ? songById(song.bundled) ?? (linked ? { assetId: song.assetId, picked: { name: linked.file.name, info: linked.info } } : "keep") : over && !swapped ? null : "keep",
     }, tools);
     draft = new Draft(result.doc);
@@ -518,9 +552,11 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
   await attempt(of("word_by_word"), () => {
     const { on } = of("word_by_word").at(-1)!;
     const { karaoke } = draft.view;
-    if (on === Boolean(karaoke)) throw new Error(on ? "本來就開著。" : "本來就沒有開。");
-    draft.apply(karaokeCommand(karaokeWith(null, on ? "word" : "off")));
+    if (on === Boolean(karaoke) && on === Boolean(current.karaoke)) throw new Error(on ? "本來就開著。" : "本來就沒有開。");
+    // 同一句說的風格已經打開（關掉）了：不用再改一次，也不要說「本來就開著」。
+    if (on !== Boolean(karaoke)) draft.apply(karaokeCommand(karaokeWith(null, on ? "word" : "off")));
   });
+  await attempt(of("key_words"), () => keyWords(draft, of("key_words").at(-1)!, current, short !== null));
   await attempt(of("remove_captions"), () => {
     draft.apply(draft.view.captions.map(({ id }) => ({ type: "delete_caption", captionId: id })));
   });
@@ -553,6 +589,19 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
       const { change } = order;
       draft.apply(targets.map(({ id, volume }) => ({ type: "set_clip_volume", clipId: id, volume: change === "mute" ? 0 : louder(volume, change, UNMUTED.clip) })));
       skip(clips.length - targets.length, "鎖住了，聲音沒有改");
+    });
+  }
+
+  for (const order of of("voice").sort((a, b) => (a.clip ?? 0) - (b.clip ?? 0))) {
+    await attempt([order], () => {
+      const clips = order.clip ? clipsFor(order).filter((clip) => hasVoice(draft.view, clip)) : voicedClips(draft.view);
+      if (!clips.length) throw new Error(order.clip ? "照片沒有聲音。" : "沒有影片、旁白，沒有聲音可以變。");
+      const silent = clips.every(({ volume }) => volume <= 0);
+      const { commands, locked } = changeVoices(clips, order.voice === "none" ? null : order.voice);
+      if (!commands.length) throw new Error(locked === clips.length ? "在電腦上鎖住了。" : silent && order.voice === "none" ? "沒有變聲，是聲音關掉了：說「影片大聲一點」就會打開。" : "本來就是這樣。");
+      draft.apply(commands);
+      skip(locked, "鎖住了，聲音沒有變");
+      if (silent) notes.push("影片的聲音是關掉的，聽不到變聲：說「影片大聲一點」就會打開。");
     });
   }
 

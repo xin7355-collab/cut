@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_MUSIC_ROLE, NARRATION_ROLE, SOUND_EFFECT_ROLE } from "@cut/project-adapter";
 import type { LinkedMedia } from "./library";
-import { mainVolumes, trackSounds, type AudioSegment } from "./plan";
+import { mainSounds, trackSounds, type AudioSegment } from "./plan";
 import { assignPlayers, dueEffects, previewGain, PreviewSounds, type PlayerState } from "./previewSounds";
 import { edit, FakePlayer, movie, soundCommands, viewOf } from "./testing";
 
@@ -177,6 +177,42 @@ describe("PreviewSounds：音樂跟著畫面走", () => {
   });
 });
 
+describe("PreviewSounds：按下播放的那一刻", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("影片的聲音調過才接到 Web Audio（接上就拆不掉）；有變聲才載入，上次沒載起來的再試一次", async () => {
+    const wired: unknown[] = [];
+    const node = { gain: { value: 1 }, connect: (next: unknown) => next };
+    const load = vi.fn(() => Promise.reject(new Error("offline")));
+    vi.stubGlobal("location", { href: "https://example.com/cut/" });
+    vi.stubGlobal("window", {
+      AudioContext: class {
+        destination = node;
+        audioWorklet = { addModule: load };
+        resume = () => Promise.resolve();
+        createGain = () => ({ ...node, gain: { value: 1 } });
+        createMediaElementSource(element: unknown) {
+          wired.push(element);
+          return node;
+        }
+      },
+    });
+    const [player, video, onFail] = [new FakePlayer(), new FakePlayer(), vi.fn()];
+    const sounds = new PreviewSounds([player] as unknown as HTMLAudioElement[], video as unknown as HTMLVideoElement, onFail);
+    const settle = () => new Promise((resolve) => setTimeout(resolve));
+    sounds.unlock({ adjusted: false, voiced: false });
+    expect([wired, load.mock.calls.length]).toEqual([[player], 0]);
+    sounds.unlock({ adjusted: true, voiced: true });
+    sounds.unlock({ adjusted: true, voiced: true });
+    expect([wired, load.mock.calls.length]).toEqual([[player, video], 1]);
+    await settle();
+    expect(onFail).toHaveBeenCalledTimes(1);
+    sounds.unlock({ adjusted: true, voiced: true });
+    await settle();
+    expect([load.mock.calls.length, onFail.mock.calls.length]).toEqual([2, 2]);
+  });
+});
+
 describe("預覽要用的聲音", () => {
   it("聲音軌的每一段都帶著用途；主畫面每一段的音量另外拿（靜音的軌道是 0）", () => {
     let doc = movie([4, 6]);
@@ -188,8 +224,17 @@ describe("預覽要用的聲音", () => {
       { type: "set_clip_volume", clipId: "clip-2", volume: 0.5 },
     );
     expect(trackSounds(viewOf(doc)).map((item) => [item.clipId, item.role, item.volume])).toEqual([["song", "music", 0.3], ["talk", "voice", 1], ["ding", "effect", 1]]);
-    expect([...mainVolumes(viewOf(doc))]).toEqual([["clip-1", 1], ["clip-2", 0.5]]);
+    expect([...mainSounds(viewOf(doc))]).toEqual([["clip-1", { volume: 1, voice: null }], ["clip-2", { volume: 0.5, voice: null }]]);
     const muted = { ...doc, tracks: (doc.tracks as Array<{ id: string }>).map((track) => (track.id === "video-main" ? { ...track, muted: true } : track)) } as typeof doc;
-    expect([...mainVolumes(viewOf(muted)).values()]).toEqual([0, 0]);
+    expect([...mainSounds(viewOf(muted)).values()].map(({ volume }) => volume)).toEqual([0, 0]);
+  });
+
+  it("變聲：影片、旁白選了哪一種都帶著；檔案裡寫在音樂上的不理它", () => {
+    let doc = movie([4, 6]);
+    doc = edit(doc, ...soundCommands(doc, "song", 0, 10, { role: BACKGROUND_MUSIC_ROLE }), ...soundCommands(doc, "talk", 1, 2, { track: "talk", role: NARRATION_ROLE }));
+    doc = edit(doc, { type: "set_clip_own", clipId: "clip-2", patch: { voice: "robot" } }, { type: "set_clip_own", clipId: "talk", patch: { voice: "deep" } });
+    const byHand = { ...doc, tracks: (doc.tracks as Array<{ clips: Array<{ id: string }> }>).map((track) => ({ ...track, clips: track.clips.map((clip) => (clip.id === "song" ? { ...clip, cut: { voice: "cute" } } : clip)) })) } as typeof doc;
+    expect([...mainSounds(viewOf(byHand)).values()].map(({ voice }) => voice)).toEqual([null, "robot"]);
+    expect(trackSounds(viewOf(byHand)).map(({ clipId, voice }) => [clipId, voice])).toEqual([["song", undefined], ["talk", "deep"]]);
   });
 });

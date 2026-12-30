@@ -1,65 +1,9 @@
 import type { Page } from "@playwright/test";
 import { connect, fakeService, installTranscript, PASSCODE, SERVICE, type ServiceCall } from "./ai-service";
 import { openAutoCaptions } from "./autocaptions-steps";
+import { addCaption, inkIn, previewInk } from "./caption-ink";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav, openCaptionTool, pickColor } from "./helpers";
-import { cropRgb, downloadVideo, exportVideo, test } from "./media";
-
-/** 720p 輸出裡字幕那一條（預設樣式離底部 72/1080）；夠寬才看得出是左邊還是右邊的字變色。 */
-const BAND = { x: 0, y: 540, width: 1280, height: 180 };
-
-interface Ink {
-  /** 這種顏色的像素有幾個、左右的平均位置（0～1）、上下佔幾個像素高。 */
-  count: number;
-  x: number;
-  tall: number;
-}
-
-type Rgb = "green" | "white" | "yellow";
-const MATCH: Record<Rgb, (r: number, g: number, b: number) => boolean> = {
-  green: (r, g, b) => g > 180 && r < 110 && b < 110,
-  white: (r, g, b) => r > 215 && g > 215 && b > 215,
-  yellow: (r, g, b) => r > 200 && g > 175 && b < 130,
-};
-
-/** 輸出影片某一秒，字幕那一條裡某種顏色的字在哪裡。 */
-function inkIn(file: string, seconds: number, color: Rgb): Ink {
-  const raw = cropRgb(file, seconds, BAND);
-  let count = 0;
-  let sum = 0;
-  let top = BAND.height;
-  let bottom = -1;
-  for (let pixel = 0; pixel * 3 + 2 < raw.length; pixel += 1) {
-    if (!MATCH[color](raw[pixel * 3]!, raw[pixel * 3 + 1]!, raw[pixel * 3 + 2]!)) continue;
-    const y = Math.floor(pixel / BAND.width);
-    count += 1;
-    sum += pixel % BAND.width;
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y);
-  }
-  return { count, x: count ? sum / count / BAND.width : 0, tall: bottom - top + 1 };
-}
-
-/** 預覽上綠色的字在畫面的左右哪裡（0～1）；沒有綠色是 null。 */
-async function greenInPreview(page: Page): Promise<number | null> {
-  return page.getByTestId("preview-captions").evaluate((canvas: HTMLCanvasElement) => {
-    const { data, width } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
-    let count = 0;
-    let sum = 0;
-    for (let pixel = 0; pixel * 4 < data.length; pixel += 1) {
-      if (data[pixel * 4 + 3]! < 200 || data[pixel * 4 + 1]! < 170 || data[pixel * 4]! > 110 || data[pixel * 4 + 2]! > 110) continue;
-      count += 1;
-      sum += pixel % width;
-    }
-    return count > 5 ? sum / count / width : null;
-  });
-}
-
-async function addCaption(page: Page, text: string) {
-  await page.getByRole("button", { name: "＋ 在播放頭新增字幕" }).click();
-  await page.getByRole("textbox", { name: "字幕文字" }).fill(text);
-  await page.getByTestId("caption-editor").getByRole("button", { name: "完成", exact: true }).click();
-  await expect(page.getByTestId("caption-list")).toContainText(text);
-}
+import { downloadVideo, exportVideo, test } from "./media";
 
 test("逐字變色：預覽跟著播放頭一個字一個字變色，輸出的影片也一樣；關掉就全部同一個顏色", async ({ page, media }) => {
   test.setTimeout(150_000);
@@ -77,11 +21,12 @@ test("逐字變色：預覽跟著播放頭一個字一個字變色，輸出的�
   await pickColor(panel.getByLabel("變成什麼顏色"), "#00ff00");
   await expect(page.getByRole("button", { name: "復原：逐字變色" })).toBeVisible();
   await expectNoHorizontalOverflow(page);
-  await expect.poll(() => greenInPreview(page), { message: "停在開頭：第一個字（左邊）是綠色" }).toBeLessThan(0.48);
+  const green = async () => (await previewInk(page, "green"))?.x ?? null;
+  await expect.poll(green, { message: "停在開頭：第一個字（左邊）是綠色" }).toBeLessThan(0.48);
 
   // 播到後半：綠色的字移到右邊。
   await page.getByRole("button", { name: "播放預覽" }).click();
-  await expect.poll(() => greenInPreview(page), { message: "播放時綠色的字往右移", intervals: [100], timeout: 10_000 }).toBeGreaterThan(0.52);
+  await expect.poll(green, { message: "播放時綠色的字往右移", intervals: [100], timeout: 10_000 }).toBeGreaterThan(0.52);
   await page.getByRole("button", { name: "暫停預覽" }).click();
 
   await exportVideo(page, "720p");
@@ -97,7 +42,7 @@ test("逐字變色：預覽跟著播放頭一個字一個字變色，輸出的�
   await openCaptionTool(page, "樣式");
   await panel.getByLabel("講到哪個字，哪個字變色").selectOption({ label: "不用" });
   await expect(page.getByRole("button", { name: "復原：關掉逐字變色" })).toBeVisible();
-  await expect.poll(() => greenInPreview(page)).toBeNull();
+  await expect.poll(green).toBeNull();
 });
 
 test("這句的樣子：只有那一句變黃色大字，其他句不變；改回和整部片一樣就恢復", async ({ page, media }) => {

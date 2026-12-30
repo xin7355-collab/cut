@@ -938,16 +938,21 @@ function deleteCaption(doc: JsonObject, captionId: string): JsonObject {
   return { ...doc, captions: captions.filter((item) => item.id !== captionId) };
 }
 
-/** 這一句自己的樣式：只記和整部片不一樣的欄位；整組換掉，空的就拿掉。 */
+const CAPTION_OWN_KEYS: ReadonlySet<string> = new Set<keyof CaptionOwnPatch>(["style", "marks"]);
+
+/** 這一句自己的樣式（只記和整部片不一樣的欄位）、重點字：整組換掉，空的就拿掉。 */
 function setCaptionOwn(doc: JsonObject, captionId: string, patch: CaptionOwnPatch): JsonObject {
   const captions = editableCaptions(doc);
   const caption = captions.find((item) => item.id === captionId);
   if (!caption) throw new EditError(`找不到字幕：${captionId}`, "NOT_FOUND");
-  const unknown = Object.keys(patch).find((key) => key !== "style");
+  const unknown = Object.keys(patch).find((key) => !CAPTION_OWN_KEYS.has(key));
   if (unknown) throw new EditError(`不認識的字幕設定：${unknown}`, "BAD_DATA");
-  const { style } = patch;
-  if (style === undefined) return doc;
-  const next = withOwn(caption, { style: style && Object.keys(style).length ? { ...style } : null });
+  const { style, marks } = patch;
+  if (style === undefined && marks === undefined) return doc;
+  const next = withOwn(caption, {
+    ...(style === undefined ? {} : { style: style && Object.keys(style).length ? { ...style } : null }),
+    ...(marks === undefined ? {} : { marks: marks?.length ? [...marks] : null }),
+  });
   const problem = captionOwnProblem(next);
   if (problem) throw new EditError(problem, "OUT_OF_RANGE");
   return { ...doc, captions: captions.map((item) => (item === caption ? next : item)) };

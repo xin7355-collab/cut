@@ -3,12 +3,13 @@ import { formatClock, formatTimecode, type ClipView, type ProjectView } from "@c
 import type { Selection, Span } from "../state/selection";
 import type { SessionController } from "../state/useSession";
 import { mainVideoTrack, overlayTracks } from "../media/plan";
+import { hasVoice } from "../media/voices";
 import { ColorPicker } from "./ColorPicker";
 import { CutoutPicker } from "./CutoutPicker";
 import { ClipFramePicker } from "./FramePicker";
 import { OverlayFramePicker } from "./OverlayFramePicker";
 import { SidePicker } from "./SidePicker";
-import { MusicPanel, SoundOptions, VolumeSlider } from "./SoundTools";
+import { MusicPanel, SoundOptions, VoiceChoice, VolumeSlider } from "./SoundTools";
 import { SpeedPicker } from "./SpeedPicker";
 import { TransitionPicker } from "./TransitionPicker";
 import { Button, Help, ToolTabs } from "./ui";
@@ -88,7 +89,7 @@ export function ClipPanel({ controller, view, clip, playhead, tool, setTool, onS
   );
 }
 
-/** 分割、修剪、對調、複製、刪除、音量；少用的（一格一格移、留空隙刪除）收在下面。 */
+/** 分割、修剪、對調、複製、刪除、音量、變聲；少用的（一格一格移、留空隙刪除）收在下面。 */
 function CutTools({ controller, view, clip, place, playhead, onShow, onDeleted }: {
   controller: SessionController;
   view: ProjectView;
@@ -156,6 +157,7 @@ function CutTools({ controller, view, clip, place, playhead, onShow, onDeleted }
         <Button tone="danger" className="col-span-2" disabled={!analysis.canDelete} onClick={() => remove(place === "main")}>{place === "main" ? "刪除並補位" : "刪除"}</Button>
       </div>
       {photo ? null : <VolumeSlider controller={controller} clip={clip} />}
+      {hasVoice(view, clip) ? <VoiceChoice controller={controller} clip={clip} /> : null}
       {place === "sound" ? <SoundOptions controller={controller} view={view} clip={clip} /> : null}
       {place === "overlay" && !photo ? <p className="text-xs text-slate-400">子母畫面加進來時是靜音的。調大之後，這裡的預覽還是聽不到它，輸出的影片才會有聲音。</p> : null}
       <Help summary={place === "main" ? "一格一格移、刪掉但留空隙" : "一格一格移"}>

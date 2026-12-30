@@ -2,7 +2,7 @@ import type { ColorValues } from "@cut/editor-core";
 import {
   asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyOf, DEFAULT_CROP, formatClock, isFrozen, isObject, NARRATION_ROLE, SOUND_EFFECT_ROLE, sourceOffsetAt, type AssetView, type Backdrop, type Behind, type CaptionView, type ChromaKey, type ClipShape,
   type ClipTiming, type ClipView, type FollowPath, type GraphicView, type JsonObject, type Karaoke, type MosaicStyle, type MosaicTrack, type ProjectView, type SideCrop, type SideLayout, type SlowZoom, type SteadyPath,
-  type TrackView, type TransformView,
+  type TrackView, type TransformView, type VoiceKind,
 } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
@@ -95,6 +95,8 @@ export interface AudioSegment extends Segment {
   role: SoundRole;
   /** 影片本身的聲音：旁白講話的這幾段要變小聲。 */
   ducks?: readonly DuckWindow[];
+  /** 變聲（只有人聲那一路）。 */
+  voice?: VoiceKind;
 }
 
 export interface RenderPlan {
@@ -311,7 +313,8 @@ function audibleSegments(view: ProjectView, track: TrackView): AudioSegment[] {
   return track.clips.flatMap((clip): AudioSegment[] => {
     const asset = view.assetById.get(clip.assetId);
     if (!asset || clip.duration <= EPSILON || clip.hidden || clip.volume <= 0 || isSilentTiming(clip.timing) || asset.isComposition || (asset.kind !== "video" && asset.kind !== "audio")) return [];
-    return [{ ...segmentOf(clip), volume: clip.volume, role: soundRole(asset) }];
+    const role = soundRole(asset);
+    return [{ ...segmentOf(clip), volume: clip.volume, role, ...(clip.voice && role === "voice" ? { voice: clip.voice } : {}) }];
   });
 }
 
@@ -324,10 +327,10 @@ export function trackSounds(view: ProjectView): AudioSegment[] {
   return view.tracks.filter((track) => track.kind === "audio").flatMap((track) => audibleSegments(view, track)).sort((a, b) => a.start - b.start);
 }
 
-/** 主畫面每一段影片本身的音量（片段 id → 倍數；0 是沒有聲音）。預覽用。 */
-export function mainVolumes(view: ProjectView): Map<string, number> {
+/** 主畫面每一段影片本身的聲音：音量（倍數；0 是沒有聲音）、變聲。片段 id → 設定，預覽用。 */
+export function mainSounds(view: ProjectView): Map<string, { volume: number; voice: VoiceKind | null }> {
   const main = mainVideoTrack(view);
-  return new Map(main?.clips.map((clip) => [clip.id, main.muted ? 0 : Math.max(0, clip.volume)]));
+  return new Map(main?.clips.map((clip) => [clip.id, { volume: main.muted ? 0 : Math.max(0, clip.volume), voice: clip.voice }]));
 }
 
 /** 旁白講話、影片本身的聲音要讓開的時間（聲音軌上有設定的片段）。旁白自己沒有聲音（靜音、音量 0）就不用讓。 */

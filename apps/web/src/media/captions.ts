@@ -1,4 +1,7 @@
-import { isObject, num, str, type CaptionLook, type CaptionStyleView, type CaptionView, type JsonObject, type Karaoke, type SharedCaptionStyle } from "@cut/project-adapter";
+import {
+  emphasisOf, isObject, num, str, type CaptionLook, type CaptionStyleView, type CaptionView, type Emphasis, type JsonObject, type Karaoke, type SharedCaptionStyle,
+} from "@cut/project-adapter";
+import { markedSpans, type TextSpan } from "./captionMarks";
 
 /**
  * 字幕排版：預覽畫面與輸出影片共用同一套計算，手機上看到的就是輸出的樣子。
@@ -22,24 +25,43 @@ export interface CaptionDrawStyle extends TextStyle {
   backgroundColor: string;
   shadow: number;
   letterSpacing: number;
+  /** 重點字的顏色、大小。 */
+  emphasis: Emphasis;
   translation: TextStyle;
 }
 
-/** 要排的一句：主字幕、第二行翻譯、這一句自己的樣式。 */
-export type CaptionItem = Pick<CaptionView, "text" | "translation" | "look">;
+/** 要排的一句：主字幕、第二行翻譯、這一句自己的樣式、重點字。 */
+export type CaptionItem = Pick<CaptionView, "text" | "translation" | "look" | "marks">;
 
-export interface CaptionLine {
+/** 一行裡樣子一樣的一段：沒有重點字的那一行只有一段。 */
+export interface CaptionRun {
+  /** 是這一行的第幾個字元開始。 */
+  at: number;
   text: string;
   font: string;
   fontSize: number;
   color: string;
-  /** 這一行的左邊，和中線的位置（textAlign = left、textBaseline = middle）。 */
+  outlineWidth: number;
+  /** 從行首往右多遠。 */
+  x: number;
+  /** 中線比這一行的高多少（負的是比較高）：大的字和旁邊的字底部對齊，不是中間對齊。 */
+  dy: number;
+  width: number;
+}
+
+export interface CaptionLine {
+  text: string;
+  /** 一般的字多大；重點字的在 runs。 */
+  fontSize: number;
+  runs: CaptionRun[];
+  /** 這一行的左邊，和一般的字的中線（textAlign = left、textBaseline = middle）。 */
   x: number;
   y: number;
+  /** 這一行佔的範圍：有重點字的那一行比較高，多出來的在上面。 */
+  top: number;
   width: number;
   height: number;
   outlineColor: string;
-  outlineWidth: number;
   shadow: number;
   letterSpacing: number;
   background: string | null;
@@ -56,6 +78,8 @@ export type Measure = (text: string, font: string) => number;
 
 const EPSILON = 1e-6;
 const LINE_HEIGHT = 1.25;
+/** 中線到底線的距離是字級的幾倍；字身的底部比底線低 0.12 倍（Noto Sans TC、蘋方都差不多）。 */
+const BASELINE = 0.38;
 /**
  * 選的字型沒有（或還沒下載到）的字，改用系統內建的中文字型：iPhone 是蘋方，其次 Android、舊 Mac、Windows 的內建字型。
  * 這裡刻意不放網頁字型（例如打包的 Noto Sans TC）：畫布遇到還沒下載的網頁字型會先用下一個字型畫，
@@ -98,6 +122,7 @@ export function captionDrawStyle(doc: JsonObject): CaptionDrawStyle | null {
     backgroundColor: str(style.backgroundColor) ?? "#00000000",
     shadow: Math.max(0, num(style.shadow) ?? 0),
     letterSpacing: num(style.letterSpacing) ?? 0,
+    emphasis: emphasisOf(doc),
     translation: {
       fontFamily: str(style.translationFontFamily) ?? fontFamily,
       fontSize: positive(num(style.translationFontSize)) ?? Math.round(fontSize * 0.66),
@@ -147,44 +172,108 @@ export function colorAlpha(value: string): number {
   return match ? Number(match[1]) : 0;
 }
 
+const UNITS = /[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF'’.,!?;:%&@#$\-_/()"]+\s*|\s+|./gu;
+
 /**
  * 換行：中日韓文字每個字之間都能斷；英文、數字整個字不拆，太長才逐字斷。使用者自己打的換行一定保留。
+ * widthOf 量字串的第 from～to 個位置多寬；keep 是盡量不要拆開的幾段（重點字）。回傳每一行是字串的哪一段。
  */
-export function wrapText(text: string, maxWidth: number, font: string, measure: Measure): string[] {
-  const lines: string[] = [];
-  for (const paragraph of text.split(/\r?\n/)) {
-    const units = paragraph.match(/[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF'’.,!?;:%&@#$\-_/()"]+\s*|\s+|./gu) ?? [];
-    let line = "";
+function wrapLines(text: string, maxWidth: number, widthOf: (from: number, to: number) => number, keep: readonly TextSpan[] = []): TextSpan[] {
+  const lines: TextSpan[] = [];
+  const trimmed = (from: number, to: number) => from + text.slice(from, to).trimEnd().length;
+  const tooWide = (from: number, to: number) => widthOf(from, trimmed(from, to)) > maxWidth;
+  let at = 0;
+  // 用括號把換行符號也切出來（奇數項），才知道每一段從哪裡開始。
+  text.split(/(\r?\n)/).forEach((paragraph, index) => {
+    const start = at;
+    at += paragraph.length;
+    if (index % 2) return;
+    const units: TextSpan[] = [];
+    for (const match of paragraph.matchAll(UNITS)) {
+      const unit = { from: start + match.index, to: start + match.index + match[0].length };
+      if (units.length && keep.some((span) => span.from < unit.from && unit.from < span.to)) units.at(-1)!.to = unit.to;
+      else units.push(unit);
+    }
+    let from = start;
+    let to = start;
     for (const unit of units) {
-      const candidate = line + unit;
-      if (line && measure(candidate.trimEnd(), font) > maxWidth) {
-        lines.push(line.trimEnd());
-        line = unit.trimStart();
-      } else {
-        line = candidate;
+      if (to > from && tooWide(from, unit.to)) {
+        lines.push({ from, to: trimmed(from, to) });
+        from = unit.from + /^\s*/.exec(text.slice(unit.from, unit.to))![0].length;
       }
+      to = unit.to;
       // 單一個英文字就比整行寬：逐字拆開，不讓字幕超出畫面。用 [...] 拆，emoji 這類兩個 UTF-16 單位的字才不會被切壞。
-      let chars = [...line];
-      while (chars.length > 1 && measure(line.trimEnd(), font) > maxWidth) {
+      let chars = [...text.slice(from, to)];
+      while (chars.length > 1 && tooWide(from, to)) {
         let cut = chars.length - 1;
-        while (cut > 1 && measure(chars.slice(0, cut).join(""), font) > maxWidth) cut -= 1;
-        lines.push(chars.slice(0, cut).join(""));
+        const cutTo = () => from + chars.slice(0, cut).join("").length;
+        while (cut > 1 && widthOf(from, cutTo()) > maxWidth) cut -= 1;
+        lines.push({ from, to: cutTo() });
+        from = cutTo();
         chars = chars.slice(cut);
-        line = chars.join("");
       }
     }
-    lines.push(line.trimEnd());
-  }
+    lines.push({ from, to: trimmed(from, to) });
+  });
   // 空白段落（例如連按兩次換行）不畫，但保留中間的段落結構。
-  while (lines.length && !lines.at(-1)) lines.pop();
-  while (lines.length && !lines[0]) lines.shift();
+  while (lines.length && lines.at(-1)!.to === lines.at(-1)!.from) lines.pop();
+  while (lines.length && lines[0]!.to === lines[0]!.from) lines.shift();
   return lines;
+}
+
+/** 整段都是同一種字的換行。 */
+export function wrapText(text: string, maxWidth: number, font: string, measure: Measure): string[] {
+  return wrapLines(text, maxWidth, (from, to) => measure(text.slice(from, to), font)).map(({ from, to }) => text.slice(from, to));
 }
 
 /** 空白不算，這段字有幾個字元（和 captionWords 的算法一致）。 */
 const solidCount = (text: string) => [...text].filter((char) => /\S/.test(char)).length;
 
-type PendingLine = Omit<CaptionLine, "x" | "y">;
+type PendingLine = Omit<CaptionLine, "x" | "y" | "top">;
+
+const channels = (color: string) => /(\d+), (\d+), (\d+)/.exec(cssColor(color))!.slice(1).map(Number);
+/** 兩個顏色差這麼少（0～441），放在一起看不出來。 */
+const SAME_COLOR = 60;
+const looksLike = (a: string, b: string) => {
+  const other = channels(b);
+  return Math.hypot(...channels(a).map((value, index) => value - other[index]!)) < SAME_COLOR;
+};
+/** 亮度差幾倍（WCAG 的算法，1～21）；大字要 3 倍才看得清楚。 */
+function contrast(a: string, b: string): number {
+  const [low, high] = [a, b].map((color) => {
+    const [r, g, blue] = channels(color).map((value) => (value / 255 <= 0.03928 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * blue!;
+  }).sort((one, two) => one - two);
+  return (high! + 0.05) / (low! + 0.05);
+}
+const CLEAR_CONTRAST = 3;
+/** 黃、白、紅、黑：不管什麼底色，至少有一個看得清楚。 */
+const KEY_COLORS = ["#FFE14D", "#FFFFFF", "#DC2626", "#111827"] as const;
+
+/** 重點字實際用的顏色：自己選的就照用，除非和底色一樣、整個字會不見；沒選過的挑一個和旁邊的字、底色都分得開的。 */
+export function keyColorOf({ color, backgroundColor, emphasis }: Pick<CaptionDrawStyle, "color" | "backgroundColor" | "emphasis">): string {
+  const panel = colorAlpha(backgroundColor) >= 0.5 ? backgroundColor : null;
+  if (emphasis.color && !(panel && looksLike(emphasis.color, panel))) return emphasis.color;
+  return KEY_COLORS.find((choice) => !looksLike(choice, color) && (!panel || contrast(choice, panel) >= CLEAR_CONTRAST)) ?? KEY_COLORS[0];
+}
+
+type RunLook = Pick<CaptionRun, "font" | "fontSize" | "color" | "outlineWidth">;
+
+/** 字串的第 from～to 個位置，照重點字切成一段一段。 */
+function splitRuns(from: number, to: number, marks: readonly TextSpan[]): Array<TextSpan & { marked: boolean }> {
+  const runs: Array<TextSpan & { marked: boolean }> = [];
+  let at = from;
+  const add = (end: number, marked: boolean) => {
+    if (end > at) runs.push({ from: at, to: end, marked });
+    at = Math.max(at, end);
+  };
+  for (const mark of marks) {
+    add(Math.min(to, mark.from), false);
+    if (mark.from < to) add(Math.min(to, mark.to), true);
+  }
+  add(to, false);
+  return runs;
+}
 
 /** 位置一樣的字幕疊在一起往上（或往下）排；自己指定了別的位置的那一句，各排各的。 */
 export function layoutCaptions(
@@ -204,22 +293,38 @@ export function layoutCaptions(
     blocks.set(key, block);
     const maxWidth = Math.max(10, canvas.width - sideMargin(canvas.width, own.marginV * scale) * 2);
     const add = (text: string, textStyle: TextStyle, main: boolean) => {
-      const fontSize = textStyle.fontSize * scale;
-      const font = fontString(textStyle, fontSize);
       const letterSpacing = own.letterSpacing * scale;
+      const looks = [1, own.emphasis.scale].map((times, marked) => {
+        const fontSize = textStyle.fontSize * scale * times;
+        return {
+          font: fontString(textStyle, fontSize), fontSize, outlineWidth: own.outlineWidth * scale * times,
+          color: cssColor(marked ? keyColorOf(own) : textStyle.color),
+        };
+      }) as [RunLook, RunLook];
+      const [plain, marked] = looks;
+      const marks = main ? markedSpans(text, item.marks) : [];
+      const widthOf = (from: number, to: number) => splitRuns(from, to, marks).reduce((sum, run) => sum + measure(text.slice(run.from, run.to), looks[run.marked ? 1 : 0].font), 0);
       let position = 0;
-      for (const line of wrapText(text, maxWidth, font, measure)) {
+      for (const { from: first, to: last } of wrapLines(text, maxWidth, widthOf, marks)) {
+        const line = text.slice(first, last);
         const from = position;
         position += solidCount(line);
+        let width = 0;
+        const runs = splitRuns(first, last, marks).map((run): CaptionRun => {
+          const words = text.slice(run.from, run.to);
+          const look = looks[run.marked ? 1 : 0];
+          const x = width;
+          const ownWidth = measure(words, look.font) + [...words].length * letterSpacing;
+          width += ownWidth;
+          return { ...look, at: run.from - first, text: words, x, dy: (plain.fontSize - look.fontSize) * BASELINE, width: ownWidth };
+        });
         block.lines.push({
           text: line,
-          font,
-          fontSize,
-          color: cssColor(textStyle.color),
-          width: measure(line, font) + [...line].length * letterSpacing,
-          height: fontSize * LINE_HEIGHT,
+          fontSize: plain.fontSize,
+          runs,
+          width,
+          height: plain.fontSize * LINE_HEIGHT + (runs.some((run) => run.fontSize > plain.fontSize) ? marked.fontSize - plain.fontSize : 0),
           outlineColor: cssColor(own.outlineColor, "#000000"),
-          outlineWidth: own.outlineWidth * scale,
           shadow: own.shadow * scale,
           letterSpacing,
           background: colorAlpha(own.backgroundColor) > 0 ? cssColor(own.backgroundColor) : null,
@@ -240,8 +345,9 @@ export function layoutCaptions(
     let top = alignment >= 7 ? marginV * scale : alignment >= 4 ? (canvas.height - total) / 2 : canvas.height - marginV * scale - total;
     for (const line of pending) {
       const x = column === 0 ? side : column === 1 ? (canvas.width - line.width) / 2 : canvas.width - side - line.width;
-      lines.push({ ...line, x, y: top + line.height / 2 });
       top += line.height;
+      // 從底下量：有沒有重點字，一般的字都在同一個高度，換句時才不會上下跳。
+      lines.push({ ...line, x, top: top - line.height, y: top - (line.fontSize * LINE_HEIGHT) / 2 });
     }
   }
   return lines.length ? { lines } : null;
@@ -286,8 +392,8 @@ export function drawCaptionLayout(ctx: Context2D, layout: CaptionLayout, spoken:
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
   ctx.miterLimit = 2;
-  const use = (line: CaptionLine) => {
-    ctx.font = line.font;
+  const use = (line: CaptionLine, run: CaptionRun) => {
+    ctx.font = run.font;
     // 字距：Safari 17.4 以前沒有 letterSpacing，就照原本字距畫，不影響內容。
     if ("letterSpacing" in ctx) (ctx as { letterSpacing: string }).letterSpacing = `${line.letterSpacing}px`;
   };
@@ -296,41 +402,47 @@ export function drawCaptionLayout(ctx: Context2D, layout: CaptionLayout, spoken:
     ctx.shadowOffsetX = on ? line.shadow : 0;
     ctx.shadowOffsetY = on ? line.shadow : 0;
   };
-  const lines = layout.lines.map((line) => ({ line, text: line.text, mark: spoken && line.source ? markOf(ctx, use, line, spoken) : null }))
+  const lines = layout.lines.map((line) => ({ line, runs: line.runs, mark: spoken && line.source ? markOf(ctx, use, line, spoken) : null }))
     // 唸到才出現：還沒唸到的那幾行整行不畫。
     .filter(({ mark }) => spoken?.mode !== "reveal" || !mark || mark.head > 0)
-    .map((item) => (spoken?.mode === "reveal" && item.mark ? { ...item, text: item.text.slice(0, item.mark.head) } : item));
+    .map((item) => (spoken?.mode === "reveal" && item.mark ? { ...item, runs: runsUpTo(item.runs, item.mark.head) } : item));
 
   for (const { line } of lines) {
     if (!line.background) continue;
     ctx.fillStyle = line.background;
-    ctx.fillRect(line.x - line.padding, line.y - line.height / 2, line.width + line.padding * 2, line.height);
+    ctx.fillRect(line.x - line.padding, line.top, line.width + line.padding * 2, line.height);
   }
   if (spoken?.mode === "box") {
     for (const { line, mark } of lines) {
       if (!mark || mark.right <= mark.left) continue;
-      ctx.fillStyle = accentOn(line, spoken);
-      const pad = line.fontSize * 0.08;
+      const run = runAt(line, mark.head - 1);
+      ctx.fillStyle = accentOn(run, spoken);
+      const pad = run.fontSize * 0.08;
+      const height = run.fontSize * LINE_HEIGHT;
       ctx.beginPath();
-      ctx.roundRect(line.x + mark.left - pad, line.y - line.height / 2, mark.right - mark.left + pad * 2, line.height, line.fontSize * 0.18);
+      ctx.roundRect(line.x + mark.left - pad, line.y + run.dy - height / 2, mark.right - mark.left + pad * 2, height, run.fontSize * 0.18);
       ctx.fill();
     }
   }
   // 先畫完所有行的描邊再填字：一行一行畫的話，下一行的描邊會蓋到上一行的字。
-  for (const { line, text } of lines) {
-    if (line.outlineWidth <= 0) continue;
-    use(line);
-    shadow(line, true);
-    // 描邊畫在字的外圍：線寬是外框寬度的兩倍（一半會被後面填的字蓋住）。
-    ctx.strokeStyle = line.outlineColor;
-    ctx.lineWidth = line.outlineWidth * 2;
-    ctx.strokeText(text, line.x, line.y);
+  for (const { line, runs } of lines) {
+    for (const run of runs) {
+      if (run.outlineWidth <= 0) continue;
+      use(line, run);
+      shadow(line, true);
+      // 描邊畫在字的外圍：線寬是外框寬度的兩倍（一半會被後面填的字蓋住）。
+      ctx.strokeStyle = line.outlineColor;
+      ctx.lineWidth = run.outlineWidth * 2;
+      ctx.strokeText(run.text, line.x + run.x, line.y + run.dy);
+    }
   }
-  for (const { line, text } of lines) {
-    use(line);
-    shadow(line, line.outlineWidth <= 0);
-    ctx.fillStyle = line.color;
-    ctx.fillText(text, line.x, line.y);
+  for (const { line, runs } of lines) {
+    for (const run of runs) {
+      use(line, run);
+      shadow(line, run.outlineWidth <= 0);
+      ctx.fillStyle = run.color;
+      ctx.fillText(run.text, line.x + run.x, line.y + run.dy);
+    }
   }
   ctx.shadowColor = "transparent";
   if (spoken?.mode === "word" || spoken?.mode === "fill") {
@@ -342,20 +454,32 @@ export function drawCaptionLayout(ctx: Context2D, layout: CaptionLayout, spoken:
       // 用範圍框住再整行重畫一次：字的位置和底下那層完全重疊，不會因為拆開畫而差一點點。
       ctx.save();
       ctx.beginPath();
-      ctx.rect(line.x + left, line.y - line.height, right - left, line.height * 2);
+      ctx.rect(line.x + left, line.top - line.fontSize, right - left, line.height + line.fontSize * 2);
       ctx.clip();
-      use(line);
-      ctx.fillStyle = accentOn(line, spoken);
-      ctx.fillText(line.text, line.x, line.y);
+      for (const run of line.runs) {
+        use(line, run);
+        ctx.fillStyle = accentOn(run, spoken);
+        ctx.fillText(run.text, line.x + run.x, line.y + run.dy);
+      }
       ctx.restore();
     }
   }
   ctx.restore();
 }
 
-/** 這一句的字本來就是那個顏色（例如重點那句用黃字，唸到的字也是黃色）：改用白色、底色用黑色，才看得出唸到哪裡。 */
-function accentOn(line: CaptionLine, { mode, color }: Karaoke): string {
-  if (cssColor(color) !== line.color) return color;
+/** 這一行的第 index 個字元在哪一段。 */
+function runAt(line: CaptionLine, index: number): CaptionRun {
+  return line.runs.findLast((run) => run.at <= index) ?? line.runs[0]!;
+}
+
+/** 只留這一行的前 head 個字元。 */
+function runsUpTo(runs: readonly CaptionRun[], head: number): CaptionRun[] {
+  return runs.filter((run) => run.at < head).map((run) => ({ ...run, text: run.text.slice(0, head - run.at) }));
+}
+
+/** 這幾個字本來就是那個顏色（例如重點字是黃色，唸到的字也是黃色）：改用白色、底色用黑色，才看得出唸到哪裡。 */
+function accentOn(run: CaptionRun, { mode, color }: Karaoke): string {
+  if (cssColor(color) !== run.color) return color;
   return mode === "box" ? "#000000" : "#FFFFFF";
 }
 
@@ -370,13 +494,17 @@ interface LineMark {
   head: number;
 }
 
-function markOf(ctx: Context2D, use: (line: CaptionLine) => void, line: CaptionLine, spoken: SpokenCaptions): LineMark {
+function markOf(ctx: Context2D, use: (line: CaptionLine, run: CaptionRun) => void, line: CaptionLine, spoken: SpokenCaptions): LineMark {
   const { item, from, to } = line.source!;
   const spot = spoken.spots[item];
   if (!spot || spot.to <= from) return { left: 0, right: 0, reached: 0, head: 0 };
   if (spot.from >= to) return { left: 0, right: 0, reached: line.width + line.fontSize, head: line.text.length };
-  use(line);
-  const widthTo = (index: number) => (index <= 0 ? 0 : ctx.measureText(line.text.slice(0, index)).width);
+  const widthTo = (index: number) => {
+    if (index <= 0) return 0;
+    const run = runAt(line, index - 1);
+    use(line, run);
+    return run.x + ctx.measureText(run.text.slice(0, index - run.at)).width;
+  };
   const start = boundaryOf(line.text, Math.max(0, spot.from - from)).next;
   const end = boundaryOf(line.text, Math.min(to, spot.to) - from).end;
   const left = widthTo(start);

@@ -85,7 +85,7 @@ export async function chooseBackdrop(page: Page, label: "模糊的同一個畫�
 }
 
 /** 「聲音」那組裡的一個工具：展開來（已經展開的不收起來）。 */
-export async function openSoundTool(page: Page, testId: "add-music" | "beat-cut" | "add-sound" | "record-voice"): Promise<Locator> {
+export async function openSoundTool(page: Page, testId: "add-music" | "beat-cut" | "add-sound" | "record-voice" | "change-voices"): Promise<Locator> {
   await openProjectTool(page, "聲音");
   const tool = page.getByTestId(testId);
   if (!(await tool.evaluate((element: HTMLDetailsElement) => element.open))) await tool.locator("summary").first().click();

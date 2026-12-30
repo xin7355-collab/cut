@@ -4,7 +4,7 @@ import {
   type CaptionLook, type JsonObject,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { applyEdit, EditError, type AssetInput, type ClipInput, type CreativePatch, type EditCommand } from "./index";
+import { applyEdit, EditError, type AssetInput, type CaptionOwnPatch, type ClipInput, type CreativePatch, type EditCommand } from "./index";
 
 function load(name: string): JsonObject {
   const parsed = parseEditkinText(fixtureText(`${name}.editkin.json`));
@@ -786,9 +786,26 @@ describe("字幕", () => {
     expect(errorCode(() => edit(doc, { type: "set_caption_own", captionId: "caption-2", patch: { color: "#FF0000" } as never }))).toBe("BAD_DATA");
   });
 
-  it("單句樣式跟著那一句走：改字、剪空白、變速、插入空位、複製片段都留著", () => {
+  it("重點字和單句樣式分開改：改一個不會弄丟另一個；都拿掉和原本一模一樣", () => {
+    const doc = load("penghu-trip");
+    const own = (patch: CaptionOwnPatch): EditCommand => ({ type: "set_caption_own", captionId: "caption-2", patch });
+    const ownOf = (value: JsonObject) => asObjects(value.captions)[1]!.cut;
+    const marked = edit(doc, own({ marks: ["海邊"] }));
+    expect(ownOf(marked)).toEqual({ marks: ["海邊"] });
+    const both = edit(marked, own({ style: { scale: 1.5 } }));
+    expect(ownOf(both)).toEqual({ marks: ["海邊"], style: { scale: 1.5 } });
+    expect(ownOf(edit(both, own({ marks: ["夕陽", "海邊"] })))).toEqual({ marks: ["夕陽", "海邊"], style: { scale: 1.5 } });
+    expect(ownOf(edit(both, own({ style: null })))).toEqual({ marks: ["海邊"] });
+    for (const nothing of [null, []]) expect(ownOf(edit(both, own({ marks: nothing })))).toEqual({ style: { scale: 1.5 } });
+    expect(edit(both, own({ marks: null, style: null }))).toEqual(doc);
+    expect(errorCode(() => edit(doc, own({ marks: ["長".repeat(61)] })))).toBe("OUT_OF_RANGE");
+    // 沒說要改哪一個：兩個都不動。
+    expect(edit(both, own({}))).toEqual(both);
+  });
+
+  it("單句樣式、重點字跟著那一句走：改字、剪空白、變速、插入空位、複製片段都留著", () => {
     const phone = createPhoneProject([{ name: "a.MOV", duration: 8, width: 1080, height: 1920 }], { name: "測試", newId: () => "a" }).doc;
-    const doc: JsonObject = { ...phone, captions: [{ id: "c1", text: "重點", start: 5, duration: 1, cut: { style: { alignment: 5 } } }] };
+    const doc: JsonObject = { ...phone, captions: [{ id: "c1", text: "重點", start: 5, duration: 1, cut: { style: { alignment: 5 }, marks: ["重點"] } }] };
     const commands: EditCommand[] = [
       { type: "update_caption", captionId: "c1", patch: { text: "改過", start: 1 } },
       { type: "smart_cut_clip", clipId: "clip-a", keepRanges: [{ start: 2, end: 8 }], segmentIds: ["clip-a"] },
@@ -799,7 +816,7 @@ describe("字幕", () => {
     for (const command of commands) {
       const captions = asObjects(edit(doc, command).captions);
       expect(captions.length, command.type).toBeGreaterThan(0);
-      for (const caption of captions) expect(caption.cut, command.type).toEqual({ style: { alignment: 5 } });
+      for (const caption of captions) expect(caption.cut, command.type).toEqual({ style: { alignment: 5 }, marks: ["重點"] });
     }
   });
 
@@ -809,6 +826,15 @@ describe("字幕", () => {
     expect(both.cut).toEqual({ backdrop: "blur", karaoke: { mode: "word", color: "#FFE14D" } });
     expect(edit(both, { type: "set_project_own", patch: { karaoke: null } }).cut).toEqual({ backdrop: "blur" });
     expect(errorCode(() => edit(doc, { type: "set_project_own", patch: { karaoke: { mode: "word", color: "yellow" } as never } }))).toBe("OUT_OF_RANGE");
+  });
+
+  it("重點字的顏色、大小存在專案上，和逐字變色互不影響；拿掉就回到預設", () => {
+    const doc = load("penghu-trip");
+    const word = edit(doc, { type: "set_project_own", patch: { karaoke: { mode: "word", color: "#FFE14D" } } });
+    const both = edit(word, { type: "set_project_own", patch: { emphasis: { color: null, scale: 1.6 } } });
+    expect(both.cut).toEqual({ karaoke: { mode: "word", color: "#FFE14D" }, emphasis: { color: null, scale: 1.6 } });
+    expect(edit(both, { type: "set_project_own", patch: { emphasis: null } })).toEqual(word);
+    for (const emphasis of [{ color: "red", scale: 1.5 }, { color: null, scale: 3 }]) expect(errorCode(() => edit(doc, { type: "set_project_own", patch: { emphasis: emphasis as never } }))).toBe("OUT_OF_RANGE");
   });
 });
 

@@ -56,16 +56,34 @@ const LOOK_RULES: Readonly<Record<keyof CaptionLook, (value: unknown) => boolean
   scale: (value) => isFiniteNumber(value) && value >= LOOK_SCALE.min && value <= LOOK_SCALE.max,
 };
 
-/** 這一句的樣式哪裡不合法（null = 沒有設定，或合法）。 */
-export function captionOwnProblem(caption: JsonObject): string | null {
-  const { style } = ownOf(caption);
+function styleProblem(style: unknown): string | null {
   if (style === undefined) return null;
   if (!isObject(style)) return "單句樣式的格式不對";
   const bad = Object.keys(style).find((key) => !Object.hasOwn(LOOK_RULES, key) || !LOOK_RULES[key as keyof CaptionLook](style[key]));
   return bad ? `單句樣式「${bad}」的值不合法` : null;
 }
 
+/** 一句最多幾個重點字、一個最多幾個字；一句話用不到這麼多，超過的是壞掉的檔案。 */
+export const CAPTION_MARKS = { count: 20, length: 60 } as const;
+
+function areMarks(marks: unknown): marks is string[] {
+  return Array.isArray(marks) && marks.length <= CAPTION_MARKS.count
+    && marks.every((mark) => typeof mark === "string" && mark.trim() !== "" && [...mark].length <= CAPTION_MARKS.length);
+}
+
+/** 這一句自己的設定（樣式、重點字）哪裡不合法（null = 沒有設定，或合法）。 */
+export function captionOwnProblem(caption: JsonObject): string | null {
+  const { style, marks } = ownOf(caption);
+  return styleProblem(style) ?? (marks === undefined || areMarks(marks) ? null : `一句最多 ${CAPTION_MARKS.count} 個重點字，一個最多 ${CAPTION_MARKS.length} 個字`);
+}
+
 export function captionLookOf(caption: JsonObject): CaptionLook | null {
   const { style } = ownOf(caption);
-  return isObject(style) && Object.keys(style).length > 0 && !captionOwnProblem(caption) ? (style as CaptionLook) : null;
+  return isObject(style) && Object.keys(style).length > 0 && !styleProblem(style) ? (style as CaptionLook) : null;
+}
+
+/** 這一句要放大、變色的重點字。存的是字，不是第幾個字：之後改了錯字，其他的重點字還是對得上。 */
+export function captionMarksOf(caption: JsonObject): readonly string[] {
+  const { marks } = ownOf(caption);
+  return areMarks(marks) ? marks : [];
 }

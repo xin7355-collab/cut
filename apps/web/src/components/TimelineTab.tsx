@@ -34,6 +34,7 @@ import { MyStyles } from "./MyStyles";
 import { OverlayTools } from "./OverlayTools";
 import { PreviewPlayer, type PreviewControls } from "./PreviewPlayer";
 import { recordingBar, RecordingCountdown, RecordVoice, useNarration } from "./RecordVoice";
+import { ChangeVoices } from "./SoundTools";
 import { PairPhotos } from "./SidePicker";
 import { SilenceCut } from "./SilenceCut";
 import { SlowZoomAll } from "./SlowZoom";
@@ -297,6 +298,7 @@ export function TimelineTab(props: TimelineProps) {
             <BeatCut controller={controller} view={view} active={group === "sound" && !selected} onPreview={previewBeat} onBeats={setBeats} />
             <AddSound controller={controller} view={view} playhead={aligned} />
             <RecordVoice narration={narration} view={view} playhead={aligned} />
+            <ChangeVoices controller={controller} view={view} />
           </div>
         ) : null}
         {hasClips ? <div hidden={group !== "overlay"}><OverlayTools controller={controller} view={view} playhead={aligned} linked={linkedAny} onAdded={added} /></div> : null}

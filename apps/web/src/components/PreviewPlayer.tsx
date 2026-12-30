@@ -9,7 +9,7 @@ import { duckGain } from "../media/mastering";
 import { blockedNote, guardPlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
 import { clipBox, hits, placeOf, titleBox, type PlacedBox } from "../media/overlayPlace";
 import {
-  besideOf, duckWindows, isAnimated, isStepped, mainVolumes, needsPerson, overlaySegments, segmentIndexAt, sourceSizeOf, sourceTimeAt, titlesOf, trackSounds, visualSegments, type Segment, type VisualSegment,
+  besideOf, duckWindows, isAnimated, isStepped, mainSounds, needsPerson, overlaySegments, segmentIndexAt, sourceSizeOf, sourceTimeAt, titlesOf, trackSounds, visualSegments, type Segment, type VisualSegment,
 } from "../media/plan";
 import { PLAYER_COUNT, PreviewSounds, setPlaybackSpeed } from "../media/previewSounds";
 import { PreviewCaptions, PreviewOverlays, PreviewTitles } from "../media/previewOverlays";
@@ -103,7 +103,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const serverVersion = useMediaServerVersion();
   const segments = useMemo(() => visualSegments(view), [view]);
   const sounds = useMemo(() => trackSounds(view), [view]);
-  const volumes = useMemo(() => mainVolumes(view), [view]);
+  /** 主畫面每一段影片本身的聲音怎麼放。 */
+  const videoSounds = useMemo(() => mainSounds(view), [view]);
   const ducks = useMemo(() => duckWindows(view), [view]);
   const overlays = useMemo(() => overlaySegments(view), [view]);
   const titles = useMemo(() => titlesOf(view), [view]);
@@ -156,8 +157,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   });
   /** 停住時看哪一格：播放頭在最尾端（剛播完、跳到結尾）時那裡已經沒有畫面，看最後一格，不要一片黑。 */
   const shown = Math.min(playhead, Math.max(0, view.duration - 1 / view.fps));
-  const latest = useRef({ segments, overlays, titles, looks, sounds, volumes, ducks, media, view, setPlayhead, box, shown });
-  latest.current = { segments, overlays, titles, looks, sounds, volumes, ducks, media, view, setPlayhead, box, shown };
+  const latest = useRef({ segments, overlays, titles, looks, sounds, videoSounds, ducks, media, view, setPlayhead, box, shown });
+  latest.current = { segments, overlays, titles, looks, sounds, videoSounds, ducks, media, view, setPlayhead, box, shown };
 
   const anyLinked = segments.some((segment) => media.has(segment.assetId));
   const current = segmentIndexAt(segments, shown);
@@ -416,11 +417,12 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     setPlaying(false);
   }, []);
 
-  /** 影片這一刻的速度與大小聲。 */
+  /** 影片這一刻的速度、大小聲、變聲。 */
   const playSound = useCallback((element: HTMLVideoElement, segment: Segment, time: number) => {
-    const volume = (latest.current.volumes.get(segment.clipId) ?? 1) * duckGain(latest.current.ducks, time);
+    const { volume: level = 1, voice = null } = latest.current.videoSounds.get(segment.clipId) ?? {};
+    const volume = level * duckGain(latest.current.ducks, time);
     setPlaybackSpeed(element, segment, time, state.current.silent || volume === 0);
-    soundPlayer.current?.setVideoVolume(volume);
+    soundPlayer.current?.setVideoSound(volume, voice);
   }, []);
 
   const report = useCallback((time: number, force = false) => {
@@ -525,12 +527,15 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     state.current.frame = requestAnimationFrame(tick);
   }, [enter, load, paint, playSound, report, stop]);
 
-  /** 聲音軌、調過大小聲的影片要另外準備才出得了聲：只有真的用得到才開。 */
+  /** 聲音軌、調過大小聲或變了聲的影片要另外準備才出得了聲：只有真的用得到才開。 */
   const unlockSound = () => {
-    const adjusted = ducks.length > 0 || [...volumes.values()].some((volume) => volume !== 0 && volume !== 1);
+    const adjusted = ducks.length > 0 || [...videoSounds.values()].some(({ volume, voice }) => voice !== null || (volume !== 0 && volume !== 1));
     if (!video.current || !soundHost.current || !(adjusted || sounds.some((segment) => media.has(segment.assetId)))) return;
-    soundPlayer.current ??= new PreviewSounds([...soundHost.current.querySelectorAll("audio")], video.current);
-    soundPlayer.current.unlock(adjusted);
+    soundPlayer.current ??= new PreviewSounds([...soundHost.current.querySelectorAll("audio")], video.current, () => {
+      toast("變聲的程式沒有下載成功（多半是網路斷了），預覽先放原本的聲音。輸出的影片還是會變聲。", "info");
+    });
+    const voiced = [...videoSounds.values(), ...sounds].some(({ voice }) => Boolean(voice));
+    soundPlayer.current.unlock({ adjusted, voiced });
   };
 
   const begin = (start: number): boolean => {

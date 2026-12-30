@@ -245,6 +245,46 @@ describe("字", () => {
     expect(heard("幫我加上字幕").hints[0]).toContain("自動字幕");
   });
 
+  it("重點字：用不同的說法都知道要放大、變色；顏色、大小一起說是同一件事", () => {
+    const key = (more: Partial<Extract<Order, { do: "key_words" }>> = {}): Order[] => [{ do: "key_words", on: true, ...more }];
+    for (const text of ["重點字放大", "重點字放大變色", "把字幕的重點標出來", "關鍵字變色", "重要的字放大", "自動挑重點字", "幫我挑重點字", "強調重點", "加重點字", "字幕要有重點", "每個重點都放大", "講到重點的時候字放大", "重點用不同顏色"]) expectOrders(text, key());
+    for (const text of ["重點字變紅色", "重點字用紅色", "重點用紅色標出來", "重點字放大，變紅色", "重點字變藍色，不對，紅色", "重點字不要黃色的，用紅色"]) expectOrders(text, key({ color: "red" }));
+    for (const text of ["重點字大一點", "重點字不夠明顯", "重點字太小"]) expectOrders(text, key({ size: "bigger" }));
+    expectOrders("重點字太大了", key({ size: "smaller" }));
+    for (const text of ["重點字變紅色，大一點", "重點字大一點，變紅色"]) expectOrders(text, key({ color: "red", size: "bigger" }));
+    expectOrders("重點字放大，剪成 30 秒", [...key(), { do: "shorten", seconds: 30 }]);
+    expectOrders("剪成三十秒字幕放大一點重點字變紅色", [{ do: "shorten", seconds: 30 }, { do: "caption_size", change: "bigger" }, ...key({ color: "red" })]);
+    expectOrders("重點字放大，往上移", [...key(), { do: "caption_place", place: "higher" }]);
+    // 前一句沒說「重點字」三個字，接著說的顏色還是它的，不是整句字幕的。
+    expectOrders("把字幕的重點標出來，用紅色", key({ color: "red" }));
+    expect(heard("價錢放大，變紅色").orders).toEqual(key({ color: "red" }));
+    expectOrders("像網紅那樣重點字變大", [{ do: "style", style: "viral" }, ...key()]);
+    // 只放大價錢做不到：照做，並說別的也會。
+    for (const text of ["價錢的字放大", "字幕裡的數字放大", "強調價錢"]) expect(heard(text), text).toEqual({ orders: key(), hints: [expect.stringContaining("地名") as string], unknown: [] });
+  });
+
+  it("重點字不要了：只拿掉重點字，不會把整支字幕刪掉、也不會重新剪片", () => {
+    const off: Order[] = [{ do: "key_words", on: false }];
+    for (const text of ["重點字拿掉", "不要重點字", "重點字不要", "重點字不要放大", "取消重點字", "重點字關掉", "字幕的重點不要標了", "字幕不要重點字", "字幕留著，重點字不要", "重點字變紅色，算了，不要重點字"]) expectOrders(text, off);
+    expectOrders("重點字跟字幕都拿掉", [...off, { do: "remove_captions" }]);
+    expectOrders("字幕放大，算了，不要字幕", [{ do: "caption_size", change: "bigger" }, { do: "remove_captions" }]);
+  });
+
+  it("自己指定哪幾個字、別的樣子：說去哪裡弄；說的是畫面、內容的重點，不是字", () => {
+    const hint = (text: string, said: string) => expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining(said) as string], unknown: [] });
+    for (const text of ["把「免費」放大", "把免費兩個字放大", "第二句的重點字放大", "第二段的重點字拿掉"]) hint(text, "「逐句」");
+    for (const text of ["重點字加底線", "重點字用粗體", "重點字閃一下", "重點字怎麼改"]) hint(text, "「樣式」");
+    for (const text of ["重點字不要黃色", "黃色的重點字看不清楚"]) hint(text, "什麼顏色");
+    hint("標題的重點字放大", "點畫面上的標題");
+    hint("把重點畫面放大", "點那一段");
+    for (const text of ["只留重點", "挑重點", "剪重點就好", "幫我剪出重點"]) expectOrders(text, [{ do: "shorten", seconds: 90 }]);
+    expectOrders("抓重點剪成 30 秒", [{ do: "shorten", seconds: 30 }]);
+    expectOrders("重點的地方慢動作", [{ do: "speed", rate: 0.5 }]);
+    expectOrders("重點是小朋友要在中間", [{ do: "follow" }]);
+    expectOrders("重點是字幕要放大", [{ do: "caption_size", change: "bigger" }]);
+    for (const text of ["重點放在海邊", "這支影片沒有重點"]) expect(heard(text), text).toEqual({ orders: [], hints: [], unknown: [text] });
+  });
+
   it("標題和片尾：「」裡的字、後面接著的字都可以，標點不會切斷", () => {
     expectOrders("開頭加標題「澎湖，三天兩夜！」", [{ do: "title", text: "澎湖，三天兩夜！" }]);
     expectOrders("前面加上標題 Penghu Trip", [{ do: "title", text: "Penghu Trip" }]);
@@ -705,6 +745,40 @@ describe("背景音樂", () => {
   });
 });
 
+describe("變聲", () => {
+  const voice = (kind: "none" | "deep" | "cute" | "phone" | "robot", clip?: number): Order[] => [{ do: "voice", voice: kind, ...(clip ? { clip } : {}) }];
+
+  it("四種，各種說法；說了第幾段就只變那一段", () => {
+    for (const text of ["聲音變低沉", "聲音低沉一點", "聲音弄得低沉一點", "旁白變低沉", "人聲變低沉", "聲音粗一點", "音調低一點"]) expectOrders(text, voice("deep"));
+    for (const text of ["我的聲音變可愛一點", "卡通的聲音", "要娃娃音", "聲音尖一點", "聲音變成花栗鼠", "音調高一點"]) expectOrders(text, voice("cute"));
+    for (const text of ["聲音要像講電話那樣", "變成電話的聲音", "聲音像從電話裡傳出來的"]) expectOrders(text, voice("phone"));
+    for (const text of ["幫我把聲音變成機器人", "旁白用機器人的聲音", "配音變機器人", "像機器人講話", "講話像機器人一樣", "電子音"]) expectOrders(text, voice("robot"));
+    expectOrders("第二段的聲音變機器人", voice("robot", 2));
+    expectOrders("第 3 段聲音變低沉，其他不要動", voice("deep", 3));
+    expectOrders("第 3 段聲音變低沉，快一點", [...voice("deep", 3), { do: "speed", rate: 1.25, clip: 3 }]);
+    expectOrders("剪成三十秒聲音變低沉然後字幕放大", [{ do: "shorten", seconds: 30 }, ...voice("deep"), { do: "caption_size", change: "bigger" }]);
+  });
+
+  it("不要變了：變回原本的，不能聽成把聲音關掉", () => {
+    for (const text of ["不要變聲", "變聲拿掉", "變聲關掉", "聲音變回來", "聲音變回原本的", "恢復原本的聲音", "不要機器人的聲音了"]) expectOrders(text, voice("none"));
+  });
+
+  it("沒說哪一種、沒有那一種、要變成某個人、只變幾秒：說有哪些、怎麼弄", () => {
+    const hint = (text: string, says: string) => expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining(says) as string], unknown: [] });
+    for (const text of ["幫我變聲", "不要讓人認出我的聲音", "聲音打馬賽克", "讓別人聽不出來是我", "聲音變好笑一點", "換一個聲音", "聲音變惡魔"]) hint(text, "變聲有四種");
+    for (const text of ["把我的聲音變成女生的聲音", "換成男生的聲音", "變成小孩的聲音"]) hint(text, "沒辦法變成別人的聲音");
+    for (const text of ["10 秒到 20 秒聲音變機器人", "前面五秒的聲音變低沉"]) hint(text, "只變其中幾秒");
+  });
+
+  it("說的是大小聲、音樂、字幕、風格、畫面裡的電話：不是變聲", () => {
+    for (const text of ["聲音高一點", "聲音調高", "聲音變大聲"]) expectOrders(text, [{ do: "sound", change: "louder" }]);
+    expectOrders("講電話的聲音小一點", [{ do: "sound", change: "softer" }]);
+    for (const text of ["音樂換成可愛的", "可愛一點的音樂"]) expectOrders(text, [{ do: "song", mood: "happy" }]);
+    expectOrders("做成可愛的風格", [{ do: "style", style: "funny" }]);
+    for (const text of ["字幕可愛一點", "我的聲音很低沉", "聲音可愛的那段留著", "把講電話的地方剪掉"]) expect(heard(text).orders, text).toEqual([]);
+  });
+});
+
 describe("沒照做的都要說", () => {
   it("一句裡只聽懂一件，另一件也要說出來", () => {
     expect(heard("音樂小聲一點然後把畫面弄成像水彩畫那樣")).toEqual({ orders: [{ do: "music", change: "softer" }], hints: [], unknown: ["把畫面弄成像水彩畫那樣"] });
@@ -724,8 +798,11 @@ describe("orderText", () => {
     const sentences = [
       "剪成 60 秒，換一版，前面 3 秒剪掉，刪掉第 2 段，第三段移到最前面，照時間排，拍壞的刪掉，空白剪掉，電影感，改直式，跟著人，黑白濾鏡",
       "加上轉場，第二段 2 倍速，防手震，調亮一點，照片慢慢拉近，標題「夏天」，結尾「再見」，字幕大一點，字幕放上面，字幕黃色，字幕逐字變色，字幕刪掉",
-      "音樂小聲一點，聲音關掉，音樂換成輕快的",
+      "音樂小聲一點，聲音關掉，音樂換成輕快的，聲音變低沉，第二段聲音變回原本的",
     ];
+    for (const [sentence, said] of [["重點字放大", "字幕的重點字放大、變色"], ["重點字變紅色", "字幕的重點字放大、變紅色"], ["重點字小一點", "字幕的重點字再縮小一點"], ["重點字變藍色，大一點", "字幕的重點字再放大一點、變藍色"], ["不要重點字", "字幕的重點字拿掉，變回和旁邊一樣"]] as const) {
+      expect(heard(sentence).orders.map(orderText), sentence).toEqual([said]);
+    }
     const orders = sentences.flatMap((sentence) => {
       const { orders: found, hints, unknown } = heard(sentence);
       expect({ hints, unknown }).toEqual({ hints: [], unknown: [] });
@@ -735,7 +812,7 @@ describe("orderText", () => {
       "挑精彩的，剪成 1 分鐘", "重新挑畫面，換一版短影音", "剪掉 0:00 到 0:03", "刪掉第 2 段", "第 3 段移到第 1 個", "照拍攝時間排順序",
       "剪掉拍壞的畫面（太暗、晃得厲害、模糊）", "剪掉沒講話的空白", "套用「電影感」風格", "畫面改成 9:16 直式（TikTok、Reels、Shorts、限時動態）", "畫面對著人", "整支用「黑白」濾鏡",
       "每個換畫面的地方放「交叉溶解」轉場", "第 2 段改成 2 倍", "防手震", "自動調亮度、顏色", "每張照片慢慢推近", "開頭加標題「夏天」", "最後加上「再見」", "字幕放大", "字幕放上面", "字幕改成黃色", "字幕講到哪個字就變色", "刪掉全部字幕",
-      "背景音樂小聲一點", "影片原本的聲音關掉", "背景音樂：放一首內建的（輕快）",
+      "背景音樂小聲一點", "影片原本的聲音關掉", "背景音樂：放一首內建的（輕快）", "整支的聲音變成「低沉」", "第 2 段的聲音變回原本的",
     ]);
   });
 });
@@ -747,13 +824,21 @@ describe("改同一個東西：後面說的算數", () => {
     for (const all of [[bad("dark"), bad("shaky", "blurry")], [bad("dark"), { do: "remove_bad" }]] satisfies Order[][]) expect(lastSaid(all)).toEqual([{ do: "remove_bad" }]);
   });
 
+  it("重點字的顏色、大小分幾次說：合在一起；中間說過不要，前面的就不算", () => {
+    const key = (more: Partial<Extract<Order, { do: "key_words" }>> = {}): Order => ({ do: "key_words", on: true, ...more });
+    expect(lastSaid([key({ color: "red" }), { do: "steady" }, key({ size: "bigger" }), key({ color: "blue" })])).toEqual([{ do: "steady" }, key({ color: "blue", size: "bigger" })]);
+    expect(lastSaid([key({ color: "red" }), { do: "key_words", on: false }, key({ size: "bigger" })])).toEqual([key({ size: "bigger" })]);
+    expect(lastSaid([key({ color: "red" }), { do: "key_words", on: false }])).toEqual([{ do: "key_words", on: false }]);
+  });
+
   it("風格、同一段的濾鏡只留最後說的；剪掉哪裡、刪哪幾段都留著", () => {
     const orders: Order[] = [
       { do: "style", style: "vlog" }, { do: "filter", filter: "warm", clip: 2 }, { do: "delete_clip", clip: 1 }, { do: "delete_clip", clip: 3 }, { do: "filter", filter: "mono", clip: 2 },
-      { do: "filter", filter: "cool" }, { do: "style", style: "cinema" }, { do: "delete_clip", clip: 3 },
+      { do: "filter", filter: "cool" }, { do: "style", style: "cinema" }, { do: "delete_clip", clip: 3 }, { do: "voice", voice: "deep" }, { do: "voice", voice: "robot", clip: 2 }, { do: "voice", voice: "cute" },
     ];
     expect(lastSaid(orders)).toEqual([
       { do: "delete_clip", clip: 1 }, { do: "filter", filter: "mono", clip: 2 }, { do: "filter", filter: "cool" }, { do: "style", style: "cinema" }, { do: "delete_clip", clip: 3 },
+      { do: "voice", voice: "robot", clip: 2 }, { do: "voice", voice: "cute" },
     ]);
   });
 });

@@ -11,7 +11,7 @@ import { loadPending } from "../media/speechPending";
 import { LANGUAGE_CHOICES } from "../media/translate";
 import { AutoCaptions } from "./AutoCaptions";
 import { CaptionPreview } from "./CaptionPreview";
-import { CaptionLookFields, CaptionStylePanel } from "./CaptionStyle";
+import { CaptionLookFields, CaptionStylePanel, KeyWordChips } from "./CaptionStyle";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { TimeRow } from "./TimeRow";
 import { TranslateCaptions } from "./TranslateCaptions";
@@ -120,7 +120,7 @@ export function CaptionsTab({ controller, view, playhead, setPlayhead, selectedC
         {/* 換頁時只是藏起來、不拆掉：辨識、翻譯到一半的才不會停掉。 */}
         <div hidden={tool !== "auto"}><AutoCaptions controller={controller} view={view} onBusy={setListening} onShowLines={() => setTool("lines")} /></div>
         <div hidden={tool !== "translate"}><TranslateCaptions controller={controller} view={view} /></div>
-        <div hidden={tool !== "style"}><CaptionStylePanel controller={controller} view={view} /></div>
+        <div hidden={tool !== "style"}><CaptionStylePanel controller={controller} view={view} playhead={playhead} setPlayhead={setPlayhead} /></div>
       </div>
     </Card>
   );
@@ -221,6 +221,7 @@ function CaptionEditor({ controller, view, caption, playhead, setPlayhead, onDel
         <Choice label="翻譯的語言" value={language} options={languages} onChange={(value) => { setLanguage(value); commitText(value); }} />
       ) : null}
       <Button tone="primary" className="w-full" onClick={() => commitText()}>完成</Button>
+      <KeyWordChips controller={controller} view={view} caption={caption} />
       <CaptionLookFields controller={controller} view={view} caption={caption} />
       <TimeRow label="開始" value={caption.start} fps={fps} onStep={(delta) => setStart((frames(caption.start) + delta) / fps)} onPlayhead={() => setStart(aligned)} />
       <TimeRow label="結束" value={caption.end} fps={fps} onStep={(delta) => setEnd((frames(caption.end) + delta) / fps)} onPlayhead={() => setEnd(aligned)} />

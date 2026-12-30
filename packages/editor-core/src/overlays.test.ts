@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  asObjects, buildView, createPhoneProject, graphicsOf, motionOf, newGraphic, newMediaAsset, newTimelineClip, validateEditable, zoomAt, type JsonObject,
+  asObjects, BACKGROUND_MUSIC_ROLE, buildView, createPhoneProject, graphicsOf, motionOf, NARRATION_ROLE, newGraphic, newMediaAsset, newTimelineClip, SOUND_EFFECT_ROLE, validateEditable, zoomAt, type JsonObject,
 } from "@cut/project-adapter";
 import { applyEdit, EditError, type AssetInput, type ClipInput, type EditCommand, type GraphicInput, type TrackInput } from "./index";
 
@@ -158,6 +158,27 @@ describe("畫面設定", () => {
     expect(code(() => edit(doc, { type: "set_clip_own", clipId: "logo", patch: { sparkle: true } as never }))).toBe("BAD_DATA");
     const reset = edit(edit(doc, { type: "set_clip_own", clipId: "logo", patch: { shape: "circle" } }), { type: "set_clip_own", clipId: "logo", patch: { shape: null } });
     expect("cut" in clipOf(reset, "logo")).toBe(false);
+  });
+
+  it("變聲：影片、旁白、電腦版放的聲音可以；照片、音樂、音效不行；切開、複製都還在，選回原本的就不留", () => {
+    const sound = (id: string, role?: string): EditCommand[] => [
+      { type: "import_asset", asset: newMediaAsset({ id: `asset-${id}`, name: `${id}.m4a`, kind: "audio", duration: 2, ...(role ? { role } : {}) }) as unknown as AssetInput },
+      { type: "add_track", track: track(`track-${id}`, { kind: "audio" }) },
+      { type: "add_clip", clip: newTimelineClip({ id, assetId: `asset-${id}`, trackId: `track-${id}`, timelineStart: 0, sourceStart: 0, duration: 2, volume: 1 }) as ClipInput },
+    ];
+    const doc = edit(project(), ...overlay("logo", 1, 3), ...sound("talk", NARRATION_ROLE), ...sound("plain"), ...sound("song", BACKGROUND_MUSIC_ROLE), ...sound("ding", SOUND_EFFECT_ROLE));
+    const voice = (clipId: string, kind: "deep" | "robot" | null = "deep"): EditCommand => ({ type: "set_clip_own", clipId, patch: { voice: kind } });
+    const voices = (next: JsonObject) => buildView(next).tracks.flatMap(({ clips }) => clips).filter((clip) => clip.voice).map((clip) => [clip.id, clip.voice]);
+    const changed = edit(doc, voice(A), voice("talk", "robot"), voice("plain"));
+    expect(voices(changed)).toEqual([[A, "deep"], ["talk", "robot"], ["plain", "deep"]]);
+    for (const id of ["logo", "song", "ding"]) expect(code(() => edit(doc, voice(id))), id).toBe("not-voice");
+    // 選「原本的聲音」不用擋：什麼都不會變。
+    expect(edit(doc, voice("logo", null))).toEqual(doc);
+    expect(code(() => edit(doc, voice(A, "alien" as never)))).toBe("OUT_OF_RANGE");
+    const pieces = edit(changed, { type: "split_clip", clipId: A, at: 2, newClipId: "right" }, { type: "duplicate_clip", clipId: "right", newClipId: "copy" });
+    expect(voices(pieces).filter(([, kind]) => kind === "deep").map(([id]) => id).sort()).toEqual([A, "copy", "plain", "right"].sort());
+    expect("cut" in clipOf(edit(changed, voice(A, null)), A)).toBe(false);
+    expect(errors(pieces)).toEqual([]);
   });
 
   it("專案：背景改成模糊、顏色，再改回黑色", () => {

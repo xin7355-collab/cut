@@ -13,11 +13,13 @@ function style(patch: Partial<CaptionDrawStyle> = {}): CaptionDrawStyle {
 }
 
 function caption(id: string, text: string, start: number, duration: number, translation: string | null = null): CaptionView {
-  return { index: 0, id, text, start, duration, end: start + duration, translation: translation === null ? null : { text: translation, language: "en" }, look: null, templateOwned: false, deletable: true };
+  return { index: 0, id, text, start, duration, end: start + duration, translation: translation === null ? null : { text: translation, language: "en" }, look: null, marks: [], templateOwned: false, deletable: true };
 }
 
 /** 要排的一句。 */
-const item = (text: string, translation: string | null = null, look: CaptionLook | null = null): CaptionItem => ({ text, translation: translation === null ? null : { text: translation, language: "en" }, look });
+const item = (text: string, translation: string | null = null, look: CaptionLook | null = null, marks: string[] = []): CaptionItem => (
+  { text, translation: translation === null ? null : { text: translation, language: "en" }, look, marks }
+);
 
 describe("captionDrawStyle", () => {
   it("讀 Editkin 字幕樣式，缺的欄位用合理預設；對齊值超出 1–9 當成下方置中", () => {
@@ -99,7 +101,7 @@ describe("layoutCaptions", () => {
     const last = layout.lines.at(-1)!;
     expect(last.y + last.height / 2).toBeCloseTo(1080 - 72, 6);
     for (const line of layout.lines) expect(line.x + line.width / 2).toBeCloseTo(960, 6);
-    expect(layout.lines[0]).toMatchObject({ outlineWidth: 4, background: null });
+    expect(layout.lines[0]).toMatchObject({ runs: [{ text: "字幕", outlineWidth: 4 }], background: null });
   });
 
   it("輸出成 720p 時字級、邊距、外框都等比例縮小", () => {
@@ -107,7 +109,7 @@ describe("layoutCaptions", () => {
     const line = layout.lines[0]!;
     expect(line.fontSize).toBeCloseTo(36, 6);
     expect(line.y + line.height / 2).toBeCloseTo(720 - 48, 6);
-    expect(line.outlineWidth).toBeCloseTo(4 * (720 / 1080), 6);
+    expect(line.runs[0]!.outlineWidth).toBeCloseTo(4 * (720 / 1080), 6);
   });
 
   it("九宮格位置：7 左上、5 正中、3 右下", () => {
@@ -144,13 +146,13 @@ describe("單句自己的樣式", () => {
     const layout = layoutCaptions([item("重點", "Key", { color: "#FFE14D", scale: 1.5, backgroundColor: "#FF0000FF" })], style(), canvas, 1080, measure)!;
     const [main, sub] = layout.lines;
     // 字是整部片的 1.5 倍（54 → 81），外框跟著放大（4 → 6）。
-    expect(main).toMatchObject({ fontSize: 81, color: "rgba(255, 225, 77, 1)", outlineWidth: 6, background: "rgba(255, 0, 0, 1)" });
-    expect(sub).toMatchObject({ fontSize: 36, color: "rgba(220, 232, 255, 1)" });
+    expect(main).toMatchObject({ runs: [{ fontSize: 81, color: "rgba(255, 225, 77, 1)", outlineWidth: 6 }], background: "rgba(255, 0, 0, 1)" });
+    expect(sub).toMatchObject({ runs: [{ fontSize: 36, color: "rgba(220, 232, 255, 1)" }] });
   });
 
   it("自己指定外框粗細時照指定的，不再跟著倍數放大", () => {
     const [line] = layoutCaptions([item("細邊", null, { scale: 2, outlineWidth: 1 })], style(), canvas, 1080, measure)!.lines;
-    expect(line).toMatchObject({ fontSize: 108, outlineWidth: 1 });
+    expect(line).toMatchObject({ runs: [{ fontSize: 108, outlineWidth: 1 }] });
   });
 
   it("同一刻有兩句：位置一樣就疊在一起，換了位置的各排各的，不會互相推擠", () => {
@@ -159,6 +161,76 @@ describe("單句自己的樣式", () => {
     const apart = layoutCaptions([item("中央", null, { alignment: 5 }), item("下")], style(), canvas, 1080, measure)!;
     expect(apart.lines[0]!.y).toBeCloseTo(540, 6);
     expect(apart.lines[1]!.y + apart.lines[1]!.height / 2).toBeCloseTo(1080 - 72, 6);
+  });
+});
+
+describe("重點字", () => {
+  const canvas = { width: 1920, height: 1080 };
+  const layoutOf = (text: string, marks: string[], patch: Partial<CaptionDrawStyle> = {}, look: CaptionLook | null = null) => (
+    layoutCaptions([item(text, null, look, marks)], style({ emphasis: { color: "#FF6B6B", scale: 1.5 }, ...patch }), canvas, 1080, measure)!.lines
+  );
+
+  it("只有重點字放大、變色，外框跟著變粗；寬度照兩種大小加起來，整行一樣置中", () => {
+    const [line] = layoutOf("一球只要三十五塊", ["三十五塊"]);
+    expect(line!.runs.map(({ at, text, fontSize, color, outlineWidth, x, width }) => ({ at, text, fontSize, color, outlineWidth, x, width }))).toEqual([
+      { at: 0, text: "一球只要", fontSize: 54, color: "rgba(255, 255, 255, 1)", outlineWidth: 4, x: 0, width: 216 },
+      { at: 4, text: "三十五塊", fontSize: 81, color: "rgba(255, 107, 107, 1)", outlineWidth: 6, x: 216, width: 324 },
+    ]);
+    expect(line).toMatchObject({ text: "一球只要三十五塊", fontSize: 54, width: 540 });
+    expect(line!.x + line!.width / 2).toBeCloseTo(960, 6);
+  });
+
+  it("換句時不會上下跳：有沒有重點字，一般的字都在同一個高度；多出來的高度往上長", () => {
+    const [plain] = layoutOf("一球只要三十五塊", []);
+    const [marked] = layoutOf("一球只要三十五塊", ["三十五塊"]);
+    expect(marked!.y).toBeCloseTo(plain!.y, 6);
+    expect(marked!.top + marked!.height).toBeCloseTo(1080 - 72, 6);
+    expect(marked!.height - plain!.height).toBeCloseTo(27, 6);
+    // 底線對齊：大的字中線比較高。
+    expect(marked!.runs[0]!.dy).toBe(0);
+    expect(marked!.runs[1]!.dy).toBeCloseTo(-27 * 0.38, 6);
+  });
+
+  it("換行：量的是放大之後的寬度；重點字盡量不拆成兩行，比一行還長才拆", () => {
+    // 一行最多 32 個一般大小的字（1728 像素）。
+    const text = `${"一".repeat(28)}三十五塊${"二".repeat(4)}`;
+    expect(layoutOf(text, []).map((line) => line.text.length)).toEqual([32, 4]);
+    const lines = layoutOf(text, ["三十五塊"]);
+    expect(lines.map((line) => line.text)).toEqual(["一".repeat(28), `三十五塊${"二".repeat(4)}`]);
+    for (const line of lines) expect(line.width).toBeLessThanOrEqual(1728);
+    const long = "大".repeat(40);
+    expect(layoutOf(long, [long]).map((line) => line.text.length)).toEqual([21, 19]);
+  });
+
+  it("自己在重點字中間斷了行：兩行都亮著；每一行記得是第幾個字", () => {
+    const lines = layoutOf("只要三十\n五塊就好", ["三十五塊"]);
+    expect(lines.map((line) => line.runs.map((run) => [run.text, run.fontSize]))).toEqual([[["只要", 54], ["三十", 81]], [["五塊", 81], ["就好", 54]]]);
+    expect(lines.map((line) => line.source)).toEqual([{ item: 0, from: 0, to: 4 }, { item: 0, from: 4, to: 8 }]);
+  });
+
+  it("沒選顏色：照每一句的字和底色，挑看得清楚的", () => {
+    const colorOf = (look: CaptionLook | null) => layoutOf("一球三十五塊", ["三十五塊"], { emphasis: { color: null, scale: 1.5 } }, look)[0]!.runs[1]!.color;
+    const [yellow, white, red] = ["rgba(255, 225, 77, 1)", "rgba(255, 255, 255, 1)", "rgba(220, 38, 38, 1)"];
+    expect(colorOf(null)).toBe(yellow);
+    expect(colorOf({ color: "#FFE14D" }), "整句是黃字").toBe(white);
+    expect(colorOf({ color: "#111827", backgroundColor: "#FFFFFFFF" }), "白底：黃色、白色都看不清楚").toBe(red);
+    expect(colorOf({ color: "#111827", backgroundColor: "#FFD83DFF" }), "黃底").toBe(red);
+    expect(colorOf({ backgroundColor: "#E02424FF" }), "白字紅底").toBe(yellow);
+    expect(colorOf({ backgroundColor: "#00000080" }), "半透明黑底").toBe(yellow);
+    expect(colorOf({ backgroundColor: "#FFFFFF33" }), "淡淡的白底：看到的主要還是影片").toBe(yellow);
+  });
+
+  it("自己選的顏色照用，和旁邊的字一樣也照用；只有和底色一樣、字會不見的那一句才換掉", () => {
+    const colorOf = (color: `#${string}`, look: CaptionLook | null) => layoutOf("一球三十五塊", ["三十五塊"], { emphasis: { color, scale: 1.5 } }, look)[0]!.runs[1]!.color;
+    expect(colorOf("#FF2020", null)).toBe("rgba(255, 32, 32, 1)");
+    expect(colorOf("#FFFFFF", null)).toBe("rgba(255, 255, 255, 1)");
+    expect(colorOf("#FF2020", { color: "#FFFFFF", backgroundColor: "#E02424FF" })).toBe("rgba(255, 225, 77, 1)");
+  });
+
+  it("翻譯那一行不管；這一句自己放大的，重點字再大一號", () => {
+    const [main, sub] = layoutCaptions([item("免費參加", "真的免費", { scale: 2 }, ["免費"])], style({ emphasis: { color: "#FFE14D", scale: 1.5 } }), canvas, 1080, measure)!.lines;
+    expect(main!.runs.map((run) => run.fontSize)).toEqual([162, 108]);
+    expect(sub!.runs).toHaveLength(1);
   });
 });
 
@@ -232,6 +304,22 @@ describe("講到哪個字，哪個字變色", () => {
     const yellow = layoutCaptions([item("一二三", null, { color: "#FFE14D" })], style({ fontSize: 150 }), canvas, 1000, measure)!;
     expect(draw("word", { from: 0, to: 1, progress: 0 }, yellow).at(-1)).toMatchObject({ what: "fill", color: "#FFFFFF" });
     expect(draw("box", { from: 0, to: 1, progress: 0 }, yellow).find((call) => call.what === "round")).toMatchObject({ color: "#000000" });
+  });
+
+  it("有重點字的句子：唸到哪裡照放大後的寬度算；重點字本來就是那個顏色，唸到時改成白色", () => {
+    const marked = layoutCaptions([item("一球三十塊", null, null, ["三十塊"])], style({ fontSize: 100, emphasis: { color: "#FFE14D", scale: 1.5 } }), canvas, 1000, measure)!;
+    const [line] = marked.lines;
+    const word = draw("word", { from: 3, to: 4, progress: 0 }, marked);
+    // 假畫布量字不管大小（一個字 10）：重點字從第 200 個像素開始（排版量的），第二個字再往右 10。
+    expect(word.filter((call) => call.what === "clip")).toEqual([{ what: "clip", x: line!.x + 200 + 10, width: 10 }]);
+    expect(word.slice(-2)).toEqual([
+      { what: "fill", text: "一球", color: "#FFE14D", x: line!.x }, { what: "fill", text: "三十塊", color: "#FFFFFF", x: line!.x + 200 },
+    ]);
+    // 底色照那幾個字的大小畫（邊緣留字級的 0.08 倍）。
+    expect(draw("box", { from: 3, to: 4, progress: 0 }, marked).find((call) => call.what === "round")).toMatchObject({ color: "#000000", x: line!.x + 210 - 12, width: 10 + 24 });
+    expect(draw("box", { from: 0, to: 1, progress: 0 }, marked).find((call) => call.what === "round")).toMatchObject({ color: "#FFE14D", x: line!.x - 8, width: 10 + 16 });
+    expect(draw("reveal", { from: 3, to: 4, progress: 0 }, marked).filter((call) => call.what === "fill").map((call) => call.text)).toEqual(["一球", "三十"]);
+    expect(draw("reveal", { from: 1, to: 2, progress: 0 }, marked).filter((call) => call.what === "fill").map((call) => call.text)).toEqual(["一球"]);
   });
 
   it("還沒開口：變色的那幾種照平常的樣子畫", () => {
