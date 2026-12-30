@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { graphicsOf, validateEditable, type GraphicView, type JsonObject } from "@cut/project-adapter";
 import type { EditCommand } from "@cut/editor-core";
+import { COVER_SIZE, hiddenShare, type Cover } from "./hideTitle";
 import { anchorOf, ANCHORS, overlaps, titleBox } from "./overlayPlace";
 import { edit, measure, movie, titleCommand, viewOf } from "./testing";
 import {
-  addSticker, addTitle, anchorTitlePatch, duplicateTitle, headline, lookOf, moveTitlePatch, reframeTitles, spanWithin, STICKERS, TITLE_LOOKS, titleNoun, titlePatch, TITLE_TEMPLATES, wholeTitlePatch,
+  addSticker, addTitle, anchorTitlePatch, duplicateTitle, headline, hideTitlePatch, lookOf, moveTitlePatch, reframeTitles, spanWithin, STICKERS, TITLE_LOOKS, titleNoun, titlePatch, TITLE_TEMPLATES, wholeTitlePatch,
   type TitleChange,
 } from "./titleStyles";
 
@@ -188,7 +189,7 @@ describe("改樣式、文字、大小", () => {
     const desktop = edit(movie(), titleCommand("pc", 0, 3, { own: null }));
     const patch = titlePatch(last(desktop), { text: "改過", fontSize: 90 }, portrait, measure);
     expect(patch).not.toHaveProperty("cut");
-    expect(last(change(desktop, { rotation: 15 })).own).toEqual({ align: "left", panel: false, rotation: 15, still: false });
+    expect(last(change(desktop, { rotation: 15 })).own).toEqual({ align: "left", panel: false, rotation: 15, still: false, under: false });
   });
 });
 
@@ -249,5 +250,107 @@ describe("reframeTitles：換畫面比例", () => {
     expect(now.cx / 1920).toBeCloseTo(old.cx / 1080, 3);
     expect(now.cy / 1080).toBeCloseTo(old.cy / 1920, 3);
     expect(pc!.fontSize).toBeCloseTo((80 * 1080) / 1920, 6);
+  });
+});
+
+describe("躲在人後面", () => {
+  /** 站在 x 的人，頭頂在 top（0～1）。 */
+  const standing = (x: number, top: number): Cover => Uint8Array.from({ length: COVER_SIZE * COVER_SIZE }, (_, index) => {
+    const [across, down] = [((index % COVER_SIZE) + 0.5) / COVER_SIZE, (Math.floor(index / COVER_SIZE) + 0.5) / COVER_SIZE];
+    return down >= top && Math.abs(across - x) < (down < top + 0.15 ? 0.08 : 0.2) ? 1 : 0;
+  });
+  const behind = (words: string, cover: Cover | null | undefined, size = portrait, playhead = 0, doc = movie([4, 6], size)) => {
+    const added = addTitle(viewOf(doc), template("behind"), words, { ...options(playhead), cover });
+    const next = edit(doc, added.command);
+    expect(problems(next)).toEqual([]);
+    return { doc: next, title: last(next), box: added.box };
+  };
+
+  it("加上去就擺到頭頂的高度、對著人；還沒看到人、沒有人就放在上面", () => {
+    const cover = standing(0.4, 0.4);
+    const { title, box } = behind("夏天", cover);
+    expect([title.own?.under, box]).toEqual([true, expect.objectContaining({ cx: expect.closeTo(0.4 * 1080, -1) as number, cy: expect.closeTo(0.4 * 1920, -1) as number })]);
+    // 回報的位置就是存進去的位置（太近的提醒靠它量）。
+    const saved = titleBox(title, portrait, measure);
+    expect([saved.cx, saved.cy, saved.width]).toEqual([expect.closeTo(box.cx, 3), expect.closeTo(box.cy, 3), box.width]);
+    const share = hiddenShare(cover, box, portrait);
+    expect(share).toBeGreaterThan(0.03);
+    expect(share).toBeLessThan(0.45);
+    for (const nobody of [null, undefined, new Uint8Array(COVER_SIZE * COVER_SIZE)]) expect(anchorOf(behind("夏天", nobody).box, portrait)).toBe("top-center");
+  });
+
+  it("別的範本不會照人的位置擺；同一段時間有別的字卡也照人的位置，不讓開", () => {
+    const cover = standing(0.4, 0.4);
+    const doc = edit(movie([4, 6]), addTitle(viewOf(movie([4, 6])), template("headline"), "大標題", { ...options(), cover }).command);
+    expect(anchorOf(titleBox(last(doc), portrait, measure), portrait)).toBe("top-center");
+    expect(behind("夏天", cover, portrait, 0, doc).box.cy).toBeCloseTo(0.4 * 1920, -1);
+  });
+
+  it("盡量排成一行：字多就縮小，兩行的話有一行會整個被擋住", () => {
+    const short = behind("夏天", null).title;
+    const long = behind("澎湖三天兩夜的海", null).title;
+    expect(short.fontSize).toBe(Math.round(0.3 * 1080));
+    expect(long.fontSize).toBeLessThan(short.fontSize);
+    expect(titleBox(long, portrait, measure).height).toBeCloseTo(1.25 * long.fontSize, 6);
+  });
+
+  it("改字、樣式、位置、換比例、複製、整支都顯示，都還是躲在後面；別的字卡不會跟著躲", () => {
+    const { doc } = behind("夏天", standing(0.5, 0.4));
+    const title = last(doc);
+    const view = viewOf(doc);
+    const after = [
+      change(doc, { text: "海邊" }), change(doc, { look: TITLE_LOOKS[2]! }), change(doc, { fontSize: 200 }),
+      edit(doc, update(title, anchorTitlePatch(title, "bottom-left", view, measure))), edit(doc, update(title, moveTitlePatch(title, 30, 40, view, measure))),
+      edit(doc, update(title, wholeTitlePatch(view, title, true, 0))), edit(doc, duplicateTitle(doc, view, title, measure)!.command),
+      edit(doc, { type: "set_project_resolution", width: 1920, height: 1080 }, ...reframeTitles(view, wide, measure)),
+    ];
+    expect(after.map((next) => last(next).own?.under)).toEqual(after.map(() => true));
+    const whole = after[5]!;
+    expect(last(edit(whole, update(last(whole), wholeTitlePatch(viewOf(whole), last(whole), false, 1)))).own?.under).toBe(true);
+    expect(last(edit(doc, addTitle(view, template("text"), "字", options()).command)).own?.under).toBe(false);
+    // 關掉：不留空的設定，其他的照舊。
+    const off = change(doc, { under: false });
+    expect([last(off).own?.under, JSON.stringify(off).includes("under"), last(off).fontSize]).toEqual([false, false, title.fontSize]);
+  });
+
+  it("打開時：現在的位置剛好擋住一點就不動；碰不到人、被擋住太多才搬，搬過去反而擋住更多就不搬", () => {
+    const doc = edit(movie([4, 6]), addTitle(viewOf(movie([4, 6])), template("headline"), "大標題", options()).command);
+    const place = (cy: number) => edit(doc, update(last(doc), moveTitlePatch(last(doc), 0, cy - titleBox(last(doc), portrait, measure).cy, portrait, measure)));
+    const hide = (cy: number, cover: Cover) => {
+      const from = place(cy);
+      const patch = hideTitlePatch(last(from), cover, portrait, measure);
+      const next = edit(from, update(last(from), patch));
+      expect([problems(next), last(next).own?.under]).toEqual([[], true]);
+      const box = titleBox(last(next), portrait, measure);
+      return { moved: "y" in patch, cy: box.cy, share: hiddenShare(cover, box, portrait) };
+    };
+    // 頭頂在 0.4；三個字 390 寬、162 高，頭寬 173。
+    const top = 0.4 * 1920;
+    const person = standing(0.5, 0.4);
+    const fine = hide(top - 12, person);
+    expect([fine.moved, fine.cy]).toEqual([false, expect.closeTo(top - 12, 0)]);
+    for (const cy of [200, top + 40, 0.7 * 1920]) {
+      const moved = hide(cy, person);
+      expect([moved.moved, moved.cy], String(cy)).toEqual([true, expect.closeTo(top, -1)]);
+      expect(moved.share).toBeGreaterThan(0.03);
+      expect(moved.share).toBeLessThan(0.25);
+    }
+    // 特寫：頭比字還寬，搬到頭頂會擋住一半。現在只擋住三成多就留著，擋住七成才搬。
+    const close: Cover = Uint8Array.from({ length: COVER_SIZE * COVER_SIZE }, (_, index) => (index / COVER_SIZE / COVER_SIZE >= 0.4 && Math.abs((index % COVER_SIZE) - 128) < 100 ? 1 : 0));
+    expect([hide(top - 24, close).moved, hide(top + 32, close).moved]).toEqual([false, true]);
+    // 不知道人在哪、沒有人：只打開，不動位置。
+    for (const nobody of [null, new Uint8Array(COVER_SIZE * COVER_SIZE)]) expect(hideTitlePatch(last(doc), nobody, portrait, measure)).toEqual({ cut: expect.objectContaining({ under: "person" }) as unknown });
+  });
+
+  it("電腦版加的字卡也能打開：靠左的那一塊字改成手機的排法，還是搬到頭頂", () => {
+    const doc = edit(movie(), titleCommand("pc", 0, 3, { own: null }));
+    const next = edit(doc, update(last(doc), hideTitlePatch(last(doc), standing(0.5, 0.5), portrait, measure)));
+    expect([problems(next), last(next).own]).toEqual([[], expect.objectContaining({ under: true, align: "left" })]);
+    expect(titleBox(last(next), portrait, measure)).toMatchObject({ cx: expect.closeTo(540, -1) as number, cy: expect.closeTo(960, -1) as number });
+    // 手機的字寬最多 92%，電腦版是畫面減 80：剛好多換一行時，要照換過的樣子擺（最後一行在頭頂）。
+    const long = edit(movie(), titleCommand("pc", 0, 3, { own: null, text: "夏".repeat(12), fontSize: 83 } as never));
+    const moved = titleBox(last(edit(long, update(last(long), hideTitlePatch(last(long), standing(0.5, 0.5), portrait, measure)))), portrait, measure);
+    expect([titleBox(last(long), portrait, measure).height, moved.height]).toEqual([1.25 * 83, 2.5 * 83]);
+    expect(Math.abs(moved.cy + 0.625 * 83 - 960)).toBeLessThan(8);
   });
 });

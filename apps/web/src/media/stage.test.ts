@@ -1,9 +1,11 @@
 import { DEFAULT_KEYS, type Backdrop, type SteadyPath, type TransformView } from "@cut/project-adapter";
 import { describe, expect, it } from "vitest";
+import { looksForPeople } from "./cutoutFrames";
 import type { LinkedMedia } from "./library";
-import type { VisualSegment } from "./plan";
+import { needsPerson, type VisualSegment } from "./plan";
 import { fillScale, placementOf, type Size } from "./placement";
 import { framingAt, needsStage, segmentEffectAt, settledAt, steadied, stillZoom, visibleBounds, type FrameSource } from "./stage";
+import { edit, movie, titleCommand, viewOf } from "./testing";
 import { containRect, NO_EFFECT, type TransitionKind } from "./transitions";
 
 const segment = (into: TransitionKind | null, out: TransitionKind | null = null): VisualSegment => ({
@@ -18,7 +20,7 @@ const beside = (more: Partial<VisualSegment> = {}): VisualSegment => ({
   side: { layout: null, own: 0, line: null, labels: null, cells: [0, 1].map(() => ({ segment: { ...segment(null), ...more }, crop: { x: 0.5, y: 0.5, zoom: 1 }, recorded: null })) },
 });
 /** 畫面放在 1920×1080 裡；影片本身多大不說的話就是一樣大（剛好蓋滿）。 */
-const staged = (segments: VisualSegment[], backdrop: Backdrop | null = null, size: Size | null = CANVAS) => needsStage(segments, { ...CANVAS, backdrop }, () => size);
+const staged = (segments: VisualSegment[], backdrop: Backdrop | null = null, size: Size | null = CANVAS) => needsStage(segments, { ...CANVAS, backdrop }, () => size, []);
 
 describe("needsStage：什麼時候預覽要整個用畫布畫", () => {
   it("只有前後兩段同時出現、模糊、故障感才要；沒有轉場、淡入淡出、旋轉照樣用 <video>", () => {
@@ -66,7 +68,7 @@ describe("換背景、慢慢推近", () => {
     // 只要有一段露出來就要。
     const sizes = new Map([["a", CANVAS], ["b", { width: 1440, height: 1080 }]]);
     const clips = ["a", "b"].map((clipId) => ({ ...segment(null), clipId }));
-    expect(needsStage(clips, { ...CANVAS, backdrop: "blur" }, ({ clipId }) => sizes.get(clipId)!)).toBe(true);
+    expect(needsStage(clips, { ...CANVAS, backdrop: "blur" }, ({ clipId }) => sizes.get(clipId)!, [])).toBe(true);
     // 直的放大到填滿、橫的移開、縮小、轉歪；調淡的還是蓋滿（模糊的背景跟著一起變淡，不會透出來）。
     expect(staged([placed(fillScale(TALL, CANVAS)!)], "blur", TALL)).toBe(false);
     for (const clip of [placed(1, { x: 200 }), placed(0.9), placed(1, { rotation: 5 })]) expect(staged([clip], "blur")).toBe(true);
@@ -86,6 +88,29 @@ describe("換背景、慢慢推近", () => {
     expect(segmentEffectAt(segment(null), 1).scale).toBe(1);
     expect(stillZoom({ ...moving, transform: { x: 0, y: 0, scale: 2, rotation: 0, opacity: 1 } })).toBeCloseTo(2.88, 6);
     expect(stillZoom(segment(null))).toBe(1);
+  });
+});
+
+describe("字躲在人後面", () => {
+  const titles = viewOf(edit(movie([4, 6]), titleCommand("plain", 0, 3), titleCommand("hidden", 2, 2, { own: { under: true } }))).graphics;
+
+  it("有這種字卡就整支用畫布畫：<video> 上面疊不出「字在中間」", () => {
+    const shown = (graphics: typeof titles) => needsStage([segment(null)], { ...CANVAS, backdrop: null }, () => CANVAS, graphics);
+    expect([shown([]), shown(titles.slice(0, 1)), shown(titles)]).toEqual([false, false, true]);
+  });
+
+  it("找人的 AI：去背的、有字要躲的才用；綠幕已經知道哪裡是人，不用再找", () => {
+    const green = { chroma: DEFAULT_KEYS.green };
+    expect([needsPerson({}, false), needsPerson({}, true), needsPerson({ person: true }, false), needsPerson(green, true)]).toEqual([false, true, true, false]);
+    const plan = (video: Partial<VisualSegment>[], graphics = titles, overlays: Partial<VisualSegment>[] = []) =>
+      looksForPeople({ video: video.map((more) => ({ ...segment(null), ...more })), overlays: [overlays.map((more) => ({ ...segment(null), ...more }))], graphics });
+    // 字在第 2～4 秒：0～2 秒的片段碰不到，2～4 秒的碰得到。
+    expect(plan([{ start: 0, end: 2 }])).toBe(false);
+    expect(plan([{ start: 0, end: 2 }, { start: 2, end: 4 }])).toBe(true);
+    expect(plan([{ start: 2, end: 4 }], titles.slice(0, 1))).toBe(false);
+    expect(plan([{ start: 2, end: 4, ...green }])).toBe(false);
+    // 去背的片段、疊加的去背人像本來就要。
+    expect([plan([{ person: true }], []), plan([], [], [{ person: true }]), plan([], titles, [{ start: 2, end: 4 }])]).toEqual([true, true, false]);
   });
 });
 

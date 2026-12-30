@@ -127,6 +127,14 @@ describe("字卡", () => {
     expect(newGraphic({ ...fields, own: { panel: true, rotation: -8, still: true, whole: true } }).cut).toEqual({ align: "left", panel: true, rotation: -8, still: true, whole: true });
   });
 
+  it("躲在人後面：存成 under: \"person\"，沒開就不寫；不認得的值當作沒開，檢查時說得出來", () => {
+    const hidden = newGraphic({ ...fields, own: { align: "center", under: true } });
+    expect(hidden.cut).toEqual({ align: "center", under: "person" });
+    const views = graphicsOf({ motionGraphics: [hidden, { ...newGraphic(fields), id: "g2" }, { ...hidden, id: "g3", cut: { align: "center", under: "cat" } }] });
+    expect(views.map((view) => view.own!.under)).toEqual([true, false, false]);
+    expect([graphicProblem(hidden), graphicProblem({ ...hidden, cut: { under: "cat" } })]).toEqual([null, expect.stringContaining("躲在人後面")]);
+  });
+
   it("電腦版建立的（沒有 cut、選填欄位沒填）用 Editkin 的預設值", () => {
     const { cut: _own, fontFamily: _f, fontWeight: _w, outlineWidth: _o, shadowDepth: _s, ...plain } = newGraphic({ ...fields, kind: "title" });
     const [title, card] = graphicsOf({ motionGraphics: [plain, { ...plain, id: "g2", kind: "card" }] });

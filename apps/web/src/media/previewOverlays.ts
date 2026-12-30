@@ -9,8 +9,8 @@ import { isCutOut, segmentIndexAt, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { PreviewCutout } from "./previewCutout";
 import { PREVIEW_PIXELS, previewPixels } from "./previewStage";
-import { Stage, steadied, type FrameSource, type StageProject } from "./stage";
-import { TitlePainter } from "./titles";
+import { atRest, Stage, steadied, type FrameSource, type StageProject } from "./stage";
+import { isUnder, TitlePainter } from "./titles";
 
 export interface OverlayFrame {
   tracks: readonly (readonly VisualSegment[])[];
@@ -20,14 +20,6 @@ export interface OverlayFrame {
   box: Size;
   project: StageProject;
   playing: boolean;
-}
-
-/**
- * 停住時的樣子：不套轉場。剛好停在開頭（還在淡入）的話什麼都看不到，剛加上去、改了大小都會以為沒有用；
- * 播放時才照實際的動畫。字卡也是這樣。
- */
-function settled({ transitions: _, ...segment }: VisualSegment): VisualSegment {
-  return segment;
 }
 
 /** null：這一刻沒有東西；waiting：有，但畫面還沒讀好。 */
@@ -64,9 +56,9 @@ export class PreviewOverlays {
       const shown = this.pictures.at(slot, segment, linked, { time, fps: project.fps, playing: frame.playing, box: pixels }, slot);
       const picture = shown && shown !== "waiting" ? steadied(segment, shown, frame.media) : shown;
       const source = picture && picture !== "waiting" && isCutOut(segment)
-        ? this.cutoutOf(level).dress(segment, picture, { media: frame.media, box: pixels, use: slot, playing: frame.playing })
+        ? this.cutoutOf(level).dress(segment, picture, { media: frame.media, box: pixels, use: slot, playing: frame.playing, at: picture.still ?? picture.moment })
         : picture;
-      return source && { segment: frame.playing ? segment : settled(segment), source };
+      return source && { segment: frame.playing ? segment : atRest(segment), source };
     });
     this.pictures.keep((slot) => Number(slot.slice("overlay-".length)) < tracks.length);
     for (const [level, cutout] of this.cutouts) {
@@ -177,7 +169,7 @@ export class PreviewCaptions {
   }
 }
 
-/** 預覽上的字卡、貼圖：另一張透明的畫布（在字幕上面，和輸出的順序一樣）。 */
+/** 預覽上的字卡、貼圖：另一張透明的畫布（在字幕上面，和輸出的順序一樣）。躲在人後面的不在這裡，和主畫面一起畫（PreviewStage）。 */
 export class PreviewTitles {
   private painter: TitlePainter | null = null;
   private key = "";
@@ -197,7 +189,7 @@ export class PreviewTitles {
       this.canvas.height = size.height;
       this.blank = true;
     }
-    const visible = titles.filter((title) => time >= title.start && time < title.end);
+    const visible = titles.filter((title) => !isUnder(title) && time >= title.start && time < title.end);
     if (!visible.length && this.blank) return;
     const ctx = this.canvas.getContext("2d");
     if (!ctx) return;

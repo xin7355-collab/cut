@@ -36,6 +36,8 @@ export interface GraphicOwn {
   rotation: number;
   /** 一出現就是完成的樣子，不要進場動畫。 */
   still: boolean;
+  /** 躲在人後面：畫在主畫面的背景和人中間，人擋住的地方看不到字（人在哪由手機現算，不存）。 */
+  under: boolean;
 }
 
 export interface GraphicView {
@@ -79,12 +81,13 @@ const defaultOutline = (kind: string) => (kind === "card" ? 14 : 7);
 
 function graphicOwnOf(graphic: JsonObject): GraphicOwn | null {
   if (!isObject(graphic[OWN_KEY])) return null;
-  const { align, panel, rotation, still } = ownOf(graphic);
+  const { align, panel, rotation, still, under } = ownOf(graphic);
   return {
     align: ALIGNS.has(align) ? (align as GraphicAlign) : "left",
     panel: panel === true,
     rotation: isFiniteNumber(rotation) ? rotation : 0,
     still: still === true,
+    under: under === "person",
   };
 }
 
@@ -162,7 +165,7 @@ function ownGraphicProblem(graphic: JsonObject): string | null {
   if (!isObject(own)) return "掌鏡的字卡資料格式不對";
   if (!optional(own.align, (value) => ALIGNS.has(value)) || !optional(own.rotation, (value) => within(value, -360, 360))) return "字卡的對齊或角度不對";
   for (const key of ["panel", "still", "whole"] as const) if (!optional(own[key], (value) => typeof value === "boolean")) return "掌鏡的字卡資料格式不對";
-  return null;
+  return optional(own.under, (value) => value === "person") ? null : "「躲在人後面」的設定不對";
 }
 
 /** 手機建立一張字卡要給的欄位；其他必要欄位補 Editkin 的中性值。 */
@@ -186,7 +189,7 @@ export interface NewGraphicFields {
   backgroundColor: string;
   accentColor: string;
   animation: GraphicAnimation;
-  own: { align?: GraphicAlign; panel?: boolean; rotation?: number; still?: boolean; whole?: boolean };
+  own: { align?: GraphicAlign; panel?: boolean; rotation?: number; still?: boolean; under?: boolean; whole?: boolean };
 }
 
 /** 一張新的字卡：欄位順序照 Editkin 的 schema，跟電腦版加的放在一起看不出差別。 */
@@ -206,6 +209,7 @@ export function graphicOwnJson(own: NewGraphicFields["own"]): JsonObject {
   if (own.panel) json.panel = true;
   if (own.rotation) json.rotation = own.rotation;
   if (own.still) json.still = true;
+  if (own.under) json.under = "person";
   if (own.whole) json.whole = true;
   return json;
 }

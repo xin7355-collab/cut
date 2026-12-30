@@ -2,6 +2,7 @@ import { AudioSampleSource, CanvasSource, Mp4OutputFormat, Quality, canEncodeVid
 import { OUTPUT_SAMPLE_RATE } from "./audio";
 import { CaptionPainter } from "./captionPainter";
 import { GraderPool } from "./colorGl";
+import { looksForPeople } from "./cutoutFrames";
 import type { OpenedAsset } from "./decode";
 import { prepareExportAudio, type ExportAudio } from "./exportAudio";
 import {
@@ -13,10 +14,10 @@ import { edgeFade, programFade } from "./mastering";
 import { AUDIO_BITRATE, besideOf, estimateBytes, outputSize, videoBitrate, type QualityId } from "./plan";
 import { labelFonts } from "./sidePicture";
 import { Stage } from "./stage";
-import { TitlePainter } from "./titles";
+import { isUnder, TitlePainter, underAt } from "./titles";
 import { TrackFrames } from "./trackFrames";
 import { needsPrevious } from "./transitions";
-import { onVisionStatus, prepareVision, visionStatus } from "./vision";
+import { onVisionStatus, prepareVision, VisionError, visionStatus } from "./vision";
 import { measureVoice, voiceOf } from "./voiceMeter";
 import { holdReload } from "../lib/updateGate";
 
@@ -49,7 +50,9 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
   let target: OutputFile | null = null;
   let audio: ExportAudio | null = null;
   let stage: Stage | null = null;
+  /** 疊在最上面的字卡；躲在人後面的。各用一個：TitlePainter 每次只留著這一次畫到的字。 */
   let titles: TitlePainter | null = null;
+  let words: TitlePainter | null = null;
   /** 主畫面在第一個，後面是疊在上面的每一層。 */
   let tracks: TrackFrames[] = [];
   const graders = new GraderPool(() => notes.push(CPU_GRADE_NOTE));
@@ -84,7 +87,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0 });
     }
 
-    if ([...plan.video, ...plan.overlays.flat()].some((segment) => segment.person)) {
+    if (looksForPeople(plan)) {
       const report = () => {
         const status = visionStatus("segment");
         if (status.state === "loading") options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0, stage: "cutout", fraction: status.fraction });
@@ -92,6 +95,9 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       const stopReports = onVisionStatus(report);
       try {
         await prepareVision("segment");
+      } catch (error) {
+        if (!plan.graphics.some(isUnder) || !(error instanceof VisionError)) throw error;
+        throw new RenderError(`有字卡要躲在人後面，要先找出人在哪：${error.message} 趕時間的話，先把字卡的「躲在人後面」關掉再輸出。`);
       } finally {
         stopReports();
       }
@@ -152,6 +158,8 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     const started = performance.now();
     stage = new Stage(size, plan, graders);
     titles = new TitlePainter(size, plan);
+    words = new TitlePainter(size, plan);
+    const onTop = plan.graphics.filter((title) => !isUnder(title));
     const captions = new CaptionPainter(size, plan, { style: plan.captionStyle, karaoke: plan.karaoke, voice: voiceOf(plan.audio, media) });
     const context = { media, opened, graders, size, project: plan, fps: plan.fps, frameCount: plan.frameCount };
     const main = new TrackFrames(plan.video, context, "main");
@@ -163,9 +171,11 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
       for (let frame = windowStart; frame < windowEnd; frame += 1) {
         signal.throwIfAborted();
         const time = frame / plan.fps;
-        const picture = await main.at(frame);
+        const under = underAt(plan.graphics, time);
+        const picture = await main.at(frame, under.length > 0);
         // 全黑的那幾格（淡出淡入的轉場點）也要把這一格讀掉（at 裡面做了），下一格才對得上。
-        stage.draw(ctx, picture?.segment ?? null, picture?.source ?? null, time);
+        stage.draw(ctx, picture?.segment ?? null, picture?.source ?? null, time, under.length ? (to) => words!.draw(to, under, time) : undefined);
+        if (!under.length) words.clear();
         // 下一格就換段、而且下一段要和現在這一格合在一起轉場：趁還沒疊上別的東西先留一份。
         if (needsPrevious(main.entering(frame + 1)?.transitions)) stage.hold(canvas);
         for (const [level, track] of overlays.entries()) {
@@ -173,7 +183,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
           if (layer?.source) stage.overlay(ctx, layer.segment, layer.source, time, level);
         }
         captions.draw(ctx, plan.captions, time);
-        titles.draw(ctx, plan.graphics, time);
+        titles.draw(ctx, onTop, time);
         // 開頭從黑畫面淡入、結尾淡出到黑（字幕、字卡一起）：蓋一層半透明的黑。
         const visible = fadeIn > 0 || fadeOut > 0 ? edgeFade(time, plan.duration, fadeIn, fadeOut) : 1;
         if (visible < 1) {
@@ -194,6 +204,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     for (const track of tracks) await track.close();
     stage.dispose();
     titles.clear();
+    words.clear();
     await audio?.close();
     audio = null;
     const file = await target.finish(`${options.fileStem}.mp4`, "video/mp4");
@@ -206,6 +217,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     for (const track of tracks) await track.close().catch(() => undefined);
     stage?.dispose();
     titles?.clear();
+    words?.clear();
     graders.dispose();
     watch.stop();
     await audio?.close().catch(() => undefined);

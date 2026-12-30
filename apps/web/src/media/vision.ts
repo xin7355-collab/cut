@@ -2,10 +2,11 @@ import { useSyncExternalStore } from "react";
 import engineUrl from "@litertjs/core/wasm/litert_wasm_compat_internal.wasm?url";
 import detectUrl from "./models/efficientdet_lite0_int8.tflite?url";
 import segmentUrl from "./models/selfie_segmenter.tflite?url";
-import { closerLook, MASK_SIZE, WHOLE, type PersonMask, type Region } from "./cutout";
+import { closerLook, joinMasks, MASK_SIZE, WHOLE, type PersonMask, type Region } from "./cutout";
 import { releaseCanvas } from "./image";
 import { DETECT_SIZE, type Detection } from "./people";
 import type { Size } from "./placement";
+import { within } from "./sideBySide";
 import type { FrameSource } from "./stage";
 import type { Rect } from "./transitions";
 import type { VisionModel, VisionReply, VisionRequest } from "./visionWorker";
@@ -252,12 +253,19 @@ async function maskOf(current: Session, picture: FrameSource, region: Region): P
   return { pixels: new Uint8ClampedArray(pixels!), region };
 }
 
-/** 這一格裡人在哪。先看整張，人小的話把那一塊放大再看一次（cutout.ts closerLook）。picture 在算完之前要一直畫得出同一格。 */
+/** area 這一塊裡人在哪：先看一整塊，人小的話把那裡放大再看一次（cutout.ts closerLook）。 */
+async function lookAt(current: Session, picture: FrameSource, area: Region): Promise<PersonMask> {
+  const first = await maskOf(current, picture, area);
+  const closer = closerLook(first, (picture.width * area.width) / (picture.height * area.height));
+  return closer ? maskOf(current, picture, within(closer, area)) : first;
+}
+
+/** 這一格裡人在哪。picture 在算完之前要一直畫得出同一格。 */
 export function personIn(picture: FrameSource): Promise<PersonMask> {
   return compute("segment", async (current) => {
-    const first = await maskOf(current, picture, WHOLE);
-    const closer = closerLook(first, picture.width / picture.height);
-    return closer ? maskOf(current, picture, closer) : first;
+    const looks: PersonMask[] = [];
+    for (const cell of picture.cells ?? [WHOLE]) looks.push(await lookAt(current, picture, cell));
+    return looks.length === 1 ? looks[0]! : joinMasks(looks);
   });
 }
 

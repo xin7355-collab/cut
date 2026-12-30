@@ -1,7 +1,8 @@
-import { asObjects, graphicOwnJson, newGraphic, type GraphicAlign, type GraphicAnimation, type GraphicView, type JsonObject, type NewGraphicFields, type ProjectView } from "@cut/project-adapter";
+import { asObjects, graphicOwnJson, newGraphic, type GraphicAlign, type GraphicAnimation, type GraphicOwn, type GraphicView, type JsonObject, type NewGraphicFields, type ProjectView } from "@cut/project-adapter";
 import type { EditCommand, GraphicInput, GraphicPatch } from "@cut/editor-core";
 import type { Span } from "../state/selection";
 import type { Measure } from "./captions";
+import { BARELY_HIDDEN, hiddenShare, hidingSpot, WELL_HIDDEN, type Cover } from "./hideTitle";
 import { anchorCentre, anchorOf, overlaps, regrowTitle, titleBox, titleSpot, type Anchor, type PlacedBox } from "./overlayPlace";
 import type { Size } from "./placement";
 import { mainEnd } from "./plan";
@@ -65,10 +66,13 @@ export interface TitleTemplate {
   seconds: number;
   /** 放在哪個時間：播放頭、影片最後、整支都顯示。 */
   when: "playhead" | "ending" | "whole";
+  /** 躲在人後面。 */
+  under?: true;
 }
 
 export const TITLE_TEMPLATES: readonly TitleTemplate[] = [
   { id: "headline", label: "大標題", text: "大標題", look: look("yellow-outline"), size: 0.12, anchor: "top-center", animation: "pop", seconds: 3, when: "playhead" },
+  { id: "behind", label: "大字躲在人後面", text: "夏天", look: look("white-plain"), size: 0.3, anchor: "top-center", animation: "fade", seconds: 4, when: "playhead", under: true },
   { id: "text", label: "一般文字", text: "輸入文字", look: look("white-outline"), size: 0.07, anchor: "middle-center", animation: "fade", seconds: 3, when: "playhead" },
   { id: "price", label: "價格", text: "只要 $199", look: look("white-on-red"), size: 0.12, anchor: "bottom-center", animation: "spring_soft", seconds: 4, when: "playhead" },
   { id: "contact", label: "聯絡資訊", text: "電話：\n地址：", look: look("white-on-dark"), size: 0.055, anchor: "bottom-center", animation: "slide_up", seconds: 5, when: "playhead" },
@@ -123,11 +127,15 @@ export interface AddedTitle {
   command: EditCommand;
   id: string;
   span: Span;
+  /** 放在畫面的哪裡。 */
+  box: PlacedBox;
 }
 
 interface AddOptions {
   playhead: number;
   measure: Measure;
+  /** 播放頭那一格人擋到哪裡：要躲在人後面的字照它擺。沒有人、還不知道就照範本的位置。 */
+  cover?: Cover | null;
   newId?: () => string;
 }
 
@@ -157,30 +165,30 @@ function freeSpot(view: ProjectView, size: Size, anchor: Anchor, time: { timelin
   return box;
 }
 
-function added(view: ProjectView, label: string, base: Omit<NewGraphicFields, "id" | "x" | "y" | "width" | "timelineStart" | "duration">, anchor: Anchor, time: { timelineStart: number; duration: number }, { measure, newId = defaultId }: AddOptions): AddedTitle {
+function added(view: ProjectView, label: string, base: Omit<NewGraphicFields, "id" | "x" | "y" | "width" | "timelineStart" | "duration">, anchor: Anchor, time: { timelineStart: number; duration: number }, { measure, cover, newId = defaultId }: AddOptions): AddedTitle {
   const id = `graphic-${newId()}`;
   const text: TitleText = { ...base, x: 0, y: 0, width: 1, letterSpacing: 0, own: { align: base.own.align ?? "center", panel: base.own.panel ?? false, rotation: 0 } };
   const size = layoutTitle(text, view, measure);
-  const { cx, cy } = freeSpot(view, size, anchor, time, base.own.whole === true, measure);
+  const { cx, cy } = (base.own.under && cover && hidingSpot(cover, size, view)) || freeSpot(view, size, anchor, time, base.own.whole === true, measure);
   const graphic = newGraphic({ ...base, id, ...time, ...titleSpot(size, cx, cy, view) });
-  return { id, span: { start: time.timelineStart, duration: time.duration }, command: { type: "batch", label, commands: [{ type: "add_motion_graphic", graphic: graphic as GraphicInput }] } };
+  return { id, span: { start: time.timelineStart, duration: time.duration }, box: { cx, cy, width: size.width, height: size.height, rotation: 0 }, command: { type: "batch", label, commands: [{ type: "add_motion_graphic", graphic: graphic as GraphicInput }] } };
 }
 
 const alignFor = (anchor: Anchor): GraphicAlign => (anchor.endsWith("left") ? "left" : anchor.endsWith("right") ? "right" : "center");
 
 const shortSide = (project: Size) => Math.min(project.width, project.height);
 
-/** 大字最多排幾行、最小縮到畫面短邊的幾成：AI 寫的、用講的標題常有二三十個字，照原本的大小會蓋掉半個直式畫面。 */
+/** 大字最多排幾行、最小縮到畫面短邊的幾成：AI 寫的、用講的標題常有二三十個字，照原本的大小會蓋掉半個直式畫面。躲在人後面的盡量排成一行：兩行就有一行整個被擋住。 */
 const BIG_LINES = 3;
 const SMALLEST_BIG = 0.07;
 
-/** 從 size（畫面短邊的幾成）往下找排得進三行的字級（專案像素）；使用者自己換的行照算。本來就不大的字不動。 */
-function fittingSize(view: Size, words: string, panel: boolean, size: number, measure: Measure): number {
+/** 從 size（畫面短邊的幾成）往下找排得進 most 行的字級（專案像素）；使用者自己換的行照算。本來就不大的字不動。 */
+function fittingSize(view: Size, words: string, panel: boolean, size: number, measure: Measure, most = BIG_LINES): number {
   const lines = (fontSize: number) => layoutTitle({
     text: words, x: 0, y: 0, width: 1, fontSize, fontFamily: DEFAULT_FONT, fontWeight: 700, letterSpacing: 0, outlineWidth: 0, shadowDepth: 0, cornerRadius: 0,
     textColor: "", backgroundColor: "", accentColor: "", own: { align: "center", panel, rotation: 0 },
   }, view, measure).lines.length;
-  const allowed = Math.max(BIG_LINES, words.split("\n").length);
+  const allowed = Math.max(most, words.split("\n").length);
   const pixels = (share: number) => Math.round(share * shortSide(view));
   let share = size;
   while (share > SMALLEST_BIG + EPSILON && lines(pixels(share)) > allowed) share = Math.max(SMALLEST_BIG, share - 0.005);
@@ -188,7 +196,7 @@ function fittingSize(view: Size, words: string, panel: boolean, size: number, me
 }
 
 export function addTitle(view: ProjectView, template: TitleTemplate, words: string, options: AddOptions): AddedTitle {
-  const fontSize = fittingSize(view, words, template.look.panel, template.size, options.measure);
+  const fontSize = fittingSize(view, words, template.look.panel, template.size, options.measure, template.under ? 1 : BIG_LINES);
   const time = template.when === "playhead" ? spanWithin(view, options.playhead, template.seconds)
     : template.when === "ending" ? spanWithin(view, mainEnd(view), template.seconds)
       : { timelineStart: 0, duration: mainEnd(view) };
@@ -202,7 +210,7 @@ export function addTitle(view: ProjectView, template: TitleTemplate, words: stri
     fontWeight: 700,
     ...lookFields(template.look, fontSize),
     animation: template.animation,
-    own: { align: alignFor(template.anchor), panel: template.look.panel, still: whole, whole },
+    own: { align: alignFor(template.anchor), panel: template.look.panel, still: whole, under: template.under === true, whole },
   }, template.anchor, time, options);
 }
 
@@ -249,8 +257,9 @@ export function duplicateTitle(doc: JsonObject, view: Size, title: GraphicView, 
   const box = titleBox(title, view, measure);
   const step = box.height + 0.15 * title.fontSize;
   const below = box.cy + step + box.height / 2 <= view.height;
-  const graphic = { ...original, id, ...titleSpot(box, box.cx, box.cy + (below ? step : -step), view) };
-  return { id, span: title, command: { type: "batch", label: `複製${titleNoun(title)}`, commands: [{ type: "add_motion_graphic", graphic: graphic as GraphicInput }] } };
+  const cy = box.cy + (below ? step : -step);
+  const graphic = { ...original, id, ...titleSpot(box, box.cx, cy, view) };
+  return { id, span: title, box: { ...box, cy }, command: { type: "batch", label: `複製${titleNoun(title)}`, commands: [{ type: "add_motion_graphic", graphic: graphic as GraphicInput }] } };
 }
 
 /** 字卡面板上可以改的東西；沒寫的不動。 */
@@ -264,7 +273,12 @@ export interface TitleChange {
   backgroundColor?: string;
   rotation?: number;
   animation?: GraphicAnimation | "none";
+  /** 躲在人後面。 */
+  under?: boolean;
 }
+
+/** 還沒有手機設定的字卡（電腦加的）現在的樣子。 */
+const PLAIN_OWN: GraphicOwn = { align: "left", panel: false, rotation: 0, still: false, under: false };
 
 /** 改字、字級、樣式：連同重新量好的位置一起送，字卡才不會跑出畫面。沒有變的欄位不寫，什麼都沒變就是空的。 */
 export function titlePatch(title: GraphicView, change: TitleChange, view: Size, measure: Measure): GraphicPatch {
@@ -280,15 +294,16 @@ export function titlePatch(title: GraphicView, change: TitleChange, view: Size, 
     ...(change.backgroundColor ? { backgroundColor: change.backgroundColor } : {}),
     ...(change.animation && change.animation !== "none" ? { animation: change.animation } : {}),
   };
-  const before = title.own ?? { align: "left" as const, panel: false, rotation: 0, still: false };
-  const own = {
+  const before = title.own ?? PLAIN_OWN;
+  const own: GraphicOwn = {
     align: before.align,
     panel: change.look ? change.look.panel : before.panel,
     rotation: change.rotation ?? before.rotation,
     still: change.animation ? change.animation === "none" : before.still,
+    under: change.under ?? before.under,
   };
   // 電腦版建立的字卡沒有 cut：只改字、字級時不要幫它加上，電腦版才會照原本的方式排。
-  const needsOwn = title.own !== null || own.panel || own.rotation !== 0 || own.still;
+  const needsOwn = title.own !== null || own.panel || own.rotation !== 0 || own.still || own.under;
   const next: GraphicView = { ...title, ...fields, own: needsOwn ? own : null };
   const patch: GraphicPatch = { ...regrowTitle(title, next, view, measure) };
   for (const [key, value] of Object.entries(fields)) if (value !== title[key as keyof GraphicView]) patch[key] = value as string | number;
@@ -296,6 +311,23 @@ export function titlePatch(title: GraphicView, change: TitleChange, view: Size, 
   if (needsOwn && !(title.own && JSON.stringify(cut) === JSON.stringify(graphicOwnJson({ ...title.own, whole: title.whole })))) patch.cut = cut;
   for (const key of ["x", "y", "width"] as const) if (patch[key] === title[key]) delete patch[key];
   return patch;
+}
+
+/**
+ * 打開「躲在人後面」。cover：播放頭這一格人擋到哪裡；沒有人、還不知道是 null。
+ * 現在的位置剛好擋住一點就不動；碰不到人、被擋住太多才搬到頭頂的高度——搬過去反而擋住更多的話也不搬。
+ */
+export function hideTitlePatch(title: GraphicView, cover: Cover | null, view: Size, measure: Measure): GraphicPatch {
+  const patch = titlePatch(title, { under: true }, view, measure);
+  if (!cover) return patch;
+  // 電腦版加的字卡打開之後改成手機的排法，要用改過的來量。
+  const block = layoutTitle({ ...title, own: title.own ?? PLAIN_OWN }, view, measure);
+  const spot = hidingSpot(cover, block, view);
+  if (!spot) return patch;
+  const now = titleBox(title, view, measure);
+  const hidden = hiddenShare(cover, now, view);
+  const there = hiddenShare(cover, { ...now, width: block.width, height: block.height, ...spot }, view);
+  return hidden >= BARELY_HIDDEN && hidden <= Math.max(WELL_HIDDEN, there) ? patch : { ...patch, ...titleSpot(block, spot.cx, spot.cy, view) };
 }
 
 /** 放到九宮格的某一格；多行字的對齊跟著左、中、右。 */
@@ -313,7 +345,7 @@ export function moveTitlePatch(title: GraphicView, dx: number, dy: number, view:
 
 /** 整支都顯示：時間由指令自己對齊主畫面；取消時從播放頭起放 3 秒。 */
 export function wholeTitlePatch(view: ProjectView, title: GraphicView, whole: boolean, playhead: number): GraphicPatch {
-  const own = title.own ?? { align: "left" as const, panel: false, rotation: 0, still: false };
+  const own = title.own ?? PLAIN_OWN;
   return whole
     ? { timelineStart: 0, duration: mainEnd(view), cut: graphicOwnJson({ ...own, whole: true }) }
     : { ...spanWithin(view, playhead, 3), cut: graphicOwnJson(own) };

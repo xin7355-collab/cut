@@ -102,6 +102,8 @@
     拉頭尾 `media/clipDrag.ts`（像素換秒數，Node 可測）＋`components/ClipHandles.tsx`＋`state/useResize.ts`（拉的時候算草稿，放開才寫）＋`editor-core/src/resize.ts`（指令 `resize_clip`）。
   - 並排（0.23.0，一段放兩三個畫面，存 `cut.side`）：`media/sideBySide.ts`（排版）、`sideEdit.ts`（併、拆、換主要的）都 Node 可測＋`sidePicture.ts`（畫）＋`layerPictures.ts`（預覽的其他畫面）＋`components/SidePicker.tsx`；
     介面一次要改好幾步用 `state/useDraft.ts`（副本做完才換上去，一筆復原）。
+  - 標題躲在人後面（0.24.0，字卡的 `cut.under`）：`stage.ts` 的 `hidden()` 畫、`media/hideTitle.ts` 決定擺哪裡（Node 可測；用真正的畫法量哪裡會被擋住，不要另外換算座標）＋`components/HideTitle.tsx`。
+    給 AI 看的圖一律壓成正方形：新的畫面來源（`FrameSource.draw`）要整張一起壓扁，不能照新的比例重新裁，不然人的位置會對不上。
   - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
   - 疊加（0.14.0）：字卡與貼圖是 `motionGraphics`，圖片與子母畫面在另一條影片軌。規則 `media/titleStyles.ts`（樣式、範本）、`titles.ts`（排版、動畫）、
     `overlayPlace.ts`（九宮格、拖動）、`addOverlay.ts`、`slowZoom.ts`、`autoColor.ts` 都 Node 可測；單元測試的假專案在 `media/testing.ts`。

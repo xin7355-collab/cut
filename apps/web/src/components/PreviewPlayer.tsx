@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react";
-import { timelineOffsetAt, type JsonObject, type ProjectView } from "@cut/project-adapter";
+import { timelineOffsetAt, type GraphicView, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { takeSound } from "../media/audioOut";
 import { captionDrawStyle } from "../media/captions";
 import { gradeKey } from "../media/color";
@@ -9,7 +9,7 @@ import { duckGain } from "../media/mastering";
 import { blockedNote, guardPlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
 import { clipBox, hits, placeOf, titleBox, type PlacedBox } from "../media/overlayPlace";
 import {
-  besideOf, duckWindows, isAnimated, isStepped, mainVolumes, overlaySegments, segmentIndexAt, sourceSizeOf, sourceTimeAt, titlesOf, trackSounds, visualSegments, type Segment, type VisualSegment,
+  besideOf, duckWindows, isAnimated, isStepped, mainVolumes, needsPerson, overlaySegments, segmentIndexAt, sourceSizeOf, sourceTimeAt, titlesOf, trackSounds, visualSegments, type Segment, type VisualSegment,
 } from "../media/plan";
 import { PLAYER_COUNT, PreviewSounds, setPlaybackSpeed } from "../media/previewSounds";
 import { PreviewCaptions, PreviewOverlays, PreviewTitles } from "../media/previewOverlays";
@@ -17,7 +17,7 @@ import { CPU_PREVIEW_INTERVAL_MS, CPU_PREVIEW_PIXELS, PREVIEW_PIXELS, PreviewSta
 import { cssPlacementOf, type Size } from "../media/placement";
 import { labelFonts } from "../media/sidePicture";
 import { framingAt, needsStage, segmentEffectAt } from "../media/stage";
-import { measureText } from "../media/titles";
+import { isUnder, measureText, underAt } from "../media/titles";
 import { containRect, NO_EFFECT, outward, type Rect } from "../media/transitions";
 import { useFonts } from "../media/useFonts";
 import { useVoice } from "../media/useVoice";
@@ -107,7 +107,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const ducks = useMemo(() => duckWindows(view), [view]);
   const overlays = useMemo(() => overlaySegments(view), [view]);
   const titles = useMemo(() => titlesOf(view), [view]);
-  const staged = useMemo(() => needsStage(segments, view, ({ assetId }) => sourceSizeOf(view, media, assetId)), [segments, view, media]);
+  const staged = useMemo(() => needsStage(segments, view, ({ assetId }) => sourceSizeOf(view, media, assetId), titles), [segments, view, media, titles]);
   const style = useMemo(() => captionDrawStyle(doc), [doc]);
   const words = useMemo(() => [...titles, ...labelFonts(segments)], [titles, segments]);
   const fontEpoch = useFonts(style, view.captions, words);
@@ -170,8 +170,9 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     const linked = media.get(assetId);
     return note ?? (linked ? blockedNote(linked.file, linked.info.kind) : null);
   }, null);
-  /** 播放頭這一刻有要用 AI 去背的畫面。 */
+  /** 播放頭這一刻有要用 AI 去背的畫面；有要躲在人後面的字。 */
   const cutsPerson = [currentSegment, ...overlays.map((list) => list[segmentIndexAt(list, shown)])].some((segment) => segment?.person);
+  const hidesTitle = currentSegment !== null && needsPerson(currentSegment, underAt(titles, shown).length > 0);
 
   const seek = useCallback((element: HTMLVideoElement, target: number) => {
     // 還在讀檔或上一次跳轉還沒完成時先記著：連續拖動時只跳到最後的位置，不排一長串跳轉。
@@ -244,9 +245,16 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     if (engine.cpu) memo.lastCpu = performance.now();
   }, []);
 
+  /** 字卡；正在拖的那一張照手指的位置。 */
+  const movedTitles = useCallback((): readonly GraphicView[] => {
+    const { titles: cards, view: project } = latest.current;
+    const move = drag.current;
+    return move ? cards.map((card) => (isSelected(move.selection, "graphic", card.id) ? { ...card, x: card.x + move.dx / project.width, y: card.y + move.dy / project.height } : card)) : cards;
+  }, []);
+
   /** 疊在主畫面上的東西：子母畫面、圖片，再上面是字幕、字卡。正在拖的那一個照手指的位置畫。 */
   const paintOver = useCallback((time: number) => {
-    const { overlays: tracks, titles: cards, media: library, view: project, box: size } = latest.current;
+    const { overlays: tracks, media: library, view: project, box: size } = latest.current;
     const move = drag.current;
     const shifted = (segment: VisualSegment): VisualSegment => {
       if (!move || !isSelected(move.selection, "clip", segment.clipId)) return segment;
@@ -262,11 +270,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       playing: state.current.mode !== null,
     });
     captionPlayer.current?.paint(project.captions, latest.current.looks, time, size, project, state.current.mode !== null);
-    titlePlayer.current?.paint(
-      move ? cards.map((card) => (isSelected(move.selection, "graphic", card.id) ? { ...card, x: card.x + move.dx / project.width, y: card.y + move.dy / project.height } : card)) : cards,
-      time, size, project, state.current.mode !== null,
-    );
-  }, []);
+    titlePlayer.current?.paint(movedTitles(), time, size, project, state.current.mode !== null);
+  }, [movedTitles]);
 
   /**
    * 套上播放頭那一格的位置（縮放、旋轉、位移、不透明度）與轉場效果（和輸出同一套公式：placement.ts、transitions.ts）。
@@ -297,6 +302,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
         element: segment?.kind === "image" ? photo.current : video.current,
         expected: Boolean(linked && mediaUrl(linked)),
         playing: state.current.mode !== null,
+        titles: movedTitles(),
       });
       return;
     }
@@ -310,7 +316,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     // 閃白只加亮畫面內容、不含黑邊（和輸出一樣）。
     if (effect.flash <= 0 || !rect) glow.style.display = "none";
     else Object.assign(glow.style, px(rect), { display: "block", opacity: String(effect.flash) });
-  }, [paintGrade, paintOver]);
+  }, [movedTitles, paintGrade, paintOver]);
 
   // 換成用畫布畫（或換回來）：畫布蓋在影片上面，影片變透明但繼續播。
   useEffect(() => {
@@ -584,6 +590,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   useEffect(() => {
     captionPlayer.current?.refresh();
     titlePlayer.current?.refresh();
+    stage.current?.refresh();
   }, [fontEpoch]);
 
   // 停住時、片段或畫面大小改了：照播放頭那一格重新畫。
@@ -671,6 +678,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     })),
   ];
   const chosen = selection && !playing && box.width ? placedAt(shown).find((item) => isSelected(selection, item.selection.kind, item.selection.id)) : undefined;
+  const chosenTitle = chosen && titles.find(({ id }) => id === chosen.selection.id);
   const scale = box.width / view.width;
 
   /** 點畫面上的字卡、圖片就選它；點空白的地方取消。主畫面的片段在時間軸上選。 */
@@ -715,7 +723,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
           <canvas ref={graded} className="pointer-events-none absolute hidden" aria-hidden="true" data-testid="preview-graded" />
           {/* 閃白：plus-lighter 是把顏色加上去（和輸出一樣，不是蓋一層白）；Safari 9.1、Chrome 100 起支援（MDN 相容性資料）。 */}
           <div ref={flash} className="pointer-events-none absolute hidden bg-white [mix-blend-mode:plus-lighter]" aria-hidden="true" />
-          {/* 滑動、溶解、模糊這類轉場、去背、並排：整個畫面用畫布畫（PreviewStage），蓋在影片上面。 */}
+          {/* 滑動、溶解、模糊這類轉場、去背、並排、字躲在人後面：整個畫面用畫布畫（PreviewStage），蓋在影片上面。 */}
           {staged ? (
             <>
               <div ref={stageHost} className="pointer-events-none absolute inset-0 opacity-0" aria-hidden="true" data-testid="preview-beside" />
@@ -731,17 +739,6 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
         ) : null}
         {hasCaptions ? <canvas ref={captionCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-captions" /> : null}
         {hasTitles ? <canvas ref={titleCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-titles" /> : null}
-        {cutsPerson ? <VisionNote onRetry={() => paint(latest.current.shown, true)} /> : null}
-        {!anyLinked ? (
-          <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
-        ) : currentMissing || besideMissing ? (
-          <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-amber-200">{besideMissing ? "並排的畫面有一個還沒連結" : currentSegment?.kind === "image" ? "這張照片還沒連結" : "這段影片還沒連結"}</p>
-        ) : currentBlocked ? (
-          <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 space-y-2 text-center text-sm text-amber-200" data-testid="preview-blocked">
-            <p>{currentBlocked.text}</p>
-            {currentBlocked.retry ? <Button onClick={retryPreview}>再試一次預覽</Button> : null}
-          </div>
-        ) : null}
         {chosen ? (
           <PreviewHandle
             key={chosen.selection.id}
@@ -752,10 +749,24 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
             label={chosen.label}
             onDrag={(move) => {
               drag.current = move && { selection: chosen.selection, ...move };
-              paintOver(shown);
+              // 躲在人後面的字和主畫面畫在同一張畫布上：要整個重畫。
+              if (chosenTitle && isUnder(chosenTitle)) paint(shown, true);
+              else paintOver(shown);
             }}
             onDrop={(dx, dy) => onMove?.(chosen.selection, dx, dy)}
           />
+        ) : null}
+        {/* 說明放在外框上面：剛加上去的字卡是選起來的，外框蓋住「再試一次」就按不到。 */}
+        {cutsPerson || hidesTitle ? <VisionNote title={!cutsPerson} onRetry={() => paint(latest.current.shown, true)} /> : null}
+        {!anyLinked ? (
+          <p className="pointer-events-none absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
+        ) : currentMissing || besideMissing ? (
+          <p className="pointer-events-none absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-amber-200">{besideMissing ? "並排的畫面有一個還沒連結" : currentSegment?.kind === "image" ? "這張照片還沒連結" : "這段影片還沒連結"}</p>
+        ) : currentBlocked ? (
+          <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 space-y-2 text-center text-sm text-amber-200" data-testid="preview-blocked">
+            <p>{currentBlocked.text}</p>
+            {currentBlocked.retry ? <Button onClick={retryPreview}>再試一次預覽</Button> : null}
+          </div>
         ) : null}
         {overlay}
       </div>

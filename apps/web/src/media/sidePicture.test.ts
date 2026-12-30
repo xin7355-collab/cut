@@ -87,6 +87,18 @@ describe("sidePicture：把好幾個畫面畫成一張", () => {
     }
   });
 
+  it("整張被壓扁時（給 AI 看的一律壓成正方形）格子裡的畫面跟著壓扁，不是重新裁一次：人的位置才對得上", () => {
+    const { ctx, drawn, picture } = paper();
+    const zoomed = sideOf([cell("a", PORTRAIT, { x: 0.2, y: 0.8, zoom: 1.4 }), cell("b", { width: 500, height: 200 })], { layout: "columns" });
+    const source = sidePicture(zoomed, panelOf(segment("a"), zoomed, new Map(), WIDE), [picture("甲", PORTRAIT), picture("乙", { width: 500, height: 200 })], WIDE, 3);
+    source.draw(ctx, FULL);
+    source.draw(ctx, { x: 10, y: 20, width: 1920, height: 540 });
+    // 只有高變一半：每一格、每張畫面都要剛好這樣。
+    const shrunk = ({ x, y, width, height }: Rect) => round({ x: 10 + x, y: 20 + y / 2, width, height: height / 2 });
+    expect(drawn.slice(2).map(({ rect }) => round(rect))).toEqual(drawn.slice(0, 2).map(({ rect }) => shrunk(rect)));
+    expect(source.cells).toEqual([{ x: 0, y: 0, width: 0.5, height: 1 }, { x: 0.5, y: 0, width: 0.5, height: 1 }]);
+  });
+
   it("還沒讀好、沒連結的那一格是深灰的，不是整張黑掉", () => {
     const { ctx, drawn, picture } = paper();
     sidePicture(side, panel, [null, picture("乙", PORTRAIT)], WIDE, 3).draw(ctx, FULL);

@@ -63,8 +63,8 @@ export class TrackFrames {
     this.cutouts = new CutoutSupply(context.media, context.size, use);
   }
 
-  /** 第 frame 格要畫哪一段、什麼畫面；空隙是 null。每一格都要依序呼叫一次：解碼器只能往後讀。 */
-  async at(frame: number): Promise<{ segment: VisualSegment; source: FrameSource | null } | null> {
+  /** 第 frame 格要畫哪一段、什麼畫面；空隙是 null。每一格都要依序呼叫一次：解碼器只能往後讀。under：這一格有字躲在人後面，人在哪也要一起準備好。 */
+  async at(frame: number, under = false): Promise<{ segment: VisualSegment; source: FrameSource | null } | null> {
     const index = segmentIndexAt(this.segments, frame / this.context.fps, this.hint);
     const segment = index >= 0 ? this.segments[index]! : null;
     if (index !== this.index) {
@@ -83,11 +83,12 @@ export class TrackFrames {
       const { panel, tracks, still } = this.beside;
       const pictures = await Promise.all(tracks.map((track) => track.at(frame)));
       const { project, fps } = this.context;
-      return { segment, source: sidePicture(segment.side, panel, pictures.map((picture) => picture?.source ?? null), project, frame / fps, still) };
+      const picture = sidePicture(segment.side, panel, pictures.map((one) => one?.source ?? null), project, frame / fps, still);
+      return { segment, source: await this.cutouts.dress(segment, picture, under) };
     }
     const { reader } = this;
     const source = segment && reader ? await this.read(segment, frame, () => reader.next()) : null;
-    return segment && { segment, source: source && (await this.cutouts.dress(segment, steadied(segment, source, this.context.media))) };
+    return segment && { segment, source: source && (await this.cutouts.dress(segment, steadied(segment, source, this.context.media), under)) };
   }
 
   /** 解不開時說得出是哪一支、時間軸第幾秒。 */

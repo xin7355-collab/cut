@@ -23,6 +23,12 @@ export type TitleText = Pick<GraphicView,
   | "text" | "x" | "y" | "width" | "fontSize" | "fontFamily" | "fontWeight" | "letterSpacing" | "outlineWidth" | "shadowDepth" | "cornerRadius"
   | "textColor" | "backgroundColor" | "accentColor"> & { own: { align: GraphicAlign; panel: boolean; rotation: number } | null };
 
+/** 躲在人後面的字卡：和主畫面一起畫（stage.ts），不是疊在最上面。 */
+export const isUnder = (title: Pick<GraphicView, "own">): boolean => title.own?.under === true;
+
+/** time 這一刻看得到的、躲在人後面的字卡。 */
+export const underAt = (titles: readonly GraphicView[], time: number): GraphicView[] => titles.filter((title) => isUnder(title) && titleFrameAt(title, time) !== null);
+
 /** 排好的文字，單位都是專案像素，從整塊的左上角算起。 */
 export interface TitleBlock extends Size {
   /** 每一行的位置；y 是那一行的中線。 */

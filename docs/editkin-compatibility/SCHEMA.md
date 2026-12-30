@@ -231,7 +231,7 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊�
 { "timelineStart": 0, "sourceStart": 1, "duration": 2, "cut": { "time": { "source": 4, "rate": 2, "sound": "tape" } } }
 ```
 
-片段、專案、字卡、字幕的其他設定（0.14.0；字幕的兩項是 0.15.0，聲音的兩項是 0.16.0，去背與跟著人的三項是 0.17.0，防手震是 0.18.0，並排是 0.23.0）：
+片段、專案、字卡、字幕的其他設定（0.14.0；字幕的兩項是 0.15.0，聲音的兩項是 0.16.0，去背與跟著人的三項是 0.17.0，防手震是 0.18.0，並排是 0.23.0，躲在人後面是 0.24.0）：
 
 | 位置 | 欄位 | 說明 |
 |---|---|---|
@@ -249,6 +249,7 @@ Editkin 0.15 沒有的功能（變速、倒轉、定格、慢慢推近、模糊�
 | 字卡 | `cut.align` | 多行字對齊：`left`、`center`、`right`；也用來分辨「手機加的」和「電腦加的」（電腦的照 Editkin 的排法） |
 | 字卡 | `cut.panel` | `true` = `backgroundColor` 是文字後面的底色；沒有就是描邊的顏色（Editkin 的意思） |
 | 字卡 | `cut.rotation`、`cut.still` | 順時針幾度；`true` = 不要進場、退場動畫 |
+| 字卡 | `cut.under` | `person` = 字躲在人後面：畫在背景和人中間（主畫面的人；綠幕的片段是留下來的東西）。每一格人在哪由手機現算，不存 |
 | 專案（最上層） | `cut.karaoke` | `{ "mode": "word", "color": "#FFE14D" }`：講到哪個字，哪個字變色。`word` 唸到的字變色、`fill` 唸過的字都變色、`box` 唸到的字加底色（`color` 是底色）、`reveal` 唸到才出現 |
 | 字幕 | `cut.style` | 這一句和整部片不一樣的地方：`color`、`outlineColor`、`outlineWidth`、`backgroundColor`、`fontFamily`、`alignment`、`marginV`、`bold`、`italic`（意思和 `captionStyle` 一樣），加上 `scale`（字是整部片的幾倍大，0.3～4） |
 

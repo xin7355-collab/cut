@@ -55,6 +55,7 @@ export function sidePicture(side: SideView, panel: SidePanel, sources: readonly 
   return {
     width: project.width,
     height: project.height,
+    cells: rects,
     ...(still === undefined ? {} : { still }),
     draw(ctx, rect) {
       cells.forEach(({ segment, crop }, index) => {
@@ -66,7 +67,7 @@ export function sidePicture(side: SideView, panel: SidePanel, sources: readonly 
         ctx.clip();
         if (source) {
           const zoom = segment.motion ? zoomAt(segment.motion, (time - segment.start) / (segment.end - segment.start)) : 1;
-          source.draw(ctx, coverRect(source, area, zoom === 1 ? crop : { ...crop, zoom: crop.zoom * zoom }));
+          source.draw(ctx, squeezed(area, (cell) => coverRect(source, cell, zoom === 1 ? crop : { ...crop, zoom: crop.zoom * zoom }), rect.width / rect.height / (project.width / project.height)));
         } else {
           ctx.fillStyle = EMPTY_CELL;
           ctx.fillRect(area.x, area.y, area.width, area.height);
@@ -84,6 +85,15 @@ export async function sideStill(segment: VisualSegment, side: SideView, media: R
   const sources: (FrameSource | null)[] = [];
   for (const cell of panel.cells) sources.push(await read(cell.segment));
   return sidePicture(side, panel, sources, project, time);
+}
+
+/**
+ * 整張被壓扁時（squeeze：寬高比變成原本的幾倍；給 AI 看的圖一律壓成正方形），格子裡的畫面要跟著一起壓扁，不是照壓扁後的格子重新裁一次——
+ * 那樣 AI 看到的人和真正畫出來的人位置不同，遮罩就對不上。
+ */
+function squeezed(area: Rect, cover: (area: Rect) => Rect, squeeze: number): Rect {
+  const { x, y, width, height } = cover({ ...area, x: area.x / squeeze, width: area.width / squeeze });
+  return { x: x * squeeze, y, width: width * squeeze, height };
 }
 
 /** 不是最右邊、最下面的格子往外多一點，下一格會蓋上來。 */

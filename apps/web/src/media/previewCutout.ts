@@ -3,7 +3,7 @@ import { behindZoom } from "./cutoutFrames";
 import { canvasOf, rasterizeImage, rasterSize, releaseCanvas } from "./image";
 import { rasterSource } from "./frames";
 import type { LinkedMedia } from "./library";
-import { isCutOut, type VisualSegment } from "./plan";
+import { needsPerson, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { RasterCache } from "./rasterCache";
 import { stillZoom, type FrameSource } from "./stage";
@@ -24,15 +24,20 @@ export interface DressContext {
   box: Size;
   use: GradeUse;
   playing: boolean;
+  /** 有字躲在人後面（或快要出現了）：沒有去背的片段也要知道人在哪。 */
+  under?: boolean;
+  /** 現在是哪一張（影片的哪一格、哪一張照片）：一樣就不用再看一次。 */
+  at: unknown;
 }
 
 /**
- * 預覽的去背（主畫面、每一層疊加各用一個）。AI 看一格要十幾到幾十毫秒，影片卻一直在走：
+ * 預覽的去背、躲在人後面的字（主畫面、每一層疊加各用一個）。AI 看一格要十幾到幾十毫秒，影片卻一直在走：
  * 把送去看的那一格留一份，看完拿「那一格＋它自己的遮罩」來畫。畫面會慢一兩格，但是人和遮罩一定對得上；
  * 把上一格的遮罩套在這一格上的話，人一動，旁邊就露出背景、手少一塊。
  */
 export class PreviewCutout {
-  private shown: { key: string; assetId: string; canvas: HTMLCanvasElement; source: FrameSource } | null = null;
+  /** 看好的那一格；scene：是哪一支影片（並排的是哪一段）。 */
+  private shown: { key: string; scene: string; canvas: HTMLCanvasElement; source: FrameSource } | null = null;
   private spare: HTMLCanvasElement | null = null;
   private busy = false;
   private lastLook = 0;
@@ -46,20 +51,26 @@ export class PreviewCutout {
 
   /** 這一刻要畫的畫面，去背要用的都帶在上面。waiting：馬上就好，先留著上一張；AI 還在下載、不能用時照原樣畫。 */
   dress(segment: VisualSegment, source: FrameSource, context: DressContext): FrameSource | "waiting" {
-    if (!isCutOut(segment)) return source;
+    const person = needsPerson(segment, context.under ?? false);
+    // 不用找人了就把看好的那一格丟掉：留到下一次要用的時候，會先閃一下好幾秒前的畫面。
+    if (!person) this.forget();
     const behind = this.behindOf(segment, context);
     if (behind === "waiting") return "waiting";
-    const picture = segment.person ? this.personOf(segment, source, context) : source;
+    const picture = person ? this.personOf(segment, source, context) : source;
     return picture === "waiting" ? "waiting" : { ...picture, ...(behind ? { behind } : {}) };
   }
 
   dispose(): void {
     this.disposed = true;
     this.photos.dispose();
-    releaseCanvas(this.shown?.canvas ?? null);
+    this.forget();
     releaseCanvas(this.spare);
-    this.shown = null;
     this.spare = null;
+  }
+
+  private forget(): void {
+    releaseCanvas(this.shown?.canvas ?? null);
+    this.shown = null;
   }
 
   private behindOf(segment: VisualSegment, { media, box, use }: DressContext): FrameSource | "waiting" | null {
@@ -72,19 +83,19 @@ export class PreviewCutout {
     return raster === "waiting" ? "waiting" : raster && rasterSource(raster);
   }
 
-  private personOf(segment: VisualSegment, source: FrameSource, { box, playing }: DressContext): FrameSource | "waiting" {
+  private personOf(segment: VisualSegment, source: FrameSource, { box, playing, at }: DressContext): FrameSource | "waiting" {
     const { state } = visionStatus("segment");
     if (state === "failed") return source;
-    const { assetId } = segment;
+    const scene = segment.side ? segment.clipId : segment.assetId;
     const size = rasterSize(source, box, zoomStep(stillZoom(segment)));
-    const key = [assetId, source.moment ?? 0, size.width, size.height].join("|");
-    if (this.shown?.key !== key) this.look(key, assetId, source, size, playing);
+    const key = [scene, at, size.width, size.height].join("|");
+    if (this.shown?.key !== key) this.look(key, scene, source, size, playing);
     // 同一支影片的上一格先頂著：最多差幾十毫秒，看不出來。
-    if (this.shown?.assetId === assetId) return this.shown.source;
+    if (this.shown?.scene === scene) return this.shown.source;
     return state === "ready" ? "waiting" : source;
   }
 
-  private look(key: string, assetId: string, source: FrameSource, size: Size, playing: boolean): void {
+  private look(key: string, scene: string, source: FrameSource, size: Size, playing: boolean): void {
     if (this.busy || (playing && performance.now() - this.lastLook < LOOK_INTERVAL_MS)) return;
     this.busy = true;
     this.lastLook = performance.now();
@@ -94,11 +105,12 @@ export class PreviewCutout {
     canvas.height = size.height;
     const whole = { x: 0, y: 0, ...size };
     source.draw(canvas.getContext("2d")!, whole);
-    const kept: FrameSource = { width: source.width, height: source.height, draw: (ctx, rect) => ctx.drawImage(canvas, rect.x, rect.y, rect.width, rect.height) };
+    // 其他的照舊（濾鏡套過了沒、並排標的字）：只有畫面換成留下來的這一份。
+    const kept: FrameSource = { ...source, draw: (ctx, rect) => ctx.drawImage(canvas, rect.x, rect.y, rect.width, rect.height) };
     void personIn(kept)
       .then((person) => {
         this.spare = this.shown?.canvas ?? null;
-        this.shown = { key, assetId, canvas, source: { ...kept, person } };
+        this.shown = { key, scene, canvas, source: { ...kept, person } };
       })
       // 為什麼失敗、可以怎麼做，由畫面上的說明（VisionNote）講。
       .catch(() => {

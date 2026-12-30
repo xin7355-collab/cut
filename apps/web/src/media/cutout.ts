@@ -275,6 +275,26 @@ export function closerLook({ pixels }: PersonMask, ratio: number): Region | null
   return region.width * region.height >= LOOK_SKIP ? null : region;
 }
 
+/** 並排：每一格分開看好的遮罩，拼回整張的一份。遮罩都比整張細，落在同一點的取平均，細的地方才不會剛好漏掉。 */
+export function joinMasks(looks: readonly PersonMask[]): PersonMask {
+  const sum = new Float32Array(MASK_SIZE * MASK_SIZE * 4);
+  const count = new Uint16Array(MASK_SIZE * MASK_SIZE);
+  const place = (from: number, length: number, index: number) => Math.min(MASK_SIZE - 1, Math.floor((from + ((index + 0.5) / MASK_SIZE) * length) * MASK_SIZE));
+  for (const { pixels, region } of looks) {
+    for (let row = 0; row < MASK_SIZE; row += 1) {
+      const y = place(region.y, region.height, row);
+      for (let column = 0; column < MASK_SIZE; column += 1) {
+        const to = y * MASK_SIZE + place(region.x, region.width, column);
+        const from = (row * MASK_SIZE + column) * 4;
+        count[to]! += 1;
+        for (let channel = 0; channel < 4; channel += 1) sum[to * 4 + channel]! += pixels[from + channel]!;
+      }
+    }
+  }
+  // 沒看過的地方沒有人（0）。
+  return { pixels: Uint8ClampedArray.from(sum, (value, index) => value / (count[index >> 2]! || 1)), region: WHOLE };
+}
+
 /**
  * 模糊背景要先把人拿掉（不然人的顏色會暈到旁邊，看起來像發光）：要擦掉的範圍，畫成一張「越不透明擦越多」的圖。
  * 邊緣多擦一點，寧可少一圈背景，也不要留下人的顏色。

@@ -331,6 +331,7 @@ describe("容易聽錯的", () => {
       ["換成我自己的音樂", "背景音樂"], ["把背景換成海邊", "去背"], ["英文字幕", "翻譯"], ["復原", "復原"], ["存起來", "匯出"], ["旁白大聲一點", "旁白"], ["剪成五段", "分割"], ["幫我想一個標題", "發文的標題"],
       ["節奏跟著音樂", "卡點"], ["留下有小孩的畫面", "看不懂畫面"], ["去掉雜音", "人聲降噪"], ["最後定格", "速度"],
       ["畫面填滿", "點那一段"], ["拉近一點", "慢慢推近"], ["片頭放店名", "標題要寫什麼"], ["只要小孩笑的地方", "看不懂畫面"], ["留下有笑的鏡頭", "看不懂畫面"], ["切蛋糕那幕放最前面", "看不懂畫面"], ["車牌碼一下", "打馬賽克"],
+      ["標題放在人後面", "大字躲在人後面"], ["讓字躲在人的背後", "大字躲在人後面"], ["字卡放到我後面", "大字躲在人後面"],
     ] as const) expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining(place) as string], unknown: [] });
     expect(heard("字幕換成白色字黑色底")).toEqual({ orders: [{ do: "caption_color", color: "white" }], hints: [expect.stringContaining("底色") as string], unknown: [] });
     expect(heard("找玩水的精彩畫面")).toEqual({ orders: [{ do: "shorten", seconds: 90 }], hints: [expect.stringContaining("看不懂畫面") as string], unknown: [] });

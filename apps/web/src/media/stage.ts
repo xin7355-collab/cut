@@ -1,10 +1,11 @@
-import { followAt, maxZoom, steadyAt, zoomAt, type Backdrop, type ClipShape, type TransformView } from "@cut/project-adapter";
+import { followAt, maxZoom, steadyAt, zoomAt, type Backdrop, type ClipShape, type GraphicView, type TransformView } from "@cut/project-adapter";
 import type { GraderPool, GradeUse } from "./colorGl";
-import { eraserPixels, MASK_SIZE, type Cut, type PersonMask } from "./cutout";
+import { eraserPixels, MASK_SIZE, type Cut, type PersonMask, type Region } from "./cutout";
 import { canvasOf, releaseCanvas } from "./image";
 import type { LinkedMedia } from "./library";
-import { isCutOut, sourceTimeAt, type VisualSegment } from "./plan";
+import { isCutOut, sourceTimeAt, zoomsInside, type VisualSegment } from "./plan";
 import { fillScale, followed, inverseOf, pictureMapping, placementOf, type Placement, type Size } from "./placement";
+import { isUnder } from "./titles";
 import {
   containRect, frameEffectAt, heldTransitionAt, needsPrevious, NO_EFFECT, type FrameEffect, type HeldTransition, type Rect,
 } from "./transitions";
@@ -27,6 +28,8 @@ export interface FrameSource {
   still?: unknown;
   /** 人像去背：這一格裡人在哪；還沒算好是沒有（照原樣畫）。 */
   person?: PersonMask;
+  /** 這張是好幾個畫面拼起來的（並排）：每一格在哪。找人要一格一格看，不同的場景擠在一張裡，AI 常常少認一塊。 */
+  cells?: readonly Region[];
   /** 去背後放在後面的照片。 */
   behind?: FrameSource;
   /** 把整張畫面畫進目前座標系的這個範圍。 */
@@ -50,19 +53,22 @@ const GRADE_STEP = 64;
 
 type Context = CanvasRenderingContext2D;
 
+/** 把躲在人後面的字畫到畫布上（TitlePainter）；這一刻沒有這種字就不用給。 */
+export type DrawUnder = (ctx: Context) => void;
+
 /**
  * 主畫面的預覽要不要用畫布畫：有「前後兩段同時出現」或模糊、故障感的轉場，空的地方要放東西，去背，用 CSS 做不出來；
  * 防手震每一格移的都不一樣，用 CSS 移的話會和 <video> 換格的時間對不上，反而更抖。
  * 手機上做的專案預設放模糊的背景：每一段都剛好蓋滿的話看不到它，照樣用 <video>，手機才不會白白變燙。
- * sizeOf：這一段的影片、照片本身多大；還不知道的當作會露出來。
+ * sizeOf：這一段的影片、照片本身多大；還不知道的當作會露出來。titles：有字躲在人後面的話，要夾在背景和人中間畫。
  */
-export function needsStage(segments: readonly VisualSegment[], project: Size & Pick<StageProject, "backdrop">, sizeOf: (segment: VisualSegment) => Size | null): boolean {
+export function needsStage(segments: readonly VisualSegment[], project: Size & Pick<StageProject, "backdrop">, sizeOf: (segment: VisualSegment) => Size | null, titles: readonly GraphicView[]): boolean {
   const { backdrop } = project;
   const covered = (segment: VisualSegment) => {
     const source = sizeOf(segment);
     return source !== null && covers(source, segment.transform, project, project);
   };
-  return (backdrop === "blur" ? !segments.every(covered) : backdrop !== null)
+  return (backdrop === "blur" ? !segments.every(covered) : backdrop !== null) || titles.some(isUnder)
     || segments.some((segment) => segment.side !== undefined || isCutOut(segment) || segment.steady !== undefined || needsPrevious(segment.transitions)
       || [segment.transitions?.in, segment.transitions?.out].some((item) => item?.kind === "blur" || item?.kind === "glitch"));
 }
@@ -88,8 +94,16 @@ export function segmentEffectAt(segment: VisualSegment, time: number): FrameEffe
 
 /** 這一刻畫出來的樣子只看影片放到哪一格：沒有正在轉場、慢慢推近（並排的是每一格自己推近）、跟著人走，也不用等去背算好。step 是一格多長。 */
 export function settledAt(segment: VisualSegment, time: number, step: number): boolean {
-  return segmentEffectAt(segment, time) === NO_EFFECT && !segment.follow && !isCutOut(segment) && !segment.side?.cells.some((cell) => cell.segment.motion)
+  return segmentEffectAt(segment, time) === NO_EFFECT && !segment.follow && !isCutOut(segment) && !zoomsInside(segment)
     && heldTransitionAt(segment.transitions, time - segment.start, step) === null;
+}
+
+/**
+ * 疊加的畫面停住時的樣子（預覽停著、封面）：不套進場、退場。剛好停在開頭（還在淡入）的話什麼都看不到，剛加上去、改了大小都會以為沒有用；
+ * 播放、輸出影片時才照實際的動畫。字卡也是這樣（TitlePainter 的 settled）。
+ */
+export function atRest({ transitions: _, ...segment }: VisualSegment): VisualSegment {
+  return segment;
 }
 
 /** 這一刻片段的擺法：使用者調的位置；開了「跟著人」的，把人移到中間。zoom 是推近、轉場放大的倍數。 */
@@ -148,14 +162,14 @@ export class Stage {
   constructor(readonly size: Size, private readonly project: StageProject, private readonly graders: GraderPool) {}
 
   /** 畫 time 這一刻的主畫面（先塗黑）。source 是 null（空隙、解不出來）就是全黑。 */
-  draw(ctx: Context, segment: VisualSegment | null, source: FrameSource | null, time: number): void {
+  draw(ctx: Context, segment: VisualSegment | null, source: FrameSource | null, time: number, under?: DrawUnder): void {
     const mix = segment ? heldTransitionAt(segment.transitions, time - segment.start, 1 / this.project.fps) : null;
     if (!mix) {
-      this.clip(ctx, segment, source, time);
+      this.clip(ctx, segment, source, time, under);
       return;
     }
     const next = this.layer("next");
-    this.clip(next, segment, source, time);
+    this.clip(next, segment, source, time, under);
     drawMix(ctx, mix, this.holding ? this.layer("held").canvas : null, next.canvas, this.size);
   }
 
@@ -174,9 +188,9 @@ export class Stage {
   }
 
   /** 直接畫出「前一段的最後一格」留著（預覽停在轉場裡的時候）；沒有前一段就清掉。 */
-  holdFrame(segment: VisualSegment | null, source: FrameSource | null, time: number): void {
+  holdFrame(segment: VisualSegment | null, source: FrameSource | null, time: number, under?: DrawUnder): void {
     this.holding = segment !== null && source !== null;
-    if (this.holding) this.clip(this.layer("held"), segment, source, time);
+    if (this.holding) this.clip(this.layer("held"), segment, source, time, under);
   }
 
   dispose(): void {
@@ -214,14 +228,17 @@ export class Stage {
     return ctx;
   }
 
-  /** 一段自己的畫面：背景、位置、濾鏡，加上只動自己的轉場。 */
-  private clip(target: Context, segment: VisualSegment | null, source: FrameSource | null, time: number): void {
+  /** 一段自己的畫面：背景、位置、濾鏡、躲在人後面的字，加上只動自己的轉場。 */
+  private clip(target: Context, segment: VisualSegment | null, source: FrameSource | null, time: number, under?: DrawUnder): void {
     fillBlack(target, this.size);
-    if (!segment || !source) return;
+    if (!segment || !source) {
+      under?.(target);
+      return;
+    }
     const effect = segmentEffectAt(segment, time);
     const transform = framingAt(segment, source, this.project, time, effect.scale);
     const behind = this.backdropOf(segment, source, transform);
-    const picture = behind === "blur" ? this.once(source, placementOf(effect, transform, this.size, this.project)) : source;
+    const picture = behind === "blur" || under ? this.once(source, placementOf(effect, transform, this.size, this.project)) : source;
     // 背景只跟著轉場一起動：慢慢推近的是前面的畫面。
     const moving = frameEffectAt(segment.transitions, time - segment.start, segment.end - segment.start);
     const opacity = transform?.opacity ?? 1;
@@ -232,10 +249,11 @@ export class Stage {
         this.background(ctx, segment, picture, { ...moving, alpha: 1 }, behind);
         this.place(ctx, segment, picture, { ...effect, alpha: 1 }, transform && { ...transform, opacity: 1 }, "main");
         paint(ctx, `rgba(0, 0, 0, ${1 - opacity * effect.alpha})`, { x: 0, y: 0, ...this.size });
-        return;
+      } else {
+        if (behind) this.background(ctx, segment, picture, moving, behind);
+        this.place(ctx, segment, picture, effect, transform, "main");
       }
-      if (behind) this.background(ctx, segment, picture, moving, behind);
-      this.place(ctx, segment, picture, effect, transform, "main");
+      if (under) ctx.drawImage(this.hidden(segment, picture, effect, transform, under), 0, 0);
     };
     if (effect.blur <= 0 && effect.glitch <= 0) {
       compose(target);
@@ -249,7 +267,22 @@ export class Stage {
   }
 
   /**
-   * 旁邊放模糊的同一個畫面時，影片的同一格要畫兩次（背景、前面）：只從影片取一次、留在畫布上，兩次都從那一份畫。
+   * 躲在人後面的字：字先畫在一張透明的畫布上，再把人蓋上去——只蓋在有字的地方（source-atop），最後整張貼回去。
+   * 不直接把人疊回畫面上：修過邊的人和原本的畫面差一點點，字一出現、一消失，人的輪廓就會跳一下。
+   * 還不知道人在哪（AI 還在下載、這一格沒有人）就是普通的字，全部看得到。
+   */
+  private hidden(segment: VisualSegment, picture: FrameSource, effect: FrameEffect, transform: TransformView | undefined, under: DrawUnder): HTMLCanvasElement {
+    const sheet = this.sheet("under", this.size);
+    under(sheet);
+    if (picture.person || segment.chroma) {
+      sheet.globalCompositeOperation = "source-atop";
+      this.place(sheet, { ...segment, person: true, behind: undefined }, picture, effect, transform, "main");
+    }
+    return sheet.canvas;
+  }
+
+  /**
+   * 影片的同一格要畫兩次時（後面放模糊的同一個畫面、有字躲在人後面）：只從影片取一次、留在畫布上，兩次都從那一份畫。
    * 從影片取圖比從畫布取慢很多（沒有顯示晶片的 WebKit 上，1080p 一次 50 毫秒以上，畫布只要 3 毫秒），播放、輸出時每一格都要。
    * 只用在沒縮放、沒轉的片段（直的影片直接放進橫的，大多是這樣）：照原大小搬過去，看不出差別。動過的多畫一次會變糊，照舊直接從影片畫。
    */

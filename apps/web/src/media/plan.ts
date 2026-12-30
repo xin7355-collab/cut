@@ -162,6 +162,16 @@ export function isSilentTiming(timing: ClipTiming | null | undefined): boolean {
   return Boolean(timing && (timing.sound === "mute" || timing.reverse || isFrozen(timing)));
 }
 
+/** 畫這一段要不要先找出人在哪。under：這一刻有字躲在人後面（綠幕的不用找：留下來的就是前面的東西）。 */
+export function needsPerson(segment: Pick<VisualSegment, "chroma" | "person">, under: boolean): boolean {
+  return segment.person === true || (under && segment.chroma === undefined);
+}
+
+/** 並排的某一格自己在慢慢推近：就算每一格都是照片，排出來的那一張每一刻也不一樣。 */
+export function zoomsInside({ side }: Pick<VisualSegment, "side">): boolean {
+  return side?.cells.some((cell) => cell.segment.motion) ?? false;
+}
+
 /** 這一段有去背（綠幕、人像）。 */
 export function isCutOut(segment: Pick<VisualSegment, "chroma" | "person">): boolean {
   return segment.chroma !== undefined || segment.person === true;

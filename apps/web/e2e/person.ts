@@ -17,6 +17,9 @@ export const SHIRT = [45, 70, 110] as const;
 /** 胸口在畫面高度的幾成；只有頭、沒有肩膀的那一條（從左到右）從哪裡到哪裡。 */
 export const CHEST_Y = 0.75;
 export const HEAD_BAND = [0.2, 1, 0.3] as const;
+/** 頭頂（頭髮）在畫面高度的幾成；頭最寬的地方是畫面寬度的幾成。 */
+export const HEAD_TOP = 0.108;
+export const HEAD_WIDTH = 0.14;
 
 async function drawPerson(browser: Browser, dir: string): Promise<string> {
   const page = await browser.newPage();

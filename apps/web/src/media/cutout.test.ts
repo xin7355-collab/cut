@@ -1,7 +1,7 @@
 import { DEFAULT_KEYS, type ChromaKey } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import { describe, expect, it } from "vitest";
-import { brighten, closerLook, cutPixels, eraserPixels, MASK_SIZE, SAME_PLACE, screenColorOf, WHOLE, type PersonMask } from "./cutout";
+import { brighten, closerLook, cutPixels, eraserPixels, joinMasks, MASK_SIZE, SAME_PLACE, screenColorOf, WHOLE, type PersonMask, type Region } from "./cutout";
 
 interface Reference {
   levels: number[];
@@ -192,5 +192,33 @@ describe("看出布幕是什麼顏色", () => {
   it("沒有布幕就說看不出來，不要亂猜", () => {
     expect(screenColorOf(studio([150, 150, 150]), 60, 40, "green")).toBeNull();
     expect(screenColorOf(studio([40, 160, 80]), 60, 40, "blue")).toBeNull();
+  });
+});
+
+describe("並排：每一格分開看好的遮罩，拼回整張", () => {
+  const LEFT: Region = { x: 0, y: 0, width: 0.5, height: 1 };
+  const RIGHT: Region = { x: 0.5, y: 0, width: 0.5, height: 1 };
+  const at = ({ pixels }: PersonMask, x: number, y: number) => [...pixels.slice((Math.floor(y * MASK_SIZE) * MASK_SIZE + Math.floor(x * MASK_SIZE)) * 4).slice(0, 4)];
+
+  it("每一格的人都在自己那一格的位置；蓋住整張，畫的時候不用再分格子", () => {
+    // 左格的人佔那一格的左半（整張的 0～0.25），右格佔 0.5～0.8。
+    const joined = joinMasks([halfMask(0.5, LEFT), halfMask(0.6, RIGHT)]);
+    expect(joined.region).toEqual(WHOLE);
+    expect([0.1, 0.24, 0.26, 0.45, 0.55, 0.79, 0.82, 0.95].map((x) => at(joined, x, 0.5)[3])).toEqual([255, 255, 0, 0, 255, 255, 0, 0]);
+    // 顏色也要對，修邊才有東西可以比。
+    expect([at(joined, 0.1, 0.5), at(joined, 0.4, 0.5)]).toEqual([[200, 30, 30, 255], [20, 40, 200, 0]]);
+  });
+
+  it("放大再看過的那一塊擺回原本的位置；沒看到的地方沒有人", () => {
+    // 右格只細看了 0.6～0.8、上面一半：人在 0.6～0.7。
+    const joined = joinMasks([halfMask(0, LEFT), halfMask(0.5, { x: 0.6, y: 0, width: 0.2, height: 0.5 })]);
+    expect([0.3, 0.55, 0.65, 0.75, 0.9].map((x) => at(joined, x, 0.25)[3])).toEqual([0, 0, 255, 0, 0]);
+    expect(at(joined, 0.65, 0.75)[3]).toBe(0);
+  });
+
+  it("比整張細很多的遮罩取平均：四條裡有一條是人，就是四分之一，不會剛好漏掉", () => {
+    const striped = halfMask(0, { x: 0, y: 0, width: 0.25, height: 0.25 });
+    for (let index = 0; index < MASK_SIZE * MASK_SIZE; index += 4) striped.pixels[index * 4 + 3] = 255;
+    expect(at(joinMasks([striped]), 0.1, 0.1)[3]).toBe(64);
   });
 });

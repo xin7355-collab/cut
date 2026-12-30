@@ -3,10 +3,12 @@ import type { ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import type { Selection, Span } from "../state/selection";
 import { planOverlay } from "../media/addOverlay";
+import type { Cover } from "../media/hideTitle";
 import { describeProblems, readPicked, rememberMedia } from "../media/pickedFiles";
 import { addSticker, addTitle, STICKERS, TITLE_TEMPLATES, type AddedTitle } from "../media/titleStyles";
 import { measureText } from "../media/titles";
 import { toast } from "../lib/toast";
+import { FindingPerson, useFindPerson, warnTooHidden } from "./HideTitle";
 import { FilePickButton } from "./media";
 import { Button, Choice, Help, Section } from "./ui";
 
@@ -53,25 +55,35 @@ function AddTitle(props: AddProps) {
   const { view, playhead, disabled } = props;
   const [template, setTemplate] = useState(TITLE_TEMPLATES[0]!.id);
   const [words, setWords] = useState("");
+  const { find, finding } = useFindPerson(props.controller, view, playhead);
   const chosen = TITLE_TEMPLATES.find((item) => item.id === template)!;
+  const off = disabled || finding;
+  const add = (target: ProjectView, cover: Cover | null = null) => {
+    const added = addTitle(target, chosen, words, { playhead, cover, measure: measureText });
+    if (!addGraphic(props, added)) return;
+    setWords("");
+    warnTooHidden(cover, added.box, target);
+  };
   return (
-    <Section title="標題字卡、價格、聯絡資訊、文字浮水印" testId="add-title">
-      <Choice label="範本" value={template} disabled={disabled} onChange={setTemplate} options={TITLE_TEMPLATES.map(({ id, label }) => ({ value: id, label }))} />
+    <Section title="標題字卡、價格、聯絡資訊、文字浮水印" testId="add-title" busy={finding}>
+      <Choice label="範本" value={template} disabled={off} onChange={setTemplate} options={TITLE_TEMPLATES.map(({ id, label }) => ({ value: id, label }))} />
       <label className="block">
         <span className="mb-1 block text-xs text-slate-400">文字（可以換行；留空就用範例的字）</span>
-        <textarea value={words} placeholder={chosen.text} disabled={disabled} rows={2} onChange={(event) => setWords(event.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-base disabled:opacity-50" aria-label="新字卡的文字" />
+        <textarea value={words} placeholder={chosen.text} disabled={off} rows={2} onChange={(event) => setWords(event.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-base disabled:opacity-50" aria-label="新字卡的文字" />
       </label>
       <Button
         tone="primary"
         className="w-full"
-        disabled={disabled}
+        disabled={off}
         onClick={() => {
-          if (addGraphic(props, addTitle(view, chosen, words, { playhead, measure: measureText }))) setWords("");
+          if (chosen.under) void find(({ cover, view: now }) => add(now, cover));
+          else add(view);
         }}
       >
         {chosen.when === "playhead" ? "在播放頭加上字卡" : chosen.when === "ending" ? "在片尾加上字卡" : "加上文字浮水印"}
       </Button>
-      <p className="text-xs text-slate-400">加上去之後可以改字、顏色、大小、動畫，也可以直接在上面的預覽按住拖動。</p>
+      {finding ? <FindingPerson /> : null}
+      <p className="text-xs text-slate-400">{chosen.under ? "字在背景和人中間，人會擋住一點點字：先把播放頭移到看得到人的地方。字少、字大最好看。" : "加上去之後可以改字、顏色、大小、動畫，也可以直接在上面的預覽按住拖動。"}</p>
     </Section>
   );
 }

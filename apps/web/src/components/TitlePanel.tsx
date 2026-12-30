@@ -7,11 +7,12 @@ import { fontChoices } from "../media/captions";
 import { ANCHORS, anchorOf, titleBox, titleSpot } from "../media/overlayPlace";
 import { mainEnd } from "../media/plan";
 import {
-  anchorTitlePatch, duplicateTitle, lookOf, TITLE_ANIMATIONS, TITLE_LOOKS, titleNoun, titlePatch, wholeTitlePatch, type TitleChange,
+  anchorTitlePatch, duplicateTitle, hideTitlePatch, lookOf, TITLE_ANIMATIONS, TITLE_LOOKS, titleNoun, titlePatch, wholeTitlePatch, type TitleChange,
 } from "../media/titleStyles";
 import { measureText } from "../media/titles";
 import { toast } from "../lib/toast";
 import { offsetText } from "./FramePicker";
+import { FindingPerson, useFindPerson, warnTooHidden } from "./HideTitle";
 import { TimeRow } from "./TimeRow";
 import { Button, CheckField, Choice, ColorField, RangeSlider, ToolTabs } from "./ui";
 
@@ -79,7 +80,7 @@ export function TitlePanel({ controller, view, title, playhead, onAdded, onClose
           {tool === "text" ? (
             <TextTools title={title} view={view} disabled={disabled} text={text} setText={setText} commitText={commitText} change={change} />
           ) : tool === "place" ? (
-            <PlaceTools title={title} view={view} disabled={disabled} save={save} change={change} />
+            <PlaceTools controller={controller} title={title} view={view} disabled={disabled} playhead={playhead} save={save} change={change} />
           ) : (
             <TimeTools title={title} view={view} disabled={disabled} playhead={playhead} save={save} change={change} />
           )}
@@ -159,7 +160,25 @@ function TextTools({ title, view, disabled, text, setText, commitText, change }:
   );
 }
 
-function PlaceTools({ title, view, disabled, save, change }: { title: GraphicView; view: ProjectView; disabled: boolean; save: Save; change: Change }) {
+function PlaceTools({ controller, title, view, disabled, playhead, save, change }: {
+  controller: SessionController;
+  title: GraphicView;
+  view: ProjectView;
+  disabled: boolean;
+  playhead: number;
+  save: Save;
+  change: Change;
+}) {
+  // 播放頭不在這張字卡的時間裡（從時間軸點過來）：看它一開始的那一格。
+  const { find, finding } = useFindPerson(controller, view, playhead >= title.start && playhead < title.end ? playhead : title.start);
+  const under = title.own?.under ?? false;
+  const hide = () => void find(({ cover, view: now }) => {
+    const latest = now.graphics.find(({ id }) => id === title.id);
+    if (!latest) return;
+    const patch = hideTitlePatch(latest, cover, now, measureText);
+    save("躲在人後面", patch);
+    warnTooHidden(cover, titleBox({ ...latest, ...patch } as GraphicView, now, measureText), now);
+  });
   const box = titleBox(title, view, measureText);
   const anchor = anchorOf(box, view);
   const percentX = (box.cx / view.width - 0.5) * 100;
@@ -181,6 +200,8 @@ function PlaceTools({ title, view, disabled, save, change }: { title: GraphicVie
       <RangeSlider label="左右" value={percentX} min={-50} max={50} step={0.5} format={(value) => offsetText(value, "往左", "往右")} disabled={disabled} onCommit={(value) => moveTo((value / 100 + 0.5) * view.width, box.cy)} />
       <RangeSlider label="上下" value={percentY} min={-50} max={50} step={0.5} format={(value) => offsetText(value, "往上", "往下")} disabled={disabled} onCommit={(value) => moveTo(box.cx, (value / 100 + 0.5) * view.height)} />
       <RangeSlider label="旋轉（順時針）" value={title.own?.rotation ?? 0} min={-180} max={180} step={1} format={(value) => `${Math.round(value)}°`} disabled={disabled} onCommit={(rotation) => change("旋轉", { rotation })} />
+      <CheckField label="躲在人後面" checked={under} disabled={disabled || finding} onChange={(on) => (on ? hide() : change("回到最上面", { under: false }))} />
+      {finding ? <FindingPerson /> : under ? <p className="text-xs text-slate-400">人走到字前面就會擋住字。只認得人：貓狗、東西不會擋。輸出會比較久。</p> : null}
     </div>
   );
 }

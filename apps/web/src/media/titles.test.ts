@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GraphicAnimation } from "@cut/project-adapter";
-import { measure } from "./testing";
-import { layoutTitle, titleFrameAt, titleOrigin, type TitleText } from "./titles";
+import { edit, measure, movie, titleCommand, viewOf } from "./testing";
+import { isUnder, layoutTitle, titleFrameAt, titleOrigin, underAt, type TitleText } from "./titles";
 
 const portrait = { width: 1080, height: 1920 };
 const title = (patch: Partial<TitleText> = {}): TitleText => ({
@@ -65,5 +65,14 @@ describe("titleFrameAt（進場、退場動畫，照 Editkin 0.15 輸出的時�
 
   it("不要動畫：一出現就是完成的樣子", () => {
     expect(at("spring_soft", 1, true)).toEqual({ alpha: 1, dy: 0, scale: 1 });
+  });
+});
+
+describe("躲在人後面的字卡", () => {
+  it("只算那一刻看得到的；電腦版加的、沒打開的不算", () => {
+    const doc = edit(movie([4, 6]), titleCommand("a", 1, 2, { own: { under: true } }), titleCommand("b", 1, 2), titleCommand("c", 1, 2, { own: null }), titleCommand("d", 5, 2, { own: { under: true }, animation: "fade" }));
+    const titles = viewOf(doc).graphics;
+    expect(titles.map(isUnder)).toEqual([true, false, false, true]);
+    expect([0.5, 2, 4, 6, 9].map((time) => underAt(titles, time).map(({ id }) => id))).toEqual([[], ["a"], [], ["d"], []]);
   });
 });
