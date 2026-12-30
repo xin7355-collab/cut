@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyEdit, NEUTRAL_COLOR, type ClipOwnPatch, type EditCommand } from "@cut/editor-core";
-import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, NARRATION_ROLE, newTimelineClip, parseEditkinText, SOUND_EFFECT_ROLE, steadyJson, type JsonObject } from "@cut/project-adapter";
+import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, DEFAULT_MOSAIC, mosaicPathJson, NARRATION_ROLE, newTimelineClip, parseEditkinText, SOUND_EFFECT_ROLE, steadyJson, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import { behindPhotoOf, besideOf, buildRenderPlan, clipSizeOf, companionsOf, estimateBytes, isCutOut, mainVideoTrack, outputSize, overlaySegments, segmentIndexAt, sourceTimeAt, speechOf, trackSounds, videoBitrate, visualSegments, type Segment } from "./plan";
 import { edit, movie, soundCommands } from "./testing";
@@ -289,6 +289,71 @@ describe("並排", () => {
     const assets = asObjects(doc.assets).filter((asset) => asset.id !== "asset-3");
     expect(segments({ ...doc, assets })[0]).toMatchObject({ assetId: "asset-1", kind: "video" });
     expect(segments({ ...doc, assets })[0]!.side).toBeUndefined();
+  });
+});
+
+describe("馬賽克帶進畫面片段", () => {
+  /** 素材的 from～to 秒有一張臉。 */
+  const hide = (assetId: string, ...faces: { from: number; to: number; off?: true }[]): EditCommand => ({
+    type: "set_asset_own", assetId,
+    patch: {
+      mosaic: {
+        seen: [[0, 100]],
+        tracks: faces.map(({ from, to, off }, index) => {
+          const two = (value: number) => Float32Array.of(value, value);
+          return { id: `face-${index + 1}`, kind: "face", best: from, ...mosaicPathJson({ times: Float64Array.of(from, to), x: two(0.5), y: two(0.5), width: two(0.1), height: two(0.1), angle: two(0) }), ...(off ? { off } : {}) };
+        }),
+      },
+    },
+  });
+  const segments = (doc: JsonObject) => visualSegments(buildView(doc));
+  const ids = (doc: JsonObject) => segments(doc).map(({ mosaic }) => mosaic?.tracks.map(({ id }) => id) ?? null);
+
+  it("只帶這一段看得到的；說不用遮的、都沒有的就沒有這一項（才能用最省電的方法播）", () => {
+    const doc = edit(movie([10, 4]), hide("asset-1", { from: 1, to: 2 }, { from: 6, to: 8 }, { from: 1, to: 9, off: true }));
+    expect(ids(doc)).toEqual([["face-1", "face-2"], null]);
+    expect(ids(edit(doc, { type: "trim_clip_start", clipId: "clip-1", seconds: 4 }))).toEqual([["face-2"], null]);
+    // 差不到一格的照樣算：影格的時間和片段的頭尾會差一點點。
+    expect(ids(edit(doc, { type: "trim_clip_start", clipId: "clip-1", seconds: 2.05 }))).toEqual([["face-1", "face-2"], null]);
+  });
+
+  it("定格、照片：停住的那一格有臉就要遮", () => {
+    const doc = edit(movie([10, -3]), hide("asset-1", { from: 1, to: 2 }), hide("asset-2", { from: 0, to: 0.0001 }));
+    const held = edit(doc, { type: "freeze_frame", clipId: "clip-1", at: 1.5, seconds: 2, freezeId: "held", rightId: "right" });
+    expect(ids(held)).toEqual([["face-1"], ["face-1"], ["face-1"], ["face-1"]]);
+    const later = edit(doc, { type: "freeze_frame", clipId: "clip-1", at: 5, seconds: 2, freezeId: "held", rightId: "right" });
+    expect(ids(later)).toEqual([["face-1"], null, null, ["face-1"]]);
+  });
+
+  it("並排：每一格遮自己的，整張不再遮一次；比較短的那支播完停在最後一格，那一格的臉還是遮著", () => {
+    const beside = edit(movie([20, 3]), { type: "delete_clip", clipId: "clip-2" }, hide("asset-1", { from: 0, to: 20 }), hide("asset-2", { from: 1, to: 3 }),
+      { type: "set_clip_own", clipId: "clip-1", patch: { side: { at: 0, others: [{ asset: "asset-2", shift: 0 }] } } }, { type: "split_clip", clipId: "clip-1", at: 10, newClipId: "late" });
+    for (const segment of segments(beside)) {
+      expect(segment.mosaic).toBeUndefined();
+      expect(segment.side!.cells.map((cell) => cell.segment.mosaic?.tracks.length)).toEqual([1, 1]);
+    }
+  });
+
+  it("疊在上面的、去背後放在後面的照片也一起帶", () => {
+    const base = movie([6, -3, 6]);
+    const over = asObjects(asObjects(base.tracks)[0]!.clips)[2]!;
+    const doc = edit(base, { type: "delete_clip", clipId: "clip-2" }, { type: "delete_clip", clipId: "clip-3" }, hide("asset-2", { from: 0, to: 0.0001 }), hide("asset-3", { from: 0, to: 6 }),
+      { type: "set_clip_own", clipId: "clip-1", patch: { cutout: "person", behind: { asset: "asset-2" } } },
+      { type: "add_track", track: { id: "over", name: "over", kind: "video", locked: false, muted: false, clips: [] } }, { type: "add_clip", clip: { ...over, id: "small", trackId: "over", timelineStart: 0 } as never });
+    const [main] = segments(doc);
+    expect([main!.mosaic, main!.behindMosaic?.tracks.length]).toEqual([undefined, 1]);
+    expect(overlaySegments(buildView(doc))[0]![0]!.mosaic?.tracks).toHaveLength(1);
+  });
+
+  it("遮的東西、位置、樣子有一個不同，代號就不同：留著的舊畫面才會重做", () => {
+    const key = (doc: JsonObject) => segments(doc)[0]!.mosaic!.key;
+    const doc = edit(movie([10]), hide("asset-1", { from: 1, to: 2 }));
+    const keys = [
+      key(doc), key(edit(movie([10]), hide("asset-1", { from: 1, to: 3 }))), key(edit(movie([10]), hide("asset-1", { from: 1, to: 2 }, { from: 4, to: 5 }))),
+      ...([{ face: "blur" }, { grow: 1.5 }] as const).map((patch) => key(edit(doc, { type: "set_project_own", patch: { mosaic: { ...DEFAULT_MOSAIC, ...patch } } }))),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(key(edit(movie([10]), hide("asset-1", { from: 1, to: 2 })))).toBe(keys[0]);
   });
 });
 

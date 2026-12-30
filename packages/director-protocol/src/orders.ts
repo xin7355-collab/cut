@@ -32,6 +32,9 @@ export const MUSIC_CHANGES = { louder: "大聲一點", softer: "小聲一點", r
 export const ORDER_MOODS = {
   happy: "輕快", relaxed: "悠閒", warm: "溫馨", tender: "抒情", energetic: "動感", epic: "有氣勢", dreamy: "夢幻", tense: "懸疑", japanese: "日式",
 } as const;
+/** 誰的臉要遮。手機分不出誰是誰，只知道哪張臉最大、最常出現。 */
+export const FACES_TO_HIDE = { all: "每一張臉都遮", others: "最大的那張臉不遮，其他都遮（路人、別人）", none: "臉都不要遮" } as const;
+export const MOSAIC_LOOKS = { blocks: "馬賽克", blur: "模糊", solid: "塗滿" } as const;
 export const SOUND_CHANGES = { louder: "大聲一點", softer: "小聲一點", mute: "關掉" } as const;
 
 export const ORDER_SECONDS = { min: 5, max: 600 } as const;
@@ -62,6 +65,8 @@ export type Order =
   | { do: "slow_zoom"; move: keyof typeof ZOOM_MOVES; photos?: boolean }
   /** 並排：有 clip 是那一段和緊接在後面的那段；沒有是整支連著的照片兩兩排好。 */
   | { do: "side_by_side"; clip?: number }
+  /** 把臉遮起來，跟著走。沒寫 look 是照現在的樣子。 */
+  | { do: "hide_faces"; who: keyof typeof FACES_TO_HIDE; look?: keyof typeof MOSAIC_LOOKS }
   | { do: "title" | "ending"; text: string }
   | { do: "caption_size"; change: keyof typeof CAPTION_SIZES }
   | { do: "caption_place"; place: keyof typeof CAPTION_PLACES }
@@ -131,6 +136,7 @@ const KINDS: Record<Order["do"], Kind> = {
   brighten: { fields: {}, example: '{"do":"brighten"}', means: "自動調整亮度和顏色" },
   slow_zoom: { fields: { move: oneOf(ZOOM_MOVES), "photos?": flag }, example: '{"do":"slow_zoom","move":"in"}', means: `每一段的鏡頭，只要照片動時加上 "photos":true。${choices(ZOOM_MOVES)}` },
   side_by_side: { fields: { "clip?": clipNumber }, example: '{"do":"side_by_side"}', means: '連著的照片兩張兩張排在同一個畫面（並排、拼貼）；要把某一段和緊接在它後面的那段排在一起時加上 "clip":第幾段' },
+  hide_faces: { fields: { who: oneOf(FACES_TO_HIDE), "look?": oneOf(MOSAIC_LOOKS) }, example: '{"do":"hide_faces","who":"all"}', means: `把臉打馬賽克：${choices(FACES_TO_HIDE)}。說了怎麼遮才加 "look"：${choices(MOSAIC_LOOKS)}。只能遮臉，也分不出是誰；車牌、文字、指定的某個人做不到，要使用者到「整支」的「馬賽克」自己點` },
   title: { fields: { text: words }, example: '{"do":"title","text":"澎湖三天兩夜"}', means: `影片開頭放標題（${MAX_ORDER_TEXT} 字以內）` },
   ending: { fields: { text: words }, example: '{"do":"ending","text":"謝謝觀看"}', means: `影片最後放一行大字（${MAX_ORDER_TEXT} 字以內）` },
   caption_size: { fields: { change: oneOf(CAPTION_SIZES) }, example: '{"do":"caption_size","change":"bigger"}', means: `字幕大小：${choices(CAPTION_SIZES)}` },

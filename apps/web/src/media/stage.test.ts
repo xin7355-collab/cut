@@ -1,10 +1,10 @@
-import { DEFAULT_KEYS, type Backdrop, type SteadyPath, type TransformView } from "@cut/project-adapter";
+import { DEFAULT_KEYS, DEFAULT_MOSAIC, type Backdrop, type MosaicTrack, type SteadyPath, type TransformView } from "@cut/project-adapter";
 import { describe, expect, it } from "vitest";
 import { looksForPeople } from "./cutoutFrames";
 import type { LinkedMedia } from "./library";
 import { needsPerson, type VisualSegment } from "./plan";
 import { fillScale, placementOf, type Size } from "./placement";
-import { framingAt, needsStage, segmentEffectAt, settledAt, steadied, stillZoom, visibleBounds, type FrameSource } from "./stage";
+import { framingAt, needsStage, segmentEffectAt, settledAt, prepared, stillZoom, visibleBounds, type FrameSource } from "./stage";
 import { edit, movie, titleCommand, viewOf } from "./testing";
 import { containRect, NO_EFFECT, type TransitionKind } from "./transitions";
 
@@ -34,6 +34,10 @@ describe("needsStage：什麼時候預覽要整個用畫布畫", () => {
 
   it("並排的一個 <video> 放不下", () => {
     expect(staged([segment(null), beside()])).toBe(true);
+  });
+
+  it("有東西要打馬賽克：每一格的位置都不一樣，用 CSS 會和影片對不上", () => {
+    expect(staged([segment(null), { ...segment(null), mosaic: { tracks: [], style: DEFAULT_MOSAIC, key: "" } }])).toBe(true);
   });
 });
 
@@ -129,14 +133,20 @@ describe("防手震", () => {
     const ctx = new Proxy({}, { get: (_, name: string) => (...values: number[]) => calls.push([name, ...values]) }) as CanvasRenderingContext2D;
     const media = new Map([["x", { info: { startTime: 10 } } as LinkedMedia]]);
     const source: FrameSource = { width: 1920, height: 1080, moment: 10.6, draw: (_, rect) => calls.push(["draw", rect.x, rect.y, rect.width, rect.height]) };
-    steadied({ ...segment(null), steady }, source, media).draw(ctx, { x: 100, y: 50, width: 400, height: 200 });
+    prepared({ ...segment(null), steady }, source, media).draw(ctx, { x: 100, y: 50, width: 400, height: 200 });
     expect(calls.map(([name, ...values]) => [name, ...values.map((value) => Math.round(value * 1000) / 1000)])).toEqual([
       ["save"], ["beginPath"], ["rect", 100, 50, 400, 200], ["clip"], ["translate", 300, 150], ["scale", 1.2, 1.2], ["translate", 12, -4], ["rotate", 0.02], ["draw", -200, -100, 400, 200], ["restore"],
     ]);
+    // 打了馬賽克的，給 AI 看的那一份（沒遮的）也要照樣移動：不然人的位置會對不上。
+    const path = { times: Float64Array.of(0, 2), x: Float32Array.of(0.5, 0.5), y: Float32Array.of(0.5, 0.5), width: Float32Array.of(0.1, 0.1), height: Float32Array.of(0.1, 0.1), angle: Float32Array.of(0, 0) };
+    const mosaic = { tracks: [{ id: "face-1", kind: "face", best: 0, off: false, unsure: [], path } as unknown as MosaicTrack], style: DEFAULT_MOSAIC, key: "" };
+    const plain = calls.splice(0);
+    prepared({ ...segment(null), steady, mosaic }, source, media).unmasked!(ctx, { x: 100, y: 50, width: 400, height: 200 });
+    expect(calls).toEqual(plain);
     // 沒開防手震、不知道是哪一格的（照片）：原封不動。
-    expect(steadied(segment(null), source, media)).toBe(source);
+    expect(prepared(segment(null), source, media)).toBe(source);
     const photo = { ...source, moment: undefined };
-    expect(steadied({ ...segment(null), steady }, photo, media)).toBe(photo);
+    expect(prepared({ ...segment(null), steady }, photo, media)).toBe(photo);
   });
 
   it("同時跟著人走：對準放大之後的位置，每一格的小移動不影響鏡頭", () => {

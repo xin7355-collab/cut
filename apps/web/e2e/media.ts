@@ -313,6 +313,14 @@ export function cropRgb(file: string, seconds: number, area: Area): Buffer {
   return run("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", file, "-frames:v", "1", "-vf", `crop=${area.width}:${area.height}:${area.x}:${area.y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
 }
 
+/** 畫面上相對位置（0～1 的左、上、右、下）圍出的一塊裡，亮的和暗的差多少（0～255；各去掉最極端的 5%，壓縮的雜點不算）。 */
+export function contrast(file: string, [left, top, right, bottom]: readonly [number, number, number, number], seconds = 0): number {
+  const { width = 0, height = 0 } = probe(file).streams.find((stream) => stream.codec_type === "video")!;
+  const raw = cropRgb(file, seconds, { x: Math.round(width * left), y: Math.round(height * top), width: Math.round(width * (right - left)), height: Math.round(height * (bottom - top)) });
+  const light = Array.from({ length: raw.length / 3 }, (_, index) => 0.299 * raw[index * 3]! + 0.587 * raw[index * 3 + 1]! + 0.114 * raw[index * 3 + 2]!).sort((a, b) => a - b);
+  return light[Math.floor(light.length * 0.95)]! - light[Math.floor(light.length * 0.05)]!;
+}
+
 /** 某一秒、某個區域的平均顏色（RGB）。照片、截圖（PNG）也可以用：秒數給 0。 */
 export function areaColor(file: string, seconds: number, area: Area): [number, number, number] {
   const raw = cropRgb(file, seconds, area);

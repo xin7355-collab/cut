@@ -152,9 +152,9 @@ describe("assetNotices", () => {
     expect(assetNotices(["assets/rnnoise-abc.wasm", "assets/index.js", "assets/ort-wasm-simd-threaded-x.wasm"])).toEqual([]);
   });
 
-  it("去背、找人的引擎和兩個模型：各附上 Apache 2.0 全文", () => {
-    const entries = assetNotices(["assets/litert_wasm_compat_internal-BJU12aNS.wasm", "assets/selfie_segmenter-DF05sdL4.tflite", "assets/efficientdet_lite0_int8-M4pFEo6X.tflite"]);
-    expect(entries.map((entry) => entry.name)).toEqual(["LiteRT (WebAssembly build)", "MediaPipe Selfie Segmentation (model)", "EfficientDet-Lite0 (model)"]);
+  it("去背、找人、找臉的引擎和三個模型：各附上 Apache 2.0 全文", () => {
+    const entries = assetNotices(["assets/litert_wasm_compat_internal-BJU12aNS.wasm", "assets/selfie_segmenter-DF05sdL4.tflite", "assets/efficientdet_lite0_int8-M4pFEo6X.tflite", "assets/blaze_face_full_range-Cx_1a-9Z.tflite"]);
+    expect(entries.map((entry) => entry.name)).toEqual(["LiteRT (WebAssembly build)", "MediaPipe Selfie Segmentation (model)", "EfficientDet-Lite0 (model)", "MediaPipe BlazeFace full range (model)"]);
     for (const entry of entries) {
       expect(entry.identifier).toBe("Apache-2.0");
       expect(entry.text).toContain("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION");

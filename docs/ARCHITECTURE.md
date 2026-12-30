@@ -193,14 +193,21 @@
      幾乎全黑、拍重複的用「找出拍壞的畫面」同一套（`badTakes.ts`）；
    - 要看影片、聽聲音的在 `preflightScan.ts`：看的部分和「找出拍壞的畫面」共用，聽的部分和輸出走同一條聲音（`exportAudio.ts` 的 `measureSound()`），前景和音樂分開量；
    - 修：每個問題帶著「怎麼修」，`repair()` 照順序在草稿上做完才換上去（`state/useDraft.ts`），一筆復原。
+31. 馬賽克（0.26.0）：「整支」的 `components/Mosaic.tsx`，框東西是 `SpotFrame.tsx`。
+   - 存在素材上（`project-adapter/src/mosaic.ts`，指令 `set_asset_own`），樣子是整個專案一組；要看哪幾段、誰要遮、哪裡沒把握都在 `mosaicEdit.ts`，輸出前的提醒在 `mosaicCheck.ts`；
+   - 找臉：`faces.ts`（一格切成哪幾塊看、疊在一起的只留一個）→ `faceWatch.ts`（一秒看幾次、AI 太慢時等它）→ `faceTrace.ts`（把看到的連成一條一條，中間每一格用畫面的移動補）；
+   - 框起來的東西：`spot.ts`（記住樣子、下一格在哪裡）→ `spotTrail.ts`（往前、往後各跟一次再接起來）；兩種都用 `motion.ts` 找得到的角落往哪裡移。
+     解畫面、AI 在 `mosaicScan.ts`，其他都是純計算；
+   - 畫：`mosaicDraw.ts` 的 `masked()` 把一張畫面換成遮好的，`stage.ts` 的 `prepared()` 第一件事就做，所以每一種效果拿到的都是遮好的。
+     `FrameSource.unmasked` 是沒遮的同一張，只給找人的 AI 看：自己包一層換掉 `draw` 的地方，也要把它一起包。
 
 ### 畫面怎麼畫（0.12.0 起預覽與輸出共用）
 
-- `stage.ts` 的 `Stage`：一格 = 塗黑（或模糊背景）→ 並排的先排成一張（`sidePicture.ts`）→ 等比放進畫面 → 防手震（`steady.ts`）→ 位置（`placement.ts`）→ 去背（先畫後面放的東西）→ 濾鏡（`colorGl.ts`）→ 躲在人後面的字 → 轉場；
+- `stage.ts` 的 `Stage`：一格 = 塗黑（或模糊背景）→ 每張畫面先打馬賽克（`mosaicDraw.ts`）→ 並排的先排成一張（`sidePicture.ts`）→ 等比放進畫面 → 防手震（`steady.ts`）→ 位置（`placement.ts`）→ 去背（先畫後面放的東西）→ 濾鏡（`colorGl.ts`）→ 躲在人後面的字 → 轉場；
   再疊上其他影片軌（後面的在上面）→ 字幕 → 字卡（`titles.ts`）。
   輸出時來源是解碼的影格（`frames.ts`），預覽時是 `<video>` 目前的畫面（`previewStage.ts`）。
 - 濾鏡在「擺好位置之後」才套，照輸出的大小算。0.9.0～0.11.4 是先縮到完整顯示的大小、調色、再放大，填滿畫面時會變糊（0.12.0 修）。
-- 預覽平常用 `<video>`＋CSS（最省電）；專案裡有「兩段同時出現」、模糊、故障感的轉場，有片段蓋不滿畫面、旁邊要放模糊的畫面或顏色，有去背、防手震、並排的片段，或有字躲在人後面時才改用畫布
+- 預覽平常用 `<video>`＋CSS（最省電）；專案裡有「兩段同時出現」、模糊、故障感的轉場，有片段蓋不滿畫面、旁邊要放模糊的畫面或顏色，有去背、防手震、並排、馬賽克的片段，或有字躲在人後面時才改用畫布
   （`needsStage()`；只是跟著人走的話用 CSS 就好）。照片、定格的模糊背景整段只做一次，不是每一格重做。疊加的畫面和字卡各有一層畫布（`previewOverlays.ts`）。
   播放時同一格不重畫（0.21.1）：影片照它自己的格數畫，照片一秒畫一次；`settledAt()` 說這一刻的畫面會不會自己變（正在轉場、慢慢推近、跟著人、去背都會）。
   旁邊放模糊的畫面時，影片一格只取一次圖，背景和前面共用（`Stage.once()`）。
@@ -235,7 +242,7 @@
 | 路徑 | 負責什麼 |
 |---|---|
 | `packages/project-adapter` | 讀檔、判斷版本、盤點欄位、規則檢查、唯讀檢視、照原檔排版寫回；用手機影片建立新專案（`create.ts`） |
-| `packages/editor-core` | 33 種剪輯動作（24 種名稱對齊 Editkin，另外 9 種是掌鏡自己的：變速、定格、停留時間、換順序、空出位置、複製、片段的畫面效果、背景與逐字變色、單句字幕樣式；含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`、字卡的 `add_motion_graphic`、綠幕的 `set_clip_chroma_key` 等）、復原／重做、準備存出 |
+| `packages/editor-core` | 37 種剪輯動作（24 種名稱對齊 Editkin，另外 13 種是掌鏡自己的：變速、定格、停留時間、拉長短、換順序、空出位置、補起空的地方、複製、換掉畫面、片段的畫面效果、背景與逐字變色、單句字幕樣式、素材的馬賽克；含自動剪用的 `smart_cut_clip`、加素材的 `import_asset`／`add_clip`、轉場的 `set_clip_creative`、調色的 `set_clip_color`、位置的 `update_clip_transform`、畫面比例的 `set_project_resolution`、字卡的 `add_motion_graphic`、綠幕的 `set_clip_chroma_key` 等）、復原／重做、準備存出 |
 | `apps/web` | 手機網頁（PWA）：React 19、Vite 8、Tailwind 4、Dexie |
 | `packages/director-protocol` | AI 功能（挑句子 `plan.ts`、字幕翻譯 `translate.ts`、看懂一句話 `orders.ts`、寫標題簡介 `describe.ts`）手機與服務共用的約定：請求格式與上限、提示詞、AI 回覆檢查、通關密語的字元規則 |
 | `services/ai-proxy` | AI 服務（Cloudflare Worker）：金鑰只在這裡；Origin 與通關密語檢查、每天／每月次數（Durable Object）、用 ai-model-router 選模型（[README](../services/ai-proxy/README.md)） |

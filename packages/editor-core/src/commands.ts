@@ -1,5 +1,5 @@
 import type {
-  Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, FollowPath, JsonObject, Karaoke, SideData, SlowZoom, SpeedPoint, SteadyData, TimedSound,
+  Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, FollowPath, JsonObject, Karaoke, MosaicData, MosaicStyle, SideData, SlowZoom, SpeedPoint, SteadyData, TimedSound,
 } from "@cut/project-adapter";
 
 export interface CaptionInput {
@@ -84,6 +84,14 @@ export interface ProjectOwnPatch {
   backdrop?: Backdrop | null;
   /** 講到哪個字，哪個字變色。 */
   karaoke?: Karaoke | null;
+  /** 馬賽克遮成什麼樣子、多大（null = 預設）。 */
+  mosaic?: MosaicStyle | null;
+}
+
+/** 掌鏡自己的素材設定（存在 asset.cut）；null = 拿掉，沒寫 = 不動。 */
+export interface AssetOwnPatch {
+  /** 裡面要遮的臉、車牌（用 project-adapter 的 mosaicPathJson 產生），整組換掉。 */
+  mosaic?: MosaicData | null;
 }
 
 /** 掌鏡自己的單句字幕設定（存在 caption.cut）；null = 拿掉，沒寫 = 不動。 */
@@ -197,6 +205,8 @@ export type EditCommand =
   /** 掌鏡自己的：片段、整個專案的設定（慢慢推近、形狀、音樂自動接到片尾、講話時影片變小聲、背景…）。 */
   | { type: "set_clip_own"; clipId: string; patch: ClipOwnPatch }
   | { type: "set_project_own"; patch: ProjectOwnPatch }
+  /** 掌鏡自己的：這支影片、這張照片裡要遮的地方。用到它的每一段都會遮。 */
+  | { type: "set_asset_own"; assetId: string; patch: AssetOwnPatch }
   /** 掌鏡自己的：這一句字幕用不同的樣式。 */
   | { type: "set_caption_own"; captionId: string; patch: CaptionOwnPatch }
   | { type: "rename_project"; name: string }
@@ -237,6 +247,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   replace_clip_source: "換掉畫面",
   set_clip_own: "片段設定",
   set_project_own: "背景",
+  set_asset_own: "馬賽克",
   set_caption_own: "這句的樣式",
   rename_project: "改名稱",
   add_caption: "新增字幕",
@@ -249,7 +260,7 @@ const LABELS: Record<EditCommand["type"], string> = {
 /** Editkin 0.15 沒有的指令。 */
 export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set([
   "set_clip_speed", "freeze_frame", "set_still_duration", "resize_clip", "reorder_clips", "insert_gap", "close_gap", "duplicate_clip", "replace_clip_source",
-  "set_clip_own", "set_project_own", "set_caption_own",
+  "set_clip_own", "set_project_own", "set_asset_own", "set_caption_own",
 ]);
 
 export function commandLabel(command: EditCommand): string {

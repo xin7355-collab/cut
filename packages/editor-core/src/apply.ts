@@ -8,7 +8,7 @@ import {
   type ColorKey, type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
 } from "./commands";
 import { editLoop, releaseLoop, settleLoops } from "./music";
-import { addMotionGraphic, addTrack, BESIDE, deleteMotionGraphic, releaseWhole, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
+import { addMotionGraphic, addTrack, BESIDE, deleteMotionGraphic, releaseWhole, setAssetOwn, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
 import { replaceClipSource } from "./replace";
 import { resizeClip } from "./resize";
 import { freezeFrame, pieceFields, setClipSpeed, setStillDuration, sliceFields } from "./retime";
@@ -124,6 +124,7 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   replace_clip_source: "none",
   set_clip_own: "none",
   set_project_own: "none",
+  set_asset_own: "none",
   set_caption_own: "none",
   rename_project: "none",
   add_caption: "none",
@@ -215,6 +216,8 @@ function applyRaw(before: JsonObject, command: Exclude<EditCommand, { type: "bat
       return { doc: setClipOwn(doc, command.clipId, command.patch), command };
     case "set_project_own":
       return { doc: setProjectOwn(doc, command.patch), command };
+    case "set_asset_own":
+      return { doc: setAssetOwn(doc, command.assetId, command.patch), command };
     case "set_caption_own":
       return { doc: setCaptionOwn(doc, command.captionId, command.patch), command };
     case "rename_project":

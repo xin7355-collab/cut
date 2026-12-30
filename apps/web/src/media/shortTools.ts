@@ -10,6 +10,7 @@ import { planParts, type Line } from "./director";
 import { askDirector } from "./directorService";
 import { scanPeople } from "./followScan";
 import type { LinkedMedia } from "./library";
+import { scanFaces } from "./mosaicScan";
 import type { OrderTools } from "./orderRun";
 import { mainVideoTrack } from "./plan";
 import { silenceTargets, type SilenceLevels } from "./silence";
@@ -104,7 +105,7 @@ export function shortTools({ media, signal, settings, onStage }: ShortToolOption
   };
 }
 
-/** 照著說的做：比剪短影音多一件量亮度的事。 */
+/** 照著說的做：比剪短影音多了量亮度、找臉。 */
 export function orderTools(options: ShortToolOptions): OrderTools {
   const { media, signal, onStage } = options;
   return {
@@ -113,5 +114,10 @@ export function orderTools(options: ShortToolOptions): OrderTools {
       signal.throwIfAborted();
       onStage("看畫面的亮度、顏色", done / total, done / total);
     }),
+    faces: (jobs) => {
+      const report = (fraction: number) => onStage("一格一格找臉", fraction, fraction);
+      report(0);
+      return scanFaces(jobs, media, { signal, onProgress: report });
+    },
   };
 }

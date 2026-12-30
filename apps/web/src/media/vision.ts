@@ -1,19 +1,22 @@
 import { useSyncExternalStore } from "react";
 import engineUrl from "@litertjs/core/wasm/litert_wasm_compat_internal.wasm?url";
+import faceUrl from "./models/blaze_face_full_range.tflite?url";
 import detectUrl from "./models/efficientdet_lite0_int8.tflite?url";
 import segmentUrl from "./models/selfie_segmenter.tflite?url";
 import { closerLook, joinMasks, MASK_SIZE, WHOLE, type PersonMask, type Region } from "./cutout";
+import type { Face } from "./faces";
+import type { SmallPicture } from "./footage";
 import { releaseCanvas } from "./image";
 import { DETECT_SIZE, type Detection } from "./people";
 import type { Size } from "./placement";
 import { within } from "./sideBySide";
-import type { FrameSource } from "./stage";
+import type { FrameSource, Paint } from "./stage";
 import type { Rect } from "./transitions";
 import type { VisionModel, VisionReply, VisionRequest } from "./visionWorker";
 import { downloadFile } from "../lib/download";
 
 /**
- * 在手機上看畫面的 AI：人在哪（去背）、畫面裡有誰（畫面跟著人走）。
+ * 在手機上看畫面的 AI：人在哪（去背）、畫面裡有誰（畫面跟著人走）、臉在哪（馬賽克）。
  * 引擎和模型用到才下載，下載過就留在手機上（sw.ts）；畫面只在這支手機上處理，不上傳。
  * 計算在背景執行緒（visionWorker.ts）；一分鐘沒用到就整個關掉：WebAssembly 的記憶體只會長不會縮，關掉才會還給手機。
  */
@@ -23,6 +26,7 @@ export const VISION_FILES: Readonly<Record<"engine" | VisionModel, { url: string
   engine: { url: engineUrl, size: 10_948_854 },
   segment: { url: segmentUrl, size: 249_537 },
   detect: { url: detectUrl, size: 4_602_795 },
+  face: { url: faceUrl, size: 1_083_786 },
 };
 
 /** 說明寫在訊息裡，直接給使用者看。 */
@@ -39,7 +43,7 @@ export type VisionStatus =
   | { state: "failed"; message: string };
 
 const IDLE: VisionStatus = { state: "idle" };
-const statuses: Record<VisionModel, VisionStatus> = { segment: IDLE, detect: IDLE };
+const statuses: Record<VisionModel, VisionStatus> = { segment: IDLE, detect: IDLE, face: IDLE };
 const listeners = new Set<() => void>();
 
 function setStatus(model: VisionModel, status: VisionStatus): void {
@@ -80,7 +84,7 @@ interface Job {
 class Session {
   readonly jobs = new Map<number, Job>();
   readonly models = new Map<VisionModel, Promise<void>>();
-  readonly loaded = { engine: 0, segment: 0, detect: 0 };
+  readonly loaded = { engine: 0, segment: 0, detect: 0, face: 0 };
   engine: Promise<void> | null = null;
   private readonly worker = new Worker(new URL("./visionWorker.ts", import.meta.url), { type: "module", name: "vision" });
   private sequence = 0;
@@ -140,7 +144,7 @@ class Session {
 let session: Session | null = null;
 
 /** 下載引擎或模型的說法（錯誤訊息用）。 */
-const NEEDED = "去背、找人要用的程式";
+const NEEDED = "去背、找人、找臉要用的程式";
 /** 關掉後再開通常不到一秒（檔案都在手機上）：這段時間不要閃一下「下載中」。 */
 const QUIET_RESTART_MS = 1_000;
 
@@ -170,7 +174,7 @@ async function load(current: Session, model: VisionModel): Promise<void> {
     const reason = error instanceof Error ? error.message : String(error);
     const message = reason.includes(NEEDED)
       ? reason
-      : `這支手機沒辦法啟動去背、找人的 AI：關掉其他分頁和 App 後再試一次（iOS 要 16.4 以上）。（${reason}）`;
+      : `這支手機沒辦法啟動去背、找人、找臉的 AI：關掉其他分頁和 App 後再試一次（iOS 要 16.4 以上）。（${reason}）`;
     current.stop(reason);
     setStatus(model, { state: "failed", message });
     throw new VisionError(message, { cause: error });
@@ -237,10 +241,10 @@ function releaseBoards(): void {
 }
 
 /** 把整張畫面畫在 size 見方的格子裡的 at 這個位置，讀出 RGBA。超出格子的裁掉，沒畫到的是黑的。 */
-function pixelsOf(picture: FrameSource, size: number, at: Rect): Uint8ClampedArray<ArrayBuffer> {
+function pixelsOf(paint: Paint, size: number, at: Rect): Uint8ClampedArray<ArrayBuffer> {
   const { large, small } = boardOf(size);
   large.clearRect(0, 0, size * 2, size * 2);
-  picture.draw(large, { x: at.x * 2, y: at.y * 2, width: at.width * 2, height: at.height * 2 });
+  paint(large, { x: at.x * 2, y: at.y * 2, width: at.width * 2, height: at.height * 2 });
   small.drawImage(large.canvas, 0, 0, size, size);
   return small.getImageData(0, 0, size, size).data;
 }
@@ -248,9 +252,15 @@ function pixelsOf(picture: FrameSource, size: number, at: Rect): Uint8ClampedArr
 async function maskOf(current: Session, picture: FrameSource, region: Region): Promise<PersonMask> {
   const width = MASK_SIZE / region.width;
   const height = MASK_SIZE / region.height;
-  const { buffer } = pixelsOf(picture, MASK_SIZE, { x: -region.x * width, y: -region.y * height, width, height });
+  const at = { x: -region.x * width, y: -region.y * height, width, height };
+  // 遮罩裡的顏色是修邊時和畫出來的畫面比對用的：AI 看沒遮的，顏色要用遮好的那一份，不然臉的邊緣對不上，還會補回原本的顏色。
+  const shown = picture.unmasked && pixelsOf(picture.draw, MASK_SIZE, at);
+  const { buffer } = pixelsOf(picture.unmasked ?? picture.draw, MASK_SIZE, at);
   const { pixels } = await current.ask({ type: "segment", pixels: buffer }, [buffer]);
-  return { pixels: new Uint8ClampedArray(pixels!), region };
+  const mask = new Uint8ClampedArray(pixels!);
+  if (!shown) return { pixels: mask, region };
+  for (let index = 3; index < shown.length; index += 4) shown[index] = mask[index]!;
+  return { pixels: shown, region };
 }
 
 /** area 這一塊裡人在哪：先看一整塊，人小的話把那裡放大再看一次（cutout.ts closerLook）。 */
@@ -281,7 +291,7 @@ export interface Glimpse extends Size {
 export function glimpseOf(picture: FrameSource): Glimpse {
   const scale = DETECT_SIZE / Math.max(picture.width, picture.height);
   const content = { width: Math.max(1, Math.round(picture.width * scale)), height: Math.max(1, Math.round(picture.height * scale)) };
-  return { pixels: pixelsOf(picture, DETECT_SIZE, { x: 0, y: 0, ...content }), ...content };
+  return { pixels: pixelsOf(picture.draw, DETECT_SIZE, { x: 0, y: 0, ...content }), ...content };
 }
 
 /** 這一格裡有誰、在哪裡。 */
@@ -291,4 +301,9 @@ export function peopleIn({ pixels, width, height }: Glimpse): Promise<Detection[
     const { found } = await current.ask({ type: "detect", pixels: copy, content: { width, height }, threshold: SURE }, [copy]);
     return found!;
   });
+}
+
+/** 這一格裡臉在哪裡，看 areas 這幾塊。pixels 是整張縮小的畫面（RGBA），會交給背景執行緒，之後就不能再用。 */
+export function facesIn({ pixels, width, height }: SmallPicture, areas: readonly Rect[]): Promise<Face[]> {
+  return compute("face", async (current) => (await current.ask({ type: "face", pixels: pixels.buffer, size: { width, height }, areas }, [pixels.buffer])).faces!);
 }

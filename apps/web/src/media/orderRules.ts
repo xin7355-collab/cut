@@ -1,5 +1,5 @@
 import {
-  BAD_SHOTS, CAPTION_PLACES, MAX_ORDER_TEXT, MAX_ORDERS, ORDER_COLORS, ORDER_FILTERS, ORDER_FORMATS, ORDER_MOODS, ORDER_RATE, ORDER_SECONDS, ORDER_STYLES, ORDER_TRANSITIONS, truncateChars, type FilmFacts, type Order,
+  BAD_SHOTS, CAPTION_PLACES, FACES_TO_HIDE, MAX_ORDER_TEXT, MAX_ORDERS, ORDER_COLORS, ORDER_FILTERS, ORDER_FORMATS, ORDER_MOODS, ORDER_RATE, ORDER_SECONDS, ORDER_STYLES, ORDER_TRANSITIONS, truncateChars, type FilmFacts, type Order,
 } from "@cut/director-protocol";
 import { formatClock } from "@cut/project-adapter";
 import { apart, clipsIn, NUMBER, numberOf, PIECE, pointedAt, secondsIn, spansIn, timed } from "./orderPlaces";
@@ -154,7 +154,7 @@ const ELSEWHERE: Names<string> = [
   ["黑畫面、太小聲、字幕被按鈕擋住、同一張照片停太久：到「匯出」的「輸出前先檢查」，找得到、按一下就修好。", /^(?!.*(?:轉場|過場|淡[入出])).*(?:檢查(?!.{0,8}(?:拍壞|拍不好|模糊|晃|重複|錯字))|有沒有(?:什麼|哪裡|哪邊|其他)?(?:的?問題|怪怪的)|[有的]黑畫面|黑畫面.{0,6}(?:[去拿刪剪修補]掉?|不要|不見)|(?:字幕?|標題|字卡).{0,8}(?:按鈕|app).{0,4}[擋遮蓋])/i],
   ["修改會自動存在這支手機上。要變成影片檔，到「匯出」輸出。", /存起來|儲存|存檔/],
   ["剪好之後，到「匯出」輸出影片、存到相簿，再從相簿傳出去。", /輸出|匯出|相簿|下載|分享|上傳(?:[到至]|.{0,2}(?:youtube|yt|fb|臉書|雲端|粉專))(?!.*(?:尺寸|比例|[直橫]))|存到|[傳寄發]給|(?:傳|發|貼|po)(?:到|去|上)?我(?:的|們)?|(?:傳|發|丟|貼|po)[到去上]{1,2}.{0,3}(?:脆|threads|line|臉書|fb|ig|粉專|群組)/i],
-  ["把畫面裡的人、東西修掉、遮住或打馬賽克：這裡做不到。可以把那一段放大、移開，或到「疊加」放一張貼圖蓋住。", /馬賽克|打碼|碼(?:一下|掉|起來)|(?:^|[^a-z])p掉|^(?!.*[段秒聲音字]).*[修弄]掉|[弄變]不見|遮(?:起來|住|掉)|(?:去掉|移除|蓋住).{0,4}(?:路人|垃圾|東西)|(?:臉|人|車牌).{0,3}(?:模糊[掉化]|[打弄]糊)/i],
+  ["把畫面裡的人、東西整個修掉：這裡做不到。遮起來可以：說「路人的臉打馬賽克」，別的東西到「整支」的「馬賽克」框起來；或把那一段放大、移開。", /(?:^|[^a-z])p掉|^(?!.*[段秒聲音字]).*[修弄]掉|[弄變]不見|(?:去掉|移除).{0,4}(?:路人|垃圾|東西)/i],
   ["寫標題、簡介、Hashtag：到「匯出」的「發文的標題、簡介」。", /[想取](?:(?![加放寫打用改要在上]).){0,8}標題|標題(?:[你妳]|請|可以|[能可]不[能可]以?|麻煩|順便)*(?:幫我|幫忙|替我)?[想取]|簡介|文案|hashtag|標籤/i],
   ["改字幕的字、出現的時間：到「字幕」的「逐句」點那一句。", /錯別?字|字.{0,2}[打寫]錯|字幕.*(?:打錯|寫錯|半拍|對不[上到準]|不同步|太早|太晚|延遲|提早)/],
   ["翻譯字幕：到「字幕」的「翻譯」。", /翻譯|翻成|雙語|中英|[英日韓泰越法德西外][文語]?字幕|[改換變弄][成做]?.{0,3}(?:英|日|韓|泰|越|印尼|法|德|西班牙|外)[文語]/],
@@ -187,6 +187,25 @@ const ELSEWHERE: Names<string> = [
   ["分割：把播放頭移到要切的地方，點那一段，按「在播放頭分割」。", /分割|切開|切成|[剪分]成.{1,3}段/],
   ["要哪一種特效？可以說「加上轉場」「用復古濾鏡」「照片慢慢推近」。", /^(?:加|用|放|來)?[一些點個上入]*特效|^(?!.*(?:轉場|濾鏡|[之中]間|換)).*(?:加|用|放|來|[^不]要).{0,8}特效/],
 ];
+/** 遮起來。「人拍模糊的刪掉」「臉糊掉了」說的是拍壞了，不是要遮。 */
+const HIDE = /馬賽克|打碼|碼(?:一下|掉|起來)|遮(?:一下|起來|住|掉|$)|遮(?!到).{0,3}臉|不[要用必]再?遮(?!到)|(?:臉|人|牌).{0,4}(?:模糊[掉化處]|[打弄]模?糊|塗[黑滿掉])|[把將].{0,6}(?:臉|人|牌)模糊$|(?:模糊[掉化處]?|塗[黑滿])(?!.{0,2}的).{0,3}(?:臉|人)|蓋住.{0,4}(?:路人|臉|東西)/;
+/** 不要遮了。聽錯的話臉會露出來：說的一定要是馬賽克，同一句裡剛好有「刪掉」「不要」不算（「不要聲音遮臉」「臉遮起來不要露出來」）。 */
+const UNCOVER = "(?:馬賽克|打碼|遮臉|遮的).{0,4}(?:[拿去關刪移]掉|取消|移除|解除|不[想需]?[要用必][了啦吧]*$)|(?:不[想需]?[要用必]|沒有?要|(?:^|[^特分區個])別|取消|[拿去關刪]掉|移除|解除)(?:[再有加打給幫把的那這些上都]|全部|所有|任何|人?臉)*(?:馬賽克|打碼|遮(?![到住]))";
+const UNCOVERS = new RegExp(UNCOVER);
+/** 「字幕遮住臉了」說的是字幕擋到別的東西；「不要把臉遮住」也不是要遮。 */
+const TEXT_COVERS = /(?:字幕?|標題|字卡|貼圖|按鈕).{0,8}[擋遮蓋][到住]|不[要會能可].{0,5}[擋遮蓋][到住]/;
+/** 手機自己只找得到臉，這些要使用者框起來。 */
+const NOT_A_FACE = /牌|地址|住址|電話|號碼|身分證|帳號|價[格錢]|logo|商標|螢幕|字|東西|背景/i;
+const OTHERS_ARE = "路人|旁[邊人]|[別其][他它]?的?人|其[他它]|(?:後面|背景|陌生|閒雜|不認識|多餘|入鏡|不[想需]?要的).{0,2}[人臉]|以外|之外";
+const OTHER_PEOPLE = new RegExp(`除了|${OTHERS_ARE}`);
+/** 「路人的馬賽克拿掉」「路人不用遮」：不能聽成要遮路人。 */
+const OTHERS_SHOWN = new RegExp(`(?:${OTHERS_ARE}).{0,3}(?:${UNCOVER})`);
+/** 指定是誰：手機認不出來。「除了我女兒以外」不算，留最大的那張臉就好。 */
+const SOMEONE = new RegExp(`我(?!們|想|要)|[他她你](?!們)|客人|學生|老師|男生|女生|(?:${PERSON.replace("|臉|人", "")})`);
+const MOSAIC = "遮車牌、門牌、地址這些：到「整支」的「馬賽克」按「遮別的東西」，把它框起來，就會跟著它走。";
+const WHOSE_FACE = "只遮其中幾張臉：手機認不出誰是誰。到「整支」的「馬賽克」按「把臉找出來，都遮起來」，不用遮的點一下。";
+const MOSAIC_LOOK = "馬賽克要多大、換一種遮法：到「整支」的「馬賽克」調「遮多大」「臉怎麼遮」。";
+const HIDE_WHAT = "要遮什麼？可以說「把臉遮起來」「路人的臉打馬賽克」；車牌、門牌這些，到「整支」的「馬賽克」框起來。";
 /** 兩個畫面排在一起。「對比強一點」說的是顏色；「大家排在一起拍照」是在說內容。 */
 const SIDE = /並[排列]|併排|兩兩|拼貼|拼[在成到](?:一起|同?一[張個])|分割畫面|(?:前後|左右|(?:之前|以前).{0,3}(?:之後|後來|現在))的?.{0,2}(?:對[比照]|比較)/;
 const COMPARE = "之前、之後對比：點「之前」的那一段，到「並排」從手機選「之後」的照片或影片，再把「標上文字」換成「之前、之後」。";
@@ -379,6 +398,18 @@ const RULES: readonly Rule[] = [
   },
 
   ({ text, clips }) => {
+    if (!HIDE.test(text) || TEXT_COVERS.test(text)) return null;
+    const look = /塗[黑滿掉]/.test(text) ? "solid" : /模糊|糊/.test(text) ? "blur" : null;
+    const hide = (who: keyof typeof FACES_TO_HIDE): Found[] => [{ do: "hide_faces", who, ...(look && who !== "none" ? { look } : {}) }];
+    if (/(?:馬賽克|遮的).{0,4}(?:[大小密粗細濃淡]一?[點些]|太[大小密粗細濃淡]|換)/.test(text)) return [MOSAIC_LOOK];
+    // 「除了我女兒，其他人都遮起來」「主角不要遮，路人要」：要遮的是別人。
+    if (OTHER_PEOPLE.test(text)) return OTHERS_SHOWN.test(text) ? [WHOSE_FACE] : hide("others");
+    if (UNCOVERS.test(text)) return SOMEONE.test(text) || clips.length ? [WHOSE_FACE] : hide("none");
+    if (SOMEONE.test(text) || clips.length) return [WHOSE_FACE];
+    if (NOT_A_FACE.test(text)) return [MOSAIC];
+    return /臉|人/.test(text) ? hide("all") : [HIDE_WHAT];
+  },
+  ({ text, clips }) => {
     if (!SIDE.test(text)) return null;
     if (/不[要用必想]|別(?!的)|拆開|分開/.test(text)) return [SIDE_APART];
     const [first, second] = [...clips].sort((a, b) => a - b);
@@ -461,7 +492,7 @@ const RULES: readonly Rule[] = [
     // 「上面打一行字寫阿里山看日出」：沒說放哪裡，就放開頭。
     const line = /[打寫加放]上?一?[行句個]?大?字.{0,2}(?:寫|是|:)/.test(text);
     const writing = quoted || labelled || line || /標題:|(?:標題|字卡|大字)(?:要|就|上面)*(?:是|寫|為|叫|用|打)|(?:開頭|片頭|最後|結尾|片尾).{0,3}(?:寫|打上?|顯示)|有.{2,}(?:這?[幾\d一二兩三四五六七八九十]+個大?字|字樣)$/.test(text);
-    if (!writing && /標題|字卡/.test(text) && /放大|縮小|[大小]一?點|太[大小長]|[改換變].*(?:色|字型|位置)|往[上下左右]|移|拿掉|刪|不[要用]|[粗斜]體/.test(text)) return [OTHER_TITLE];
+    if (!writing && /標題|字卡/.test(text) && /放大|縮小|[大小]一?點|太[大小長]|[改換變].*(?:色|字型|位置)|往[上下左右]|移|拿掉|刪|不[要用]|[粗斜]體|[擋遮蓋][到住]/.test(text)) return [OTHER_TITLE];
     // 「把片尾那句謝謝拿掉」。
     if (!quoted && /(?:片[頭尾]|開頭|結尾|最後).{0,4}(?:[那這]?[句行]|字).{0,8}(?:[拿刪去]掉|刪|不要)/.test(text)) return [OTHER_TITLE];
     const words = wordsIn(heard);
@@ -496,7 +527,7 @@ const RULES: readonly Rule[] = [
     else if (/搶戲|搶眼|顯眼/.test(text)) found.push({ guess: [{ do: "caption_size", change: "smaller" }], yields: "any" });
     const place = named(PLACES, text);
     if (place && (place === "higher" || place === "lower" || (WANTS_PLACE.test(text) && !IN_THE_WAY.test(text)))) found.push({ do: "caption_place", place });
-    else if (/擋/.test(text)) found.push({ guess: [{ do: "caption_place", place: place === "middle" ? "bottom" : place === "top" ? "lower" : "higher" }] });
+    else if (/擋|[遮蓋][到住]/.test(text)) found.push({ guess: [{ do: "caption_place", place: place === "middle" ? "bottom" : place === "top" ? "lower" : "higher" }] });
     // 「白色字黑色底」：底色是另一回事，不能當成字的顏色；「不要白色」也不是要白色。
     const inks = text.replace(new RegExp(`${INK}色?的?[底框邊]色?`, "g"), "");
     const liked = inks.replace(new RegExp(`不(?:[要想是用]|喜歡).{0,2}${INK}色?的?`, "g"), "");

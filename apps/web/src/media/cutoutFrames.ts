@@ -3,6 +3,7 @@ import type { PersonMask } from "./cutout";
 import { rasterSource } from "./frames";
 import { rasterizeImage, releaseCanvas, type Raster } from "./image";
 import type { LinkedMedia } from "./library";
+import { masked } from "./mosaicDraw";
 import { needsPerson, zoomsInside, type RenderPlan, type VisualSegment } from "./plan";
 import { fillScale, type Size } from "./placement";
 import { stillZoom, type FrameSource } from "./stage";
@@ -71,6 +72,6 @@ export class CutoutSupply {
       this.photo = null;
       this.photo = { key, raster: await rasterizeImage(linked.file, linked.file.name, this.size, zoom) };
     }
-    return rasterSource(this.photo.raster);
+    return masked(rasterSource(this.photo.raster), segment.behindMosaic, null, false);
   }
 }

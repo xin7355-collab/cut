@@ -6,6 +6,7 @@ import type { TimelineBeat } from "../media/beatCuts";
 import { useMedia } from "../media/library";
 import { clipCentrePatch } from "../media/overlayPlace";
 import { mainVideoTrack, visualSegments } from "../media/plan";
+import type { ToolPlace } from "../media/preflight";
 import { loadShortPrefs, saveShortPrefs, type ShortPrefs } from "../media/shortPrefs";
 import type { TimeRange } from "../media/silence";
 import { moveTitlePatch, titleNoun } from "../media/titleStyles";
@@ -28,6 +29,7 @@ import { CoverPhoto } from "./CoverPhoto";
 import { EditOrders } from "./EditOrders";
 import { FollowAll } from "./FollowPeople";
 import { CanvasPicker } from "./FramePicker";
+import { Mosaic } from "./Mosaic";
 import { MyStyles } from "./MyStyles";
 import { OverlayTools } from "./OverlayTools";
 import { PreviewPlayer, type PreviewControls } from "./PreviewPlayer";
@@ -58,8 +60,8 @@ interface TimelineProps {
   setClipTool: (tool: ClipTool) => void;
   projectTool: ProjectTool;
   setProjectTool: (tool: ProjectTool) => void;
-  /** 打開時直接捲到下面那一排工具（看過就設回 false）。 */
-  toTools: RefObject<boolean>;
+  /** 打開時直接到這個工具（到了就設回 null）。 */
+  toTool: RefObject<ToolPlace | null>;
   openCaption: (id: string) => void;
 }
 
@@ -109,8 +111,8 @@ export function TimelineTab(props: TimelineProps) {
   const previewBad = useCallback((ranges: TimeRange[] | null) => setPreviews((current) => ({ ...current, bad: ranges })), []);
   const cutPreview = useMemo(() => Object.values(previews).flatMap((ranges) => ranges ?? []), [previews]);
   const [beats, setBeats] = useState<TimelineBeat[] | null>(null);
-  /** 正在看找到的拍壞畫面、剛剪好的結果：預覽要停在上方，按「看」才看得到。 */
-  const [reviewing, setReviewing] = useState(false);
+  /** 這一組工具正在列要自己看的東西（拍壞的畫面、剛剪好的結果、沒遮好的地方）：預覽要停在上方，按「看」才看得到。 */
+  const [reviewing, setReviewing] = useState<Partial<Record<ProjectTool, boolean>>>({});
   const [shortPrefs, setShortPrefs] = useState(() => loadShortPrefs());
   const chooseShort = useCallback((next: ShortPrefs) => {
     setShortPrefs(next);
@@ -139,18 +141,23 @@ export function TimelineTab(props: TimelineProps) {
   }, [selection]);
 
   const tools = useRef<HTMLDivElement>(null);
-  const { toTools } = props;
+  const mosaic = useRef<HTMLDivElement>(null);
+  const { toTool } = props;
+  const [arrive] = useState(() => toTool.current);
   // 換分頁時整頁會先回到頂端（App 的 layout effect），這裡要等它做完。
   useEffect(() => {
-    if (toTools.current && tools.current) revealBelow(tools.current, null);
-    toTools.current = false;
-  }, [toTools]);
+    const place = arrive === "sound" ? tools.current : arrive ? mosaic.current : null;
+    if (place) revealBelow(place, null);
+    toTool.current = null;
+  }, [arrive, toTool]);
 
   /** 列出找到的東西時預覽停在上方：把清單捲到預覽下面，才不會被蓋住。 */
-  const review = useCallback((list: HTMLElement | null) => {
-    setReviewing(list !== null);
+  const review = useCallback((tool: ProjectTool, list: HTMLElement | null) => {
+    setReviewing((before) => ({ ...before, [tool]: list !== null }));
     if (list) requestAnimationFrame(() => revealBelow(list, preview.current));
   }, []);
+  const reviewAuto = useCallback((list: HTMLElement | null) => review("auto", list), [review]);
+  const reviewWhole = useCallback((list: HTMLElement | null) => review("whole", list), [review]);
 
   /** 按「看」：播放頭移過去。小螢幕的預覽不會停在上方，捲回去才看得到。 */
   const lookAt = (time: number) => {
@@ -213,7 +220,7 @@ export function TimelineTab(props: TimelineProps) {
       {/* 有連結影片才顯示預覽；電腦專案沒有影片時不佔版面。手機專案重新整理後提示重新選影片。 */}
       {linkedAny ? (
         <>
-          <div ref={preview} className={selected || (reviewing && group === "auto") ? STICKY_PREVIEW : ""}>
+          <div ref={preview} className={selected || reviewing[group] ? STICKY_PREVIEW : ""}>
             <PreviewPlayer
               sessionKey={session.key}
               view={shown}
@@ -309,19 +316,20 @@ export function TimelineTab(props: TimelineProps) {
           {hasClips && linkedAny ? <FollowAll controller={controller} view={view} /> : null}
           {hasClips && linkedAny ? <SteadyAll controller={controller} view={view} /> : null}
           {hasClips ? <SlowZoomAll controller={controller} view={view} /> : null}
+          {hasClips && linkedAny ? <div ref={mosaic}><Mosaic controller={controller} view={view} playhead={aligned} setPlayhead={setPlayhead} onShow={lookAt} onReview={reviewWhole} arrive={arrive} /></div> : null}
           <MyStyles controller={controller} view={view} />
           {linkedAny ? <CoverPhoto controller={controller} view={view} playhead={aligned} setPlayhead={setPlayhead} /> : null}
           <Versions controller={controller} view={view} />
         </div>
         <div className="space-y-2" hidden={group !== "auto"}>
-          {hasClips && linkedAny ? <AutoShort controller={controller} view={view} prefs={shortPrefs} onPrefs={chooseShort} onReview={review} onDone={startOver} /> : null}
+          {hasClips && linkedAny ? <AutoShort controller={controller} view={view} prefs={shortPrefs} onPrefs={chooseShort} onReview={reviewAuto} onDone={startOver} /> : null}
           {/* 字幕、順序、風格這些不用看影片也能改：電腦專案沒連結影片也能用。 */}
-          {hasClips ? <EditOrders controller={controller} view={view} prefs={shortPrefs} onPrefs={chooseShort} onReview={review} onDone={startOver} /> : null}
+          {hasClips ? <EditOrders controller={controller} view={view} prefs={shortPrefs} onPrefs={chooseShort} onReview={reviewAuto} onDone={startOver} /> : null}
           {/* 看字幕挑句子不需要影片：電腦專案也能用（剪完帶回電腦用 Editkin 輸出）。先挑句子、再剪空白，所以排在前面。 */}
           {hasClips ? <AIDirector controller={controller} view={view} onPreview={previewDirector} /> : null}
           {/* 要有連結的影片才量得到聲音。 */}
           {linkedAny ? <SilenceCut controller={controller} view={view} onPreview={previewSilence} /> : null}
-          {linkedAny ? <BadTakes controller={controller} view={view} onPreview={previewBad} onReview={review} onShow={lookAt} /> : null}
+          {linkedAny ? <BadTakes controller={controller} view={view} onPreview={previewBad} onReview={reviewAuto} onShow={lookAt} /> : null}
         </div>
       </div>
       {!view.editable.timeline ? <p className="px-4 text-sm text-amber-300">⛔ {view.editable.reasons[0]}</p> : null}

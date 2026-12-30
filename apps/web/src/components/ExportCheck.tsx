@@ -3,7 +3,7 @@ import type { JsonObject, ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { useDraft } from "../state/useDraft";
 import type { SoundMode } from "../media/exportAudio";
-import { problemsOf, repair, type Fix, type Problem } from "../media/preflight";
+import { problemsOf, repair, type Fix, type Problem, type ToolPlace } from "../media/preflight";
 import type { Inspection } from "../media/preflightScan";
 import { cutTargets, SKIP_TEXT } from "../media/silence";
 import { measureText } from "../media/titles";
@@ -28,12 +28,12 @@ interface ExportCheckProps {
   onSound: (mode: SoundMode) => void;
   /** 到時間軸的這一秒親眼看。 */
   onShow: (time: number) => void;
-  /** 到時間軸的「聲音」那一組工具。 */
-  onSoundTools: () => void;
+  /** 到時間軸的這個工具。 */
+  onTool: (tool: ToolPlace) => void;
 }
 
 /** 輸出前先檢查：上傳之後才發現會很後悔的先找出來，按一下就修好。 */
-export function ExportCheck({ controller, view, sound, onSound, onShow, onSoundTools }: ExportCheckProps) {
+export function ExportCheck({ controller, view, sound, onSound, onShow, onTool }: ExportCheckProps) {
   const { media, scan, cancel, percent } = useScan(controller, view);
   const make = useDraft(controller);
   const session = controller.session!;
@@ -102,7 +102,7 @@ export function ExportCheck({ controller, view, sound, onSound, onShow, onSoundT
         <div className="flex gap-2">
           {at !== null ? <Button className="bg-slate-700" aria-label={`看：${title}`} onClick={() => onShow(at)}>看</Button> : null}
           {how ? (
-            <Button className="flex-1 bg-slate-700" aria-label={`${how.label}：${title}`} disabled={!editable && how.how !== "sound"} onClick={() => (how.how === "go" ? onSoundTools() : void fix([how]))}>{how.label}</Button>
+            <Button className="flex-1 bg-slate-700" aria-label={`${how.label}：${title}`} disabled={!editable && how.how !== "sound"} onClick={() => (how.how === "go" ? onTool(how.tool) : void fix([how]))}>{how.label}</Button>
           ) : null}
         </div>
       ) : null}

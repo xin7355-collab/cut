@@ -5,7 +5,7 @@ import type { LinkedMedia } from "./library";
 import { cellSizeOf, type SideView, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { cellScale, chooseLayout, coverRect, labelPlaces, sideLines, sideRects, within } from "./sideBySide";
-import type { FrameSource } from "./stage";
+import type { FrameSource, Paint } from "./stage";
 import type { Rect } from "./transitions";
 
 /**
@@ -52,29 +52,31 @@ export function panelOf(segment: VisualSegment, side: SideView, media: ReadonlyM
  */
 export function sidePicture(side: SideView, panel: SidePanel, sources: readonly (FrameSource | null)[], project: Size, time: number, still?: unknown): FrameSource {
   const { rects, cells } = panel;
+  const arranged = (paintOf: (source: FrameSource) => Paint): Paint => (ctx, rect) => {
+    cells.forEach(({ segment, crop }, index) => {
+      const area = overlapped(within(rects[index]!, rect), rect);
+      const source = sources[index];
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(area.x, area.y, area.width, area.height);
+      ctx.clip();
+      if (source) {
+        const zoom = segment.motion ? zoomAt(segment.motion, (time - segment.start) / (segment.end - segment.start)) : 1;
+        paintOf(source)(ctx, squeezed(area, (cell) => coverRect(source, cell, zoom === 1 ? crop : { ...crop, zoom: crop.zoom * zoom }), rect.width / rect.height / (project.width / project.height)));
+      } else {
+        ctx.fillStyle = EMPTY_CELL;
+        ctx.fillRect(area.x, area.y, area.width, area.height);
+      }
+      ctx.restore();
+    });
+  };
   return {
     width: project.width,
     height: project.height,
     cells: rects,
     ...(still === undefined ? {} : { still }),
-    draw(ctx, rect) {
-      cells.forEach(({ segment, crop }, index) => {
-        const area = overlapped(within(rects[index]!, rect), rect);
-        const source = sources[index];
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(area.x, area.y, area.width, area.height);
-        ctx.clip();
-        if (source) {
-          const zoom = segment.motion ? zoomAt(segment.motion, (time - segment.start) / (segment.end - segment.start)) : 1;
-          source.draw(ctx, squeezed(area, (cell) => coverRect(source, cell, zoom === 1 ? crop : { ...crop, zoom: crop.zoom * zoom }), rect.width / rect.height / (project.width / project.height)));
-        } else {
-          ctx.fillStyle = EMPTY_CELL;
-          ctx.fillRect(area.x, area.y, area.width, area.height);
-        }
-        ctx.restore();
-      });
-    },
+    draw: arranged(({ draw }) => draw),
+    ...(sources.some((source) => source?.unmasked) ? { unmasked: arranged(({ draw, unmasked }) => unmasked ?? draw) } : {}),
     ...(side.line || side.labels ? { over: (ctx: CanvasRenderingContext2D, rect: Rect) => drawMarks(ctx, side, rects, rect) } : {}),
   };
 }

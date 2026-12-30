@@ -9,7 +9,7 @@ import { isCutOut, segmentIndexAt, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { PreviewCutout } from "./previewCutout";
 import { PREVIEW_PIXELS, previewPixels } from "./previewStage";
-import { atRest, Stage, steadied, type FrameSource, type StageProject } from "./stage";
+import { atRest, Stage, prepared, type FrameSource, type StageProject } from "./stage";
 import { isUnder, TitlePainter } from "./titles";
 
 export interface OverlayFrame {
@@ -54,7 +54,7 @@ export class PreviewOverlays {
         return null;
       }
       const shown = this.pictures.at(slot, segment, linked, { time, fps: project.fps, playing: frame.playing, box: pixels }, slot);
-      const picture = shown && shown !== "waiting" ? steadied(segment, shown, frame.media) : shown;
+      const picture = shown && shown !== "waiting" ? prepared(segment, shown, frame.media) : shown;
       const source = picture && picture !== "waiting" && isCutOut(segment)
         ? this.cutoutOf(level).dress(segment, picture, { media: frame.media, box: pixels, use: slot, playing: frame.playing, at: picture.still ?? picture.moment })
         : picture;

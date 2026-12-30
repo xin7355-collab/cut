@@ -1,5 +1,5 @@
 import {
-  BAD_SHOTS, CAPTION_PLACES, CAPTION_SIZES, MAX_ORDERS, MUSIC_CHANGES, ORDER_COLORS, ORDER_FILTERS, ORDER_FORMATS, ORDER_MOODS, ORDER_STYLES, ORDER_TRANSITIONS, SOUND_CHANGES, ZOOM_MOVES,
+  BAD_SHOTS, CAPTION_PLACES, CAPTION_SIZES, MAX_ORDERS, MOSAIC_LOOKS, MUSIC_CHANGES, ORDER_COLORS, ORDER_FILTERS, ORDER_FORMATS, ORDER_MOODS, ORDER_STYLES, ORDER_TRANSITIONS, SOUND_CHANGES, ZOOM_MOVES,
   type FilmFacts, type Order,
 } from "@cut/director-protocol";
 import { ASKING, BARE, BEGGING, breaksIn, CLOSED, DOES, HAS_TOPIC, isTalk, mayCut, OPENS_TOPIC, simplify, thanked, tidy, WISHING, type Break } from "./orderBreaks";
@@ -438,6 +438,7 @@ export function orderText(order: Order): string {
     case "brighten": return "自動調亮度、顏色";
     case "slow_zoom": return order.move === "none" ? "鏡頭不要慢慢動" : `${order.photos ? "每張照片" : "每一段鏡頭"}${nameOf(ZOOM_MOVES, order.move)}`;
     case "side_by_side": return order.clip ? `第 ${order.clip} 段和後面那段並排` : "連著的照片兩兩並排";
+    case "hide_faces": return `${{ all: "每一張臉都遮起來", others: "最大的那張臉不遮，其他的臉都遮起來", none: "臉都不要遮" }[order.who]}${order.look ? `（${nameOf(MOSAIC_LOOKS, order.look)}）` : ""}`;
     case "title": return `開頭加標題「${order.text}」`;
     case "ending": return `最後加上「${order.text}」`;
     case "caption_size": return `字幕${nameOf(CAPTION_SIZES, order.change)}`;

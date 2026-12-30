@@ -2,7 +2,7 @@ import { captionOwnProblem } from "./captionLook";
 import { behindProblem, chromaKeyConflict, chromaKeyProblem } from "./cutout";
 import { graphicProblem } from "./graphics";
 import { asObjects, isFiniteNumber, isObject, type JsonObject } from "./json";
-import { behindOf, clipOwnProblem, projectOwnProblem, sideOf } from "./own";
+import { assetOwnProblem, behindOf, clipOwnProblem, projectOwnProblem, sideOf } from "./own";
 import { sideAssetProblem } from "./side";
 import { timingOf, timingProblem } from "./timing";
 
@@ -35,7 +35,12 @@ export function validateEditable(doc: JsonObject): Issue[] {
   if (badProject) error("project|own", badProject);
 
   const assets = new Map<string, JsonObject>();
-  for (const asset of asObjects(doc.assets)) if (typeof asset.id === "string") assets.set(asset.id, asset);
+  for (const asset of asObjects(doc.assets)) {
+    if (typeof asset.id !== "string") continue;
+    assets.set(asset.id, asset);
+    const badAsset = assetOwnProblem(asset);
+    if (badAsset) error(`asset-own|${asset.id}`, `素材 ${asset.id}：${badAsset}`);
+  }
 
   const trackIds = new Set<string>();
   const clipIds = new Set<string>();

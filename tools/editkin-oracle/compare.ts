@@ -4,8 +4,8 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, EDITKIN_FORMATTING, newGraphic, newMediaAsset, newTimelineClip, OWN_KEY, parseEditkinText,
-  serializeEditkin, type JsonObject, type MediaAssetKind, type NewGraphicFields,
+  asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, EDITKIN_FORMATTING, mosaicPathJson, newGraphic, newMediaAsset, newTimelineClip, OWN_KEY,
+  parseEditkinText, serializeEditkin, type JsonObject, type MediaAssetKind, type NewGraphicFields,
 } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
 import {
@@ -147,6 +147,19 @@ function phoneCaptions(): JsonObject {
   };
 }
 
+/** 手機專案加上馬賽克：找到的臉記在素材的 cut，樣子記在專案的 cut。Editkin 開檔會略過，剪輯的結果要和沒有馬賽克時一樣。 */
+function phoneMosaic(): JsonObject {
+  const doc = phoneMade();
+  const flat = (value: number) => Float32Array.of(value, value);
+  const path = mosaicPathJson({ times: Float64Array.of(0.5, 3), x: Float32Array.of(0.3, 0.6), y: flat(0.4), width: flat(0.1), height: flat(0.12), angle: flat(0) });
+  const mosaic: JsonObject = { seen: [[0, 4.27]], tracks: [{ id: "face-1", kind: "face", best: 1.5, ...path, unsure: [[2, 2.5]] }] };
+  return {
+    ...doc,
+    [OWN_KEY]: { mosaic: { face: "blur", spot: "solid", grow: 1.5 } },
+    assets: asObjects(doc.assets).map((asset, index) => (index === 0 ? { ...asset, [OWN_KEY]: { mosaic } } : asset)),
+  };
+}
+
 /**
  * 比 0.15 新的檔：Editkin 存的澎湖樣本升成 schemaVersion 10，帶 10 版才有的欄位（空清單是合法值）和素材的新欄位。
  * 測手機進入「比 0.15 新」的保守模式時，改完的檔新版還收、看不懂的欄位原封保留。只有認得 10 版的快照（--snapshot=dev）才加進來。
@@ -166,6 +179,7 @@ const BASES: Record<string, () => JsonObject> = {
   advanced: () => fixture("advanced"),
   "phone-made": phoneMade,
   "phone-captions": phoneCaptions,
+  "phone-mosaic": phoneMosaic,
 };
 try {
   parseProject(JSON.parse(serializeEditkin(newerFormat())));

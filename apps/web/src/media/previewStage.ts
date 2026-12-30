@@ -10,7 +10,7 @@ import type { Size } from "./placement";
 import { PreviewCutout } from "./previewCutout";
 import { elementSource, type PictureElement } from "./shownFrame";
 import { panelOf, sidePicture, sideStill } from "./sidePicture";
-import { settledAt, Stage, steadied, stillZoom, type FrameSource, type StageProject } from "./stage";
+import { settledAt, Stage, prepared, stillZoom, type FrameSource, type StageProject } from "./stage";
 import { TitlePainter, underAt } from "./titles";
 import { heldTransitionAt, needsPrevious } from "./transitions";
 
@@ -129,7 +129,7 @@ export class PreviewStage {
     const now = at !== undefined && segment && !finding && settledAt(segment, time, 1 / project.fps) ? { stage, segment, at } : null;
     if (frame.playing && now && this.painted?.stage === stage && this.painted.segment === segment && this.painted.at === now.at
       && performance.now() - this.lastPaint < SAME_FRAME_MS) return;
-    const picture = arranged ? arranged.picture : own && segment ? steadied(segment, own, frame.media) : own;
+    const picture = arranged ? arranged.picture : own && segment ? prepared(segment, own, frame.media) : own;
     const source = picture && segment
       ? this.cutout.dress(segment, picture, { media: frame.media, box: stage.size, use: "main", playing, under: finding, at: zoomsInside(segment) ? `${at}@${time}` : at })
       : picture;
@@ -185,12 +185,13 @@ export class PreviewStage {
     const read = (one: VisualSegment, side: SideView, moment: { time: number; playing: boolean }) => {
       const panel = panelOf(one, side, media, project);
       const sources = panel.cells.map((cell, position) => {
-        if (position === side.own) return own && steadied(cell.segment, own, media);
+        if (position === side.own) return own && prepared(cell.segment, own, media);
         const linked = media.get(cell.segment.assetId);
         if (!linked) return null;
         const slot = `${one.clipId}|${position}`;
         used.add(slot);
-        return this.beside.at(slot, cell.segment, linked, { ...moment, fps: project.fps, box });
+        const source = this.beside.at(slot, cell.segment, linked, { ...moment, fps: project.fps, box });
+        return source && source !== "waiting" ? prepared(cell.segment, source, media) : source;
       });
       return { side, panel, sources };
     };
@@ -239,7 +240,7 @@ export class PreviewStage {
       const raster = linked ? await grabStill(linked, segment, time, step, this.canvas) : null;
       if (!raster) return null;
       rasters.push(raster);
-      return steadied(segment, rasterSource(raster), media);
+      return prepared(segment, rasterSource(raster), media);
     };
     let source: FrameSource | null = null;
     try {

@@ -1,7 +1,8 @@
 import type { ColorValues } from "@cut/editor-core";
 import {
   asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyOf, DEFAULT_CROP, formatClock, isFrozen, isObject, NARRATION_ROLE, SOUND_EFFECT_ROLE, sourceOffsetAt, type AssetView, type Backdrop, type Behind, type CaptionView, type ChromaKey, type ClipShape,
-  type ClipTiming, type ClipView, type FollowPath, type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SideCrop, type SideLayout, type SlowZoom, type SteadyPath, type TrackView, type TransformView,
+  type ClipTiming, type ClipView, type FollowPath, type GraphicView, type JsonObject, type Karaoke, type MosaicStyle, type MosaicTrack, type ProjectView, type SideCrop, type SideLayout, type SlowZoom, type SteadyPath,
+  type TrackView, type TransformView,
 } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
@@ -46,6 +47,18 @@ export interface VisualSegment extends Segment {
   steady?: SteadyPath;
   /** 並排：這一段其實是兩三個畫面排在一起（主畫面才有）。位置、濾鏡、轉場都是對著排好的那一整張。 */
   side?: SideView;
+  /** 畫面裡要打馬賽克的地方；並排的在每一格自己的 segment 裡。 */
+  mosaic?: SegmentMosaic;
+  /** 去背後放在後面的照片裡，要打馬賽克的地方。 */
+  behindMosaic?: SegmentMosaic;
+}
+
+/** 這一段會看到的臉、車牌（素材的時間）和遮成什麼樣子。 */
+export interface SegmentMosaic {
+  tracks: readonly MosaicTrack[];
+  style: MosaicStyle;
+  /** 遮的東西、樣子有一個不同就不同：留著的舊畫面要不要重做看它。拿掉一個再框一個，代號會一樣，所以位置也算。 */
+  key: string;
 }
 
 /** 並排的一格。 */
@@ -182,6 +195,24 @@ export function behindPhotoOf({ behind }: Pick<VisualSegment, "behind">): string
   return typeof behind === "object" ? behind.asset : null;
 }
 
+/** 看得到素材的哪幾秒（變速、倒轉、定格都算進去）。超過檔案結尾的（並排時比較短的那一支）一直停在最後一格。 */
+export function shownSpanOf(segment: Segment, { duration }: Pick<AssetView, "duration">): { from: number; to: number } {
+  const [first, last] = [segment.start, segment.end].map((time) => Math.min(sourceTimeAt(segment, time), duration ?? Infinity)) as [number, number];
+  return { from: Math.min(first, last), to: Math.max(first, last) };
+}
+
+/** 差不到一格的也算進去：片段的頭尾和影格的時間會差一點點。 */
+const NEARLY_SECONDS = 0.1;
+
+/** 這一段用到的那幾秒裡，有哪些要打馬賽克；都沒有（或使用者說不用遮）就沒有這一項，照樣用最省電的方法播。 */
+function mosaicOver(view: ProjectView, asset: AssetView | undefined, segment: Segment): SegmentMosaic | undefined {
+  if (!asset?.mosaic) return undefined;
+  const { from, to } = shownSpanOf(segment, asset);
+  const tracks = asset.mosaic.tracks.filter(({ off, path: { times } }) => !off && (asset.kind === "image" || (times[0]! <= to + NEARLY_SECONDS && times.at(-1)! >= from - NEARLY_SECONDS)));
+  const style = view.mosaicStyle;
+  return tracks.length ? { tracks, style, key: [style.face, style.spot, style.grow, ...tracks.map(({ id, data }) => `${id}@${data.from}:${data.path.slice(0, 32)}`)].join() } : undefined;
+}
+
 /** 去背的設定。後面放的東西要有去背才看得到；「原本的背景弄模糊」要認得出人才做得到。 */
 export function cutoutOf({ chroma, person, behind }: TrackView["clips"][number]): Pick<VisualSegment, "chroma" | "person" | "behind"> {
   if (!chroma && !person) return {};
@@ -207,13 +238,14 @@ const isPicture = (asset: AssetView | undefined): asset is AssetView & { kind: "
 function besides(view: ProjectView, { side }: ClipView, segment: VisualSegment): VisualSegment {
   const assets = side?.others.map(({ asset }) => view.assetById.get(asset)) ?? [];
   if (!side || !assets.every(isPicture)) return segment;
-  const { motion, steady, chroma, person, behind, follow, ...whole } = segment;
+  const { motion, steady, chroma, person, behind, follow, mosaic, behindMosaic, ...whole } = segment;
   const { clipId, assetId, kind, start, end, sourceStart, timing } = whole;
-  const cell = (picture: Pick<VisualSegment, "assetId" | "kind" | "sourceStart" | "steady">, crop: SideCrop | null): SideCell => ({
-    segment: { clipId, start, end, ...(timing ? { timing } : {}), ...(motion ? { motion } : {}), ...picture },
-    crop: crop ?? DEFAULT_CROP,
-    recorded: sizeOf(view.assetById.get(picture.assetId)),
-  });
+  const cell = (picture: Pick<VisualSegment, "assetId" | "kind" | "sourceStart" | "steady">, crop: SideCrop | null): SideCell => {
+    const one: VisualSegment = { clipId, start, end, ...(timing ? { timing } : {}), ...(motion ? { motion } : {}), ...picture };
+    const asset = view.assetById.get(picture.assetId);
+    const mosaic = mosaicOver(view, asset, one);
+    return { segment: { ...one, ...(mosaic ? { mosaic } : {}) }, crop: crop ?? DEFAULT_CROP, recorded: sizeOf(asset) };
+  };
   const cells = side.others.map((other, index) => cell({ assetId: other.asset, kind: assets[index]!.kind as "video" | "image", sourceStart: sourceStart + other.shift }, other.crop));
   cells.splice(side.at, 0, cell({ assetId, kind, sourceStart, ...(steady ? { steady } : {}) }, side.crop));
   return { ...whole, side: { layout: side.layout, cells, own: side.at, line: side.line, labels: side.labels } };
@@ -229,6 +261,10 @@ function drawableSegments(view: ProjectView, track: TrackView, main: boolean): V
     const animated = isAnimated(clip);
     const grade = animated ? null : gradeOf(clip.color);
     const transform = animated || isNeutralTransform(clip.transform) ? null : clip.transform;
+    const cutout = cutoutOf(clip);
+    const photo = behindPhotoOf(cutout);
+    const mosaic = mosaicOver(view, asset, segmentOf(clip));
+    const behindMosaic = photo === null ? undefined : mosaicOver(view, view.assetById.get(photo), segmentOf(clip));
     const segment: VisualSegment = {
       ...segmentOf(clip),
       kind: asset.kind,
@@ -237,7 +273,9 @@ function drawableSegments(view: ProjectView, track: TrackView, main: boolean): V
       ...(transform ? { transform } : {}),
       ...(clip.motion && !animated ? { motion: clip.motion } : {}),
       ...(clip.shape ? { shape: clip.shape } : {}),
-      ...cutoutOf(clip),
+      ...cutout,
+      ...(mosaic ? { mosaic } : {}),
+      ...(behindMosaic ? { behindMosaic } : {}),
       ...(clip.follow && main && !animated ? { follow: clip.follow } : {}),
       // 防手震是把素材自己的晃動移掉，和位置動畫不衝突。
       ...(clip.steady && asset.kind === "video" ? { steady: clip.steady } : {}),

@@ -87,6 +87,17 @@ describe("sidePicture：把好幾個畫面畫成一張", () => {
     }
   });
 
+  it("有一格打了馬賽克：另外給 AI 一張沒遮的，其他格照舊；都沒打就沒有這一張", () => {
+    const { ctx, drawn, picture } = paper();
+    const covered: FrameSource = { ...picture("遮好的甲", PORTRAIT), unmasked: picture("甲", PORTRAIT).draw };
+    const source = sidePicture(side, panel, [covered, picture("乙", PORTRAIT)], WIDE, 3);
+    source.draw(ctx, FULL);
+    source.unmasked!(ctx, FULL);
+    expect(drawn.map(({ what }) => what)).toEqual(["遮好的甲", "乙", "甲", "乙"]);
+    expect(drawn.slice(2).map(({ rect }) => rect)).toEqual(drawn.slice(0, 2).map(({ rect }) => rect));
+    expect(sidePicture(side, panel, [picture("甲", PORTRAIT), null], WIDE, 3).unmasked).toBeUndefined();
+  });
+
   it("整張被壓扁時（給 AI 看的一律壓成正方形）格子裡的畫面跟著壓扁，不是重新裁一次：人的位置才對得上", () => {
     const { ctx, drawn, picture } = paper();
     const zoomed = sideOf([cell("a", PORTRAIT, { x: 0.2, y: 0.8, zoom: 1.4 }), cell("b", { width: 500, height: 200 })], { layout: "columns" });

@@ -11,6 +11,7 @@ import { ExportTab } from "./components/ExportTab";
 import { Button, Icon } from "./components/ui";
 import { useBundledSounds } from "./media/bundledSounds";
 import { restoreMediaCopies, scheduleMediaCopiesCleanup } from "./media/mediaCopies";
+import type { ToolPlace } from "./media/preflight";
 
 type Tab = "project" | "timeline" | "captions" | "export";
 
@@ -39,8 +40,8 @@ function Editor() {
   /** 片段面板停在哪個工具：換選別的片段、切到別的分頁再回來都留著，一段一段設轉場時不用每次重選。 */
   const [clipTool, setClipTool] = useState<ClipTool>("cut");
   const [projectTool, setProjectTool] = useState<ProjectTool>("add");
-  /** 從「匯出」的檢查帶到時間軸找工具：直接捲到那一排，不用自己往下找。 */
-  const toTools = useRef(false);
+  /** 從「匯出」的檢查帶到時間軸找工具：直接捲到那裡，不用自己往下找。 */
+  const toTool = useRef<ToolPlace | null>(null);
   const sessionKey = session?.key;
 
   // 用 layout effect：畫面出現之前就清好。用一般的 effect 會晚一步，手機忙的時候剛點的片段會被洗掉（E2E 在很忙的機器上遇過）。
@@ -118,7 +119,7 @@ function Editor() {
             setClipTool={setClipTool}
             projectTool={projectTool}
             setProjectTool={setProjectTool}
-            toTools={toTools}
+            toTool={toTool}
             openCaption={(id) => {
               setSelectedCaptionId(id);
               setTab("captions");
@@ -135,10 +136,10 @@ function Editor() {
               setTab("timeline");
               toast("看完按下面的「匯出」回來，檢查的結果還在。", "info");
             }}
-            onSoundTools={() => {
+            onTool={(tool) => {
               setSelection(null);
-              setProjectTool("sound");
-              toTools.current = true;
+              setProjectTool(tool === "sound" ? "sound" : "whole");
+              toTool.current = tool;
               setTab("timeline");
             }}
           />

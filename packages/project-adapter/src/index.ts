@@ -3,6 +3,7 @@ export * from "./time";
 export * from "./timing";
 export * from "./cutout";
 export * from "./steady";
+export * from "./mosaic";
 export * from "./side";
 export * from "./own";
 export * from "./captionLook";

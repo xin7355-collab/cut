@@ -140,6 +140,15 @@ export const ASSET_NOTICES: ReadonlyArray<{ asset: RegExp; entry: LicenseEntry }
       text: `Unmodified model file by Google (https://github.com/google/automl/tree/master/efficientdet).\nCopyright 2020 Google Research. All Rights Reserved.\n\n${APACHE_2}`,
     },
   },
+  {
+    asset: /(?:^|\/)blaze_face_full_range-[\w-]+\.tflite$/,
+    entry: {
+      name: "MediaPipe BlazeFace full range (model)",
+      version: "float16",
+      identifier: "Apache-2.0",
+      text: `Unmodified model file by Google, licensed under the Apache License 2.0 as stated in its model card.\n\n${APACHE_2}`,
+    },
+  },
 ];
 
 /** 這次建置輸出了哪些需要另外附授權的二進位檔。 */

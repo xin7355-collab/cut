@@ -1,3 +1,4 @@
+import { bytesToText, recordAt, textToBytes } from "./bytes";
 import { isFiniteNumber, isObject, type JsonObject, type JsonValue } from "./json";
 
 /**
@@ -64,25 +65,16 @@ export function steadyJson({ zoom, times, x, y, angle }: SteadyPath): SteadyData
   }
   const bytes = new DataView(new ArrayBuffer(fields.length * 2));
   fields.forEach((value, index) => bytes.setInt16(index * 2, value, true));
-  let text = "";
-  for (let index = 0; index < bytes.byteLength; index += 1) text += String.fromCharCode(bytes.getUint8(index));
-  return { zoom, from: from / TICKS, path: btoa(text) };
+  return { zoom, from: from / TICKS, path: bytesToText(bytes) };
 }
 
 function decode(value: JsonObject): SteadyPath | null {
   const { zoom, from, path } = value;
   if (!isFiniteNumber(zoom) || zoom < STEADY_ZOOM.min || zoom > STEADY_ZOOM.max || !isFiniteNumber(from) || typeof path !== "string") return null;
   if (!path || path.length > Math.ceil((STEADY_FRAMES * RECORD) / 3) * 4) return null;
-  let text: string;
-  try {
-    text = atob(path);
-  } catch {
-    return null;
-  }
-  const count = text.length / RECORD;
-  if (!Number.isInteger(count) || !count) return null;
-  const bytes = new DataView(new ArrayBuffer(text.length));
-  for (let index = 0; index < text.length; index += 1) bytes.setUint8(index, text.charCodeAt(index));
+  const bytes = textToBytes(path);
+  const count = (bytes?.byteLength ?? 0) / RECORD;
+  if (!bytes || !Number.isInteger(count) || !count) return null;
   const times = new Float64Array(count);
   const [x, y, angle] = [new Float32Array(count), new Float32Array(count), new Float32Array(count)];
   let time = Math.round(from * TICKS);
@@ -112,21 +104,6 @@ export function steadyPathOf(value: JsonValue | undefined): SteadyPath | null {
     decoded.set(value, path);
   }
   return path;
-}
-
-/** 影片檔的時間和存下來的可能差一點點捨入誤差；比 240 fps 的一格（4 毫秒）小很多。 */
-const SAME_FRAME = 5e-4;
-
-/** 素材第 time 秒是哪一格：最後一個「不比它晚」的；在頭尾之外就用最近的那一格。 */
-function recordAt(times: Float64Array, time: number): number {
-  let low = 0;
-  let high = times.length - 1;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if (times[middle]! <= time + SAME_FRAME) low = middle;
-    else high = middle - 1;
-  }
-  return low;
 }
 
 /** 素材第 time 秒的那一格要怎麼移。沒分析到的地方停在最近的那一格：接點才不會跳一下。 */

@@ -7,6 +7,7 @@ import { coveredProblem } from "./coveredText";
 import type { Draft } from "./draft";
 import type { SoundMode } from "./exportAudio";
 import type { Footage } from "./footageScan";
+import { mosaicProblems } from "./mosaicCheck";
 import { mainVideoTrack } from "./plan";
 import { removeParts, type ClipPart } from "./removeParts";
 import { soundProblems, speakingShare, type HeardSound } from "./soundCheck";
@@ -17,6 +18,9 @@ import { quietFootageProblems, stillProblems } from "./stillShots";
  * 馬上看得出來的（黑畫面、被按鈕擋住的字、照片停太久）打開匯出頁就算；要看影片、聽聲音的按了「仔細檢查」才做（preflightScan.ts）。
  * 只列有把握的：寧可漏掉幾個，也不要把好好的影片說成有問題。
  */
+
+/** 時間軸上的工具：聲音那一組、馬賽克（doubts：直接到「可能沒遮好」的清單）。 */
+export type ToolPlace = "sound" | "mosaic" | "doubts";
 
 /** 按一下怎麼修。 */
 export type Fix = { label: string } & (
@@ -31,7 +35,7 @@ export type Fix = { label: string } & (
   /** 換輸出的聲音設定（不在專案裡）。 */
   | { how: "sound"; mode: SoundMode }
   /** 手機沒辦法替使用者決定：帶他到時間軸的那個工具。 */
-  | { how: "go"; tool: "sound" }
+  | { how: "go"; tool: ToolPlace }
 );
 
 export interface Problem {
@@ -62,6 +66,7 @@ export function problemsOf(view: ProjectView, doc: JsonObject, measure: Measure,
     ...gapProblems(view, doc),
     ...(tail ? [tail] : []),
     ...(covered ? [covered] : []),
+    ...mosaicProblems(view),
     ...stillProblems(view),
     ...soundProblems(view, doc, inspected?.heard ?? null, mode),
     ...(inspected ? footageProblems(view, inspected) : []),

@@ -193,13 +193,13 @@ const moved = new Float32Array(AREA);
 
 /**
  * 上一格在 (x, y) 的小方塊，這一格跑到哪裡（位置寫進 out）；找不到、認錯了是 false。
- * 從最小的圖、整張大概的移動（rough）開始，一層一層修準。
+ * 從 top 這一層（平常是最小的圖）、大概的移動 rough（這一層的像素）開始，一層一層修準。
  */
-function track(before: Pyramid, after: Pyramid, rough: { x: number; y: number }, x: number, y: number, out: Float64Array): boolean {
+export function track(before: Pyramid, after: Pyramid, rough: { x: number; y: number }, x: number, y: number, out: Float64Array, top = before.length - 1): boolean {
   // 每往大一層先乘 2，所以從一半開始。
   let shiftX = rough.x / 2;
   let shiftY = rough.y / 2;
-  for (let level = before.length - 1; level >= 0; level -= 1) {
+  for (let level = top; level >= 0; level -= 1) {
     const share = 1 / 2 ** level;
     // 縮小一半時，第 0、1 個像素變成第 0 個：中心的位置差半個像素。
     const px = (x + 0.5) * share - 0.5;
@@ -260,7 +260,7 @@ function track(before: Pyramid, after: Pyramid, rough: { x: number; y: number },
   return true;
 }
 
-interface Fit {
+export interface Fit {
   /** 縮放 × cos、縮放 × sin、位移（像素）。 */
   c: number;
   s: number;
@@ -269,7 +269,7 @@ interface Fit {
 }
 
 /** 一對一對的點：from 移到 to（以畫面中心為原點，像素）；weight 是這一點說話的份量。 */
-interface Pairs {
+export interface Pairs {
   count: number;
   from: Float64Array;
   to: Float64Array;
@@ -277,7 +277,7 @@ interface Pairs {
 }
 
 /** 選中的點最合的「轉、縮放、移動」（最小平方）。 */
-function fitOf({ count, from, to }: Pairs, chosen: (index: number) => boolean): Fit | null {
+export function fitOf({ count, from, to }: Pairs, chosen: (index: number) => boolean): Fit | null {
   let total = 0;
   let [ax, ay, bx, by] = [0, 0, 0, 0];
   for (let index = 0; index < count; index += 1) {
@@ -316,7 +316,7 @@ function likely({ c, s }: Fit): boolean {
 }
 
 /** 照這個移動，第 index 個點差了幾個像素（平方）。 */
-function missOf({ from, to }: Pairs, { c, s, x, y }: Fit, index: number): number {
+export function missOf({ from, to }: Pairs, { c, s, x, y }: Fit, index: number): number {
   const px = from[2 * index]!;
   const py = from[2 * index + 1]!;
   return (c * px - s * py + x - to[2 * index]!) ** 2 + (s * px + c * py + y - to[2 * index + 1]!) ** 2;

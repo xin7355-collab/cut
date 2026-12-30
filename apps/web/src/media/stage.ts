@@ -3,6 +3,7 @@ import type { GraderPool, GradeUse } from "./colorGl";
 import { eraserPixels, MASK_SIZE, type Cut, type PersonMask, type Region } from "./cutout";
 import { canvasOf, releaseCanvas } from "./image";
 import type { LinkedMedia } from "./library";
+import { masked } from "./mosaicDraw";
 import { isCutOut, sourceTimeAt, zoomsInside, type VisualSegment } from "./plan";
 import { fillScale, followed, inverseOf, pictureMapping, placementOf, type Placement, type Size } from "./placement";
 import { isUnder } from "./titles";
@@ -14,6 +15,9 @@ import {
  * 把一格畫出來：主畫面（背景、位置、濾鏡、轉場）和疊在上面的畫面都在這裡，預覽和輸出共用同一份，看到的才會是輸出的樣子。
  * 字幕、字卡、整支影片的淡入淡出由呼叫的一方最後再加。
  */
+
+/** 把整張畫面畫進目前座標系的這個範圍。 */
+export type Paint = (ctx: CanvasRenderingContext2D, rect: Rect) => void;
 
 /** 要畫的來源：解碼後的影格、照片、<video> 目前的畫面。 */
 export interface FrameSource {
@@ -32,10 +36,11 @@ export interface FrameSource {
   cells?: readonly Region[];
   /** 去背後放在後面的照片。 */
   behind?: FrameSource;
-  /** 把整張畫面畫進目前座標系的這個範圍。 */
-  draw(ctx: CanvasRenderingContext2D, rect: Rect): void;
+  draw: Paint;
+  /** 沒打馬賽克的同一張（有打才有這個）：只給找人的 AI 看，臉遮掉之後它常常認不出那是人，去背會少掉半個人。要顯示的一律用 draw。 */
+  unmasked?: Paint;
   /** 濾鏡套好之後才蓋上去的東西（並排中間的線、標的字）：不跟著變色。 */
-  over?(ctx: CanvasRenderingContext2D, rect: Rect): void;
+  over?: Paint;
 }
 
 /** 最糊的時候模糊多大（標準差佔畫面高度的比例）。 */
@@ -58,7 +63,7 @@ export type DrawUnder = (ctx: Context) => void;
 
 /**
  * 主畫面的預覽要不要用畫布畫：有「前後兩段同時出現」或模糊、故障感的轉場，空的地方要放東西，去背，用 CSS 做不出來；
- * 防手震每一格移的都不一樣，用 CSS 移的話會和 <video> 換格的時間對不上，反而更抖。
+ * 防手震、馬賽克每一格的位置都不一樣，用 CSS 做的話會和 <video> 換格的時間對不上。
  * 手機上做的專案預設放模糊的背景：每一段都剛好蓋滿的話看不到它，照樣用 <video>，手機才不會白白變燙。
  * sizeOf：這一段的影片、照片本身多大；還不知道的當作會露出來。titles：有字躲在人後面的話，要夾在背景和人中間畫。
  */
@@ -69,7 +74,7 @@ export function needsStage(segments: readonly VisualSegment[], project: Size & P
     return source !== null && covers(source, segment.transform, project, project);
   };
   return (backdrop === "blur" ? !segments.every(covered) : backdrop !== null) || titles.some(isUnder)
-    || segments.some((segment) => segment.side !== undefined || isCutOut(segment) || segment.steady !== undefined || needsPrevious(segment.transitions)
+    || segments.some((segment) => segment.side !== undefined || isCutOut(segment) || segment.steady !== undefined || segment.mosaic !== undefined || needsPrevious(segment.transitions)
       || [segment.transitions?.in, segment.transitions?.out].some((item) => item?.kind === "blur" || item?.kind === "glitch"));
 }
 
@@ -121,29 +126,29 @@ export function stillZoom(segment: VisualSegment): number {
 }
 
 /**
- * 防手震：畫這一格的時候放大一點、往回移，超出原本範圍的裁掉。影格一解出來就包起來：
- * 後面的去背、濾鏡、位置、轉場看到的就是一支本來就很穩的影片，不必每個都知道有防手震這件事。
+ * 影格、照片一解出來就先做的兩件事：打馬賽克，再防手震（放大一點、往回移，超出原本範圍的裁掉）。
+ * 後面的去背、濾鏡、位置、轉場看到的就是一支本來就遮好、很穩的影片，不必每個都知道有這兩件事，也就不會有哪一個漏掉。
  */
-export function steadied(segment: VisualSegment, source: FrameSource, media: ReadonlyMap<string, LinkedMedia>): FrameSource {
-  if (!segment.steady || source.moment === undefined) return source;
+export function prepared(segment: VisualSegment, picture: FrameSource, media: ReadonlyMap<string, LinkedMedia>): FrameSource {
+  const time = picture.moment === undefined ? null : picture.moment - (media.get(segment.assetId)?.info.startTime ?? 0);
+  const source = masked(picture, segment.mosaic, time, segment.kind === "video");
+  if (!segment.steady || time === null) return source;
   const { zoom } = segment.steady;
-  const { x, y, angle } = steadyAt(segment.steady, source.moment - (media.get(segment.assetId)?.info.startTime ?? 0));
-  return {
-    ...source,
-    draw(ctx, rect) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(rect.x, rect.y, rect.width, rect.height);
-      ctx.clip();
-      ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
-      ctx.scale(zoom, zoom);
-      // x、y 都是畫面「寬度」的幾倍。
-      ctx.translate(x * rect.width, y * rect.width);
-      ctx.rotate(angle);
-      source.draw(ctx, { x: -rect.width / 2, y: -rect.height / 2, width: rect.width, height: rect.height });
-      ctx.restore();
-    },
+  const { x, y, angle } = steadyAt(segment.steady, time);
+  const held = (paint: Paint): Paint => (ctx, rect) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.x, rect.y, rect.width, rect.height);
+    ctx.clip();
+    ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    ctx.scale(zoom, zoom);
+    // x、y 都是畫面「寬度」的幾倍。
+    ctx.translate(x * rect.width, y * rect.width);
+    ctx.rotate(angle);
+    paint(ctx, { x: -rect.width / 2, y: -rect.height / 2, width: rect.width, height: rect.height });
+    ctx.restore();
   };
+  return { ...source, draw: held(source.draw), ...(source.unmasked ? { unmasked: held(source.unmasked) } : {}) };
 }
 
 /** 畫布對應的專案：片段的位置用專案像素記，背景是整支影片的設定。 */

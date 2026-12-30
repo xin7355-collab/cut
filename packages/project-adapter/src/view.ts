@@ -5,9 +5,10 @@ import { bundledSoundId } from "./create";
 import { chromaKeyOf, type Behind, type ChromaKey, type FollowPath } from "./cutout";
 import { schemaStatusOf, type SchemaStatus } from "./format";
 import { graphicsOf, type GraphicView } from "./graphics";
+import type { Mosaic, MosaicStyle } from "./mosaic";
 import {
-  backdropOf, behindOf, duckOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, motionOf, shapeOf, sideOf, steadyOf, type Backdrop, type ClipShape, type Karaoke, type LoopPart,
-  type SlowZoom,
+  backdropOf, behindOf, duckOf, followOf, isPersonOnly, isWhole, karaokeOf, loopOf, mosaicOf, mosaicStyleOf, motionOf, shapeOf, sideOf, steadyOf, type Backdrop, type ClipShape,
+  type Karaoke, type LoopPart, type SlowZoom,
 } from "./own";
 import type { SideBySide } from "./side";
 import type { SteadyPath } from "./steady";
@@ -29,6 +30,8 @@ export interface AssetView {
   role: string | null;
   /** 掌鏡內建的音效、配樂是哪一個；使用者自己的檔案是 null。 */
   bundled: string | null;
+  /** 裡面要遮的臉、車牌（素材的時間）；沒找過、沒框過是 null。 */
+  mosaic: Mosaic | null;
 }
 
 /** 轉場（Editkin 的 CreativeTransition）：樣式 id 與秒數。樣式手機不一定認得，輸出時由 transitions.ts 判斷。 */
@@ -148,6 +151,8 @@ export interface ProjectView {
   graphics: GraphicView[];
   /** 畫面蓋不滿時後面放什麼；null 是黑色。 */
   backdrop: Backdrop | null;
+  /** 馬賽克遮成什麼樣子、多大（整個專案一組）。 */
+  mosaicStyle: MosaicStyle;
   editable: Editability;
 }
 
@@ -237,6 +242,7 @@ export function buildView(doc: JsonObject): ProjectView {
       isComposition: typeof asset.compositionId === "string",
       role: str(asset.role) ?? null,
       bundled: bundledSoundId(uri),
+      mosaic: mosaicOf(asset),
     };
   });
   const assetById = new Map(assets.map((asset) => [asset.id, asset]));
@@ -350,6 +356,7 @@ export function buildView(doc: JsonObject): ProjectView {
     karaoke: karaokeOf(doc),
     graphics,
     backdrop: backdropOf(doc),
+    mosaicStyle: mosaicStyleOf(doc),
     editable,
   };
 }

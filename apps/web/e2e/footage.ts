@@ -22,7 +22,7 @@ function speck(x: number, y: number, seed: number): number {
 }
 
 /** 斑塊的大圖（PGM）。place 不同就是不同的地方。 */
-function drawScene(dir: string, place: number): string {
+export function drawScene(dir: string, place: number): string {
   const [width, height] = [SCENE.width + 2 * MARGIN, SCENE.height + 2 * MARGIN];
   const pixels = Buffer.alloc(width * height);
   const ease = (value: number) => value * value * (3 - 2 * value);

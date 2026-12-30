@@ -10,7 +10,7 @@ import { isCutOut, outputSize, segmentIndexAt, type RenderPlan, type VisualSegme
 import type { Size } from "./placement";
 import { grabStill } from "./previewStage";
 import { labelFonts, sideStill } from "./sidePicture";
-import { atRest, Stage, steadied, type DrawUnder, type FrameSource } from "./stage";
+import { atRest, Stage, prepared, type DrawUnder, type FrameSource } from "./stage";
 import { isUnder, TitlePainter, underAt } from "./titles";
 import { heldTransitionAt } from "./transitions";
 import { voiceOf } from "./voiceMeter";
@@ -59,7 +59,7 @@ export async function renderFrame({ plan, media, time, size, captions, under: gi
     // 照片可能是去背的圖檔：濾鏡要直接套在它自己的畫布上，透明的地方才留得住。這裡才要去背的，等畫的時候一起做。
     const graded = segment.kind === "image" && segment.grade !== undefined && !isCutOut(segment);
     if (graded) gradeRaster(raster, segment.grade!, graders.get(use));
-    return dressed(segment, steadied(segment, rasterSource(raster, graded), media), use, under);
+    return dressed(segment, prepared(segment, rasterSource(raster, graded), media), use, under);
   };
   try {
     const index = segmentIndexAt(plan.video, time);

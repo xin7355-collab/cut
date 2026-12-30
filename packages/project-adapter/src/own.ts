@@ -1,11 +1,12 @@
 import { isBehind, isFollowPath, type Behind, type FollowPath } from "./cutout";
 import { isFiniteNumber, isObject, type JsonObject, type JsonValue } from "./json";
+import { mosaicFrom, mosaicStyleFrom, mosaicStyleProblem, type Mosaic, type MosaicStyle } from "./mosaic";
 import { sideFrom, sideProblem, type SideBySide } from "./side";
 import { steadyPathOf, type SteadyPath } from "./steady";
 import { OWN_KEY } from "./timing";
 
 /**
- * 掌鏡自己的畫面設定（變速在 timing.ts、單句字幕樣式在 captionLook.ts）：放在片段、字卡、專案最上層的 `cut` 欄位，Editkin 打得開但不認得。
+ * 掌鏡自己的畫面設定（變速在 timing.ts、單句字幕樣式在 captionLook.ts）：放在片段、字卡、素材、專案最上層的 `cut` 欄位，Editkin 打得開但不認得。
  *
  * 格式說明：docs/editkin-compatibility/SCHEMA.md §8。壞掉的值一律當作沒有設定（照原樣播），不讓整份專案打不開。
  */
@@ -144,11 +145,28 @@ export function sideOf(clip: JsonObject): SideBySide | null {
   return sideFrom(ownOf(clip).side);
 }
 
-/** 專案的背景設定哪裡不合法。 */
+/** 素材的設定哪裡不合法。 */
+export function assetOwnProblem(asset: JsonObject): string | null {
+  const { mosaic } = ownOf(asset);
+  return mosaic === undefined || mosaicFrom(mosaic) ? null : "馬賽克的資料不對";
+}
+
+/** 這支影片、這張照片裡要遮的臉、車牌；沒找過、沒框過是 null。 */
+export function mosaicOf(asset: JsonObject): Mosaic | null {
+  return mosaicFrom(ownOf(asset).mosaic);
+}
+
+/** 專案的設定（背景、字幕變色、馬賽克的樣子）哪裡不合法。 */
 export function projectOwnProblem(doc: JsonObject): string | null {
-  const { backdrop, karaoke } = ownOf(doc);
+  const { backdrop, karaoke, mosaic } = ownOf(doc);
   if (backdrop !== undefined && backdrop !== "blur" && !(typeof backdrop === "string" && HEX.test(backdrop))) return "背景的設定不對";
-  return karaoke === undefined || isKaraoke(karaoke) ? null : "字幕跟著聲音變色的設定不對";
+  if (karaoke !== undefined && !isKaraoke(karaoke)) return "字幕跟著聲音變色的設定不對";
+  return mosaicStyleProblem(mosaic);
+}
+
+/** 馬賽克遮成什麼樣子、多大；沒設定是預設。 */
+export function mosaicStyleOf(doc: JsonObject): MosaicStyle {
+  return mosaicStyleFrom(ownOf(doc).mosaic);
 }
 
 function isKaraoke(value: unknown): value is JsonObject {

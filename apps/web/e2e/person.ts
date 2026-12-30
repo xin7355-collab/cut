@@ -21,6 +21,12 @@ export const HEAD_BAND = [0.2, 1, 0.3] as const;
 export const HEAD_TOP = 0.108;
 export const HEAD_WIDTH = 0.14;
 
+/** 站在 x 的人，眼睛那一小條在畫面的哪裡（0～1 的左、上、右、下）：一樣高、站在最下面，人縮小成 scale 倍時眼睛就低一點。 */
+export const eyesOf = (x: number, scale = 1): readonly [number, number, number, number] => {
+  const [middle, wide, high] = [1 - 0.7314 * scale, 0.0326 * scale, 0.0095 * scale];
+  return [x - wide, middle - high, x + wide, middle + high];
+};
+
 async function drawPerson(browser: Browser, dir: string): Promise<string> {
   const page = await browser.newPage();
   const url = await page.evaluate((size) => {
@@ -80,16 +86,37 @@ async function drawPerson(browser: Browser, dir: string): Promise<string> {
   return path;
 }
 
-/** 一個人站（走）在單色背景前面。x：人的中心在畫面寬度的幾成，可以是 ffmpeg 的式子（t = 秒）。 */
-function personVideo(dir: string, person: string, name: string, { background, x, seconds, tone }: { background: string; x: string; seconds: number; tone: number }): string {
+interface PersonVideo {
+  background: string;
+  /** 人的中心在畫面寬度的幾成，可以是 ffmpeg 的式子（t = 秒）。 */
+  x: string;
+  seconds: number;
+  tone: number;
+  /** 後面還站著一個小小的路人，在畫面寬度的幾成。 */
+  passer?: number;
+  /** 有一塊板子擋在臉前面：從第幾秒到第幾秒。 */
+  board?: readonly [from: number, to: number];
+}
+
+/** 路人縮成幾倍大。 */
+export const PASSER = 0.45;
+
+/** 一個人站（走）在單色背景前面。 */
+function personVideo(dir: string, person: string, name: string, { background, x, seconds, tone, passer, board }: PersonVideo): string {
   const path = join(dir, name);
+  const small = Math.round(PERSON * PASSER);
+  const extra = [
+    ...(passer === undefined ? [] : [`[1]scale=${small}:${small}[small];[scene][small]overlay=x=${passer}*W-w/2:y=H-h:shortest=1[scene]`]),
+    // 板子蓋住整個頭，跟牆不同顏色。
+    ...(board ? [`[scene]drawbox=x=iw*(${x})-130:y=40:w=260:h=300:color=0x5A6B3C:t=fill:enable='between(t,${board[0]},${board[1]})'[scene]`] : []),
+  ].map((step) => `;${step}`).join("");
   execFileSync("ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-y",
     "-f", "lavfi", "-i", `color=c=${background}:s=${FRAME.width}x${FRAME.height}:r=30:d=${seconds}`,
     "-loop", "1", "-framerate", "30", "-t", String(seconds), "-i", person,
     "-f", "lavfi", "-i", `sine=frequency=${tone}:sample_rate=44100:duration=${seconds}`,
-    "-filter_complex", `[0][1]overlay=x='(${x})*W-w/2':y=0:shortest=1,format=yuv420p`,
-    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", path,
+    "-filter_complex", `[0][1]overlay=x='(${x})*W-w/2':y=0:shortest=1[scene]${extra};[scene]format=yuv420p[picture]`,
+    "-map", "[picture]", "-map", "2:a", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", path,
   ]);
   return path;
 }
@@ -101,14 +128,26 @@ export interface People {
   green: string;
   /** 1～4 秒從左邊（0.25）走到右邊（0.75），頭尾站著。 */
   walk: string;
+  /** 照片：和 stand 同一個畫面。 */
+  photo: string;
+  /** 站在左邊（0.3）的人很大，右邊（0.78）遠遠站著一個小小的路人。 */
+  passer: string;
+  /** 8 秒，站在左邊三分之一；2～7 秒臉被一塊板子擋住。 */
+  blocked: string;
 }
 
 export const test = mediaTest.extend<object, { people: People }>({
   people: [
     async ({ browser, media }, use) => {
       const person = await drawPerson(browser, media.dir);
+      const stand = personVideo(media.dir, person, "stand.mp4", { background: "0x8FB3C9", x: "0.35", seconds: 2, tone: 440 });
+      const photo = join(media.dir, "portrait.png");
+      execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", "1", "-i", stand, "-frames:v", "1", photo]);
       await use({
-        stand: personVideo(media.dir, person, "stand.mp4", { background: "0x8FB3C9", x: "0.35", seconds: 2, tone: 440 }),
+        stand,
+        photo,
+        passer: personVideo(media.dir, person, "passer.mp4", { background: "0x8FB3C9", x: "0.3", seconds: 2, tone: 440, passer: 0.78 }),
+        blocked: personVideo(media.dir, person, "blocked.mp4", { background: "0x8FB3C9", x: "0.35", seconds: 8, tone: 440, board: [2, 7] }),
         green: personVideo(media.dir, person, "green.mp4", { background: "0x10A848", x: "0.5", seconds: 2, tone: 550 }),
         walk: personVideo(media.dir, person, "walk.mp4", { background: "0xC9B48F", x: "0.25+0.5*min(1,max(0,(t-1)/3))", seconds: 5, tone: 660 }),
       });

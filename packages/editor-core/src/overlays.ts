@@ -1,8 +1,8 @@
 import {
-  alignTime, asObjects, behindOf, behindProblem, chromaKeyOf, clipOwnProblem, externalReferences, followOf, graphicProblem, GRAPHIC_SCHEMA, isFiniteNumber, isObject, isPersonOnly, isWhole,
+  alignTime, asObjects, assetOwnProblem, behindOf, behindProblem, chromaKeyOf, clipOwnProblem, externalReferences, followOf, graphicProblem, GRAPHIC_SCHEMA, isFiniteNumber, isObject, isPersonOnly, isWhole,
   OWN_KEY, projectOwnProblem, sideAssetProblem, sideOf, withOwn, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
-import { EditError, type ClipOwnPatch, type GraphicInput, type GraphicPatch, type ProjectOwnPatch, type TrackInput } from "./commands";
+import { EditError, type AssetOwnPatch, type ClipOwnPatch, type GraphicInput, type GraphicPatch, type ProjectOwnPatch, type TrackInput } from "./commands";
 import { setLoop } from "./music";
 import { EPSILON, locate, MAIN_TRACK, mainEnd, mainTrackOf, mapIfChanged, replaceTrackClips, requireAllowed, requireTimeline } from "./support";
 
@@ -116,14 +116,33 @@ export function setClipOwn(doc: JsonObject, clipId: string, patch: ClipOwnPatch)
   return replaceTrackClips(doc, trackIndex, asObjects(track.clips).map((item) => (item === clip ? updated : item)));
 }
 
+const PROJECT_OWN_KEYS: ReadonlySet<string> = new Set<keyof ProjectOwnPatch>(["backdrop", "karaoke", "mosaic"]);
+
 export function setProjectOwn(doc: JsonObject, patch: ProjectOwnPatch): JsonObject {
   requireTimeline(doc);
-  const unknown = Object.keys(patch).find((key) => key !== "backdrop" && key !== "karaoke");
+  const unknown = Object.keys(patch).find((key) => !PROJECT_OWN_KEYS.has(key));
   if (unknown) throw new EditError(`不認識的專案設定：${unknown}`, "BAD_DATA");
   const next = withOwn(doc, patch as Record<string, JsonValue | undefined>);
   const problem = projectOwnProblem(next);
   if (problem) throw new EditError(problem, "OUT_OF_RANGE");
   return next;
+}
+
+const ASSET_OWN_KEYS: ReadonlySet<string> = new Set<keyof AssetOwnPatch>(["mosaic"]);
+
+/** 素材的設定（要遮的臉、車牌）：不管哪一段用到這支影片都一樣，鎖住的軌道也會跟著變。 */
+export function setAssetOwn(doc: JsonObject, assetId: string, patch: AssetOwnPatch): JsonObject {
+  requireTimeline(doc);
+  const unknown = Object.keys(patch).find((key) => !ASSET_OWN_KEYS.has(key));
+  if (unknown) throw new EditError(`不認識的素材設定：${unknown}`, "BAD_DATA");
+  const assets = asObjects(doc.assets);
+  const asset = assets.find((item) => item.id === assetId);
+  if (!asset) throw new EditError(`找不到素材：${assetId}`, "NOT_FOUND");
+  if (asset.kind !== "video" && asset.kind !== "image") throw new EditError("只有影片、照片有畫面可以遮。", "BLOCKED", "no-picture");
+  const next = withOwn(asset, patch as unknown as Record<string, JsonValue | undefined>);
+  const problem = assetOwnProblem(next);
+  if (problem) throw new EditError(problem, "OUT_OF_RANGE");
+  return { ...doc, assets: (doc.assets as JsonValue[]).map((item) => (item === asset ? next : item)) };
 }
 
 /** 使用者自己動了時間：從這個動作起不再「整支都顯示」。 */

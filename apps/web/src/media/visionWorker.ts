@@ -1,5 +1,5 @@
 /**
- * 看畫面的背景執行緒：人在哪（去背用的遮罩）、畫面裡有誰（畫面跟著人走）。
+ * 看畫面的背景執行緒：人在哪（去背用的遮罩）、畫面裡有誰（畫面跟著人走）、臉在哪（馬賽克）。
  * 只做計算、不連網：引擎與模型由主畫面下載好交過來（vision.ts），畫面只在這支手機上處理。
  *
  * 引擎是 LiteRT（TensorFlow Lite 的網頁版），只用 CPU：
@@ -9,10 +9,12 @@
 import { loadAndCompile, loadLiteRt, Tensor, type CompiledModel } from "@litertjs/core";
 import createEngine from "@litertjs/core/wasm/litert_wasm_compat_internal.js";
 import { MASK_SIZE } from "./cutout";
+import { FACE_SIZE, facesOf, mergeFaces, shrunk, type Face } from "./faces";
 import { DETECT_SIZE, detectionsOf, type Detection } from "./people";
 import type { Size } from "./placement";
+import type { Rect } from "./transitions";
 
-export type VisionModel = "segment" | "detect";
+export type VisionModel = "segment" | "detect" | "face";
 
 export type VisionRequest = { id: number } & (
   | { type: "engine"; bytes: ArrayBuffer }
@@ -21,9 +23,11 @@ export type VisionRequest = { id: number } & (
   | { type: "segment"; pixels: ArrayBuffer }
   /** 一張 DETECT_SIZE 見方的畫面，畫面內容在左上角、佔 content 這麼大。 */
   | { type: "detect"; pixels: ArrayBuffer; content: Size; threshold: number }
+  /** 整張畫面（RGBA），和要一塊一塊看的地方。 */
+  | { type: "face"; pixels: ArrayBuffer; size: Size; areas: readonly Rect[] }
 );
 
-export type VisionReply = { id: number } & ({ ok: true; pixels?: ArrayBuffer; found?: Detection[] } | { ok: false; message: string });
+export type VisionReply = { id: number } & ({ ok: true; pixels?: ArrayBuffer; found?: Detection[]; faces?: Face[] } | { ok: false; message: string });
 
 interface WorkerScope {
   postMessage(message: VisionReply, transfer?: Transferable[]): void;
@@ -111,6 +115,19 @@ function detect(pixels: Uint8Array, content: Size, threshold: number): Promise<D
   });
 }
 
+async function faces(pixels: Uint8Array, size: Size, areas: readonly Rect[]): Promise<Face[]> {
+  const found: Face[] = [];
+  for (const area of areas) {
+    found.push(...await run("face", new Tensor(shrunk(pixels, size, area), [1, FACE_SIZE, FACE_SIZE, 3]), async (outputs) => {
+      const [first, second] = await Promise.all(outputs.map((output) => output.data()));
+      // 兩個輸出的順序看模型檔，認大小：位置一筆 16 個數字，分數一筆一個。
+      const [numbers, scores] = first!.length > second!.length ? [first!, second!] : [second!, first!];
+      return facesOf(numbers, scores, area, size);
+    }));
+  }
+  return mergeFaces(found);
+}
+
 async function answer(request: VisionRequest): Promise<{ reply: VisionReply; transfer: Transferable[] }> {
   const { id } = request;
   switch (request.type) {
@@ -125,6 +142,8 @@ async function answer(request: VisionRequest): Promise<{ reply: VisionReply; tra
       return { reply: { id, ok: true, pixels: request.pixels }, transfer: [request.pixels] };
     case "detect":
       return { reply: { id, ok: true, found: await detect(new Uint8Array(request.pixels), request.content, request.threshold) }, transfer: [] };
+    case "face":
+      return { reply: { id, ok: true, faces: await faces(new Uint8Array(request.pixels), request.size, request.areas) }, transfer: [] };
   }
 }
 

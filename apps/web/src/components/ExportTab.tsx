@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { clipsEditkinRejects } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
+import { mosaicUsed } from "../media/mosaicEdit";
 import { exportSession, hasChanges, needsExport } from "../state/session";
 import { saveFile } from "../lib/share";
 import { toast } from "../lib/toast";
@@ -8,11 +9,11 @@ import { PostText } from "./PostText";
 import { Button, Card, Help, Stat } from "./ui";
 import { VideoExport } from "./VideoExport";
 
-interface ExportTabProps extends Pick<ComponentProps<typeof VideoExport>, "onShow" | "onSoundTools"> {
+interface ExportTabProps extends Pick<ComponentProps<typeof VideoExport>, "onShow" | "onTool"> {
   controller: SessionController;
 }
 
-export function ExportTab({ controller, onShow, onSoundTools }: ExportTabProps) {
+export function ExportTab({ controller, onShow, onTool }: ExportTabProps) {
   const session = controller.session!;
   const view = controller.view!;
   const phone = session.origin === "phone";
@@ -50,7 +51,7 @@ export function ExportTab({ controller, onShow, onSoundTools }: ExportTabProps) 
 
   return (
     <Card className="space-y-4">
-      <VideoExport controller={controller} view={view} onShow={onShow} onSoundTools={onSoundTools} />
+      <VideoExport controller={controller} view={view} onShow={onShow} onTool={onTool} />
       <PostText controller={controller} view={view} />
       <hr className="border-slate-800" />
       <section className="space-y-4" aria-labelledby="project-export-title">
@@ -74,6 +75,9 @@ export function ExportTab({ controller, onShow, onSoundTools }: ExportTabProps) 
               ? `有 ${rejected} 段放慢或定格後比原本的影片長：電腦版 Editkin 會說檔案有問題、打不開。要在電腦上接著剪，請先把這幾段的速度改回 1 倍；要保留效果，請用上面的「輸出影片」。`
               : "變速、倒轉只有掌鏡看得懂：電腦版 Editkin 打開會變回原速、片段後面的影片會不一樣。要保留效果，請用上面的「輸出影片」。"}
           </p>
+        ) : null}
+        {mosaicUsed(view) ? (
+          <p className="rounded-xl bg-amber-950/40 p-3 text-sm text-amber-100" data-testid="mosaic-warning">馬賽克只有掌鏡看得到：電腦版 Editkin 打開、輸出的影片都沒有遮。要遮好的影片，請用上面的「輸出影片」。</p>
         ) : null}
         <Button tone={phone ? "neutral" : "primary"} className="w-full" disabled={!canSave} onClick={save}>
           {canSave && session.exported?.doc === session.history.present ? "再存一份" : phone ? "儲存專案檔" : "儲存修改後的專案檔"}

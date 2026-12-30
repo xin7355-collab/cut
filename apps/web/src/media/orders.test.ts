@@ -330,13 +330,50 @@ describe("容易聽錯的", () => {
     for (const [text, place] of [
       ["換成我自己的音樂", "背景音樂"], ["把背景換成海邊", "去背"], ["英文字幕", "翻譯"], ["復原", "復原"], ["存起來", "匯出"], ["旁白大聲一點", "旁白"], ["剪成五段", "分割"], ["幫我想一個標題", "發文的標題"],
       ["節奏跟著音樂", "卡點"], ["留下有小孩的畫面", "看不懂畫面"], ["去掉雜音", "人聲降噪"], ["最後定格", "速度"],
-      ["畫面填滿", "點那一段"], ["拉近一點", "慢慢推近"], ["片頭放店名", "標題要寫什麼"], ["只要小孩笑的地方", "看不懂畫面"], ["留下有笑的鏡頭", "看不懂畫面"], ["切蛋糕那幕放最前面", "看不懂畫面"], ["車牌碼一下", "打馬賽克"],
+      ["畫面填滿", "點那一段"], ["拉近一點", "慢慢推近"], ["片頭放店名", "標題要寫什麼"], ["只要小孩笑的地方", "看不懂畫面"], ["留下有笑的鏡頭", "看不懂畫面"], ["切蛋糕那幕放最前面", "看不懂畫面"], 
       ["檢查一下影片有沒有問題", "輸出前先檢查"], ["看看有沒有哪裡怪怪的", "輸出前先檢查"], ["中間的黑畫面拿掉", "輸出前先檢查"], ["中間有黑畫面", "輸出前先檢查"], ["字幕會不會被按鈕擋住", "輸出前先檢查"], ["檢查一下哪些拍壞了", "找出拍壞的畫面"],
       ["標題放在人後面", "大字躲在人後面"], ["讓字躲在人的背後", "大字躲在人後面"], ["字卡放到我後面", "大字躲在人後面"],
     ] as const) expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining(place) as string], unknown: [] });
     expect(heard("字幕換成白色字黑色底")).toEqual({ orders: [{ do: "caption_color", color: "white" }], hints: [expect.stringContaining("底色") as string], unknown: [] });
     expect(heard("找玩水的精彩畫面")).toEqual({ orders: [{ do: "shorten", seconds: 90 }], hints: [expect.stringContaining("看不懂畫面") as string], unknown: [] });
     expectOrders("幫我自動剪", [{ do: "shorten", seconds: 90 }]);
+  });
+
+  it("遮臉：全部、別人的、不要遮；手機認不出誰是誰、不會自己找車牌，要說去哪裡弄", () => {
+    const hide = (who: "all" | "others" | "none", look?: "blur" | "solid"): Order[] => [{ do: "hide_faces", who, ...(look ? { look } : {}) }];
+    for (const text of ["把臉遮起來", "臉都打馬賽克", "所有人的臉打上馬賽克", "人臉打碼", "每個人的臉都遮住", "幫我把臉遮一下", "臉馬賽克一下", "可以幫我遮臉嗎", "遮一下臉"]) expectOrders(text, hide("all"));
+    for (const text of ["路人打馬賽克", "路人的臉遮起來", "把別人的臉遮住", "除了我以外的臉都遮起來", "旁邊的人打馬賽克", "後面的人臉遮掉", "其他人的臉都遮起來", "把不認識的人遮起來", "多餘的人遮掉", "不要的人遮掉", "把入鏡的人遮起來", "主角不要遮路人要遮"]) expectOrders(text, hide("others"));
+    expectOrders("路人的臉模糊掉", hide("others", "blur"));
+    expectOrders("把臉弄糊", hide("all", "blur"));
+    expectOrders("臉塗黑", hide("all", "solid"));
+    for (const text of ["馬賽克拿掉", "不要馬賽克", "取消馬賽克", "臉不要遮了", "臉不用遮", "臉的馬賽克全部拿掉", "拿掉臉上的馬賽克", "沒有要遮臉", "別遮臉"]) expectOrders(text, hide("none"));
+    // 聽成「不要遮了」臉會露出來：同一句裡剛好有「不要」「刪掉」的不能算。
+    for (const text of ["臉遮起來不要露出來", "臉打馬賽克不要露出來"]) expectOrders(text, hide("all"));
+    expectOrders("臉遮掉刪掉第三段", [...hide("all"), { do: "delete_clip", clip: 3 }]);
+    expect(heard("不要聲音遮臉").orders).toEqual(hide("all"));
+    expect(heard("不要把臉遮住")).toEqual({ orders: [], hints: [], unknown: ["不要把臉遮住"] });
+    expectOrders("剪成 30 秒，路人的臉遮起來，加輕快的音樂", [{ do: "shorten", seconds: 30 }, ...hide("others"), { do: "song", mood: "happy" }]);
+    const hint = (text: string, place: string) => expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining(place) as string], unknown: [] });
+    for (const text of ["車牌碼一下", "門牌遮起來", "把地址遮住", "電話號碼打馬賽克", "後面的招牌遮掉"]) hint(text, "遮別的東西");
+    for (const text of ["小朋友的臉遮起來", "把我的臉打馬賽克", "客人的臉都要遮住", "第 2 段的臉遮起來", "我女兒的臉不要遮", "路人的馬賽克拿掉", "其他人不用遮"]) hint(text, "認不出誰是誰");
+    for (const text of ["馬賽克大一點", "馬賽克太小了", "馬賽克不要太大"]) hint(text, "遮多大");
+    for (const text of ["打馬賽克", "加馬賽克", "遮一下"]) hint(text, "要遮什麼");
+    // 整個修掉還是做不到。
+    for (const text of ["把路人 P 掉", "後面的垃圾桶弄不見", "把電線修掉"]) hint(text, "整個修掉");
+  });
+
+  it("「字幕遮到臉」說的是字幕，不是要遮臉；標題遮到人是要搬開，不是標題要寫「遮到人了」", () => {
+    for (const cover of ["遮住", "遮到", "擋住", "蓋到"]) {
+      expectOrders(`字幕${cover}臉了，往下移`, [{ do: "caption_place", place: "lower" }]);
+      for (const text of [`標題${cover}人了`, `字卡${cover}他的臉`]) expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining("點畫面上的標題") as string], unknown: [] });
+    }
+    expectOrders("字幕放下面，不要遮住臉", [{ do: "caption_place", place: "bottom" }]);
+    expectOrders("標題寫「遮住的臉」", [{ do: "title", text: "遮住的臉" }]);
+  });
+
+  it("拍模糊的人要刪掉：不能聽成「不要遮了」，臉會露出來", () => {
+    for (const text of ["人拍模糊的刪掉", "把模糊的人臉剪掉", "臉糊掉的剪掉", "人拍得模糊的都不要"]) expectOrders(text, [{ do: "remove_bad", kinds: ["blurry"] }]);
+    expect(heard("人都糊掉了").hints[0]).toContain("沒辦法變清楚");
   });
 
   it("聲音和音樂一起說；說話的人用別的詞接下去", () => {

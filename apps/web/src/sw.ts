@@ -141,13 +141,13 @@ registerRoute(
   }),
   "GET",
 );
-// 去背、找人（在手機上跑的 AI）：背景執行緒、引擎（約 11 MB）、兩個模型（0.25 與 4.6 MB），用到才下載。
-// 檔名帶內容雜湊；每個版本 4 個檔，留最近兩版。
+// 去背、找人、找臉（在手機上跑的 AI）：背景執行緒、引擎（約 11 MB）、三個模型（0.25、4.6、1.1 MB），用到才下載。
+// 檔名帶內容雜湊；每個版本 5 個檔，留最近兩版。
 registerRoute(
   /\/assets\/(?:visionWorker-[^/]+\.js|litert_wasm_[^/]+\.wasm|[^/]+\.tflite)$/,
   new CacheFirst({
     cacheName: "vision",
-    plugins: [new ExpirationPlugin({ maxEntries: 8, purgeOnQuotaError: true }), new CacheableResponsePlugin({ statuses: [200] })],
+    plugins: [new ExpirationPlugin({ maxEntries: 10, purgeOnQuotaError: true }), new CacheableResponsePlugin({ statuses: [200] })],
   }),
   "GET",
 );

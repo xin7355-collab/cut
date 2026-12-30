@@ -3,10 +3,11 @@ import { behindZoom } from "./cutoutFrames";
 import { canvasOf, rasterizeImage, rasterSize, releaseCanvas } from "./image";
 import { rasterSource } from "./frames";
 import type { LinkedMedia } from "./library";
+import { masked } from "./mosaicDraw";
 import { needsPerson, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { RasterCache } from "./rasterCache";
-import { stillZoom, type FrameSource } from "./stage";
+import { stillZoom, type FrameSource, type Paint } from "./stage";
 import { personIn, visionStatus } from "./vision";
 
 /** 播放時最快多久看一次（毫秒）：影片一秒三十格左右，看得更密只會讓手機發燙。 */
@@ -39,6 +40,8 @@ export class PreviewCutout {
   /** 看好的那一格；scene：是哪一支影片（並排的是哪一段）。 */
   private shown: { key: string; scene: string; canvas: HTMLCanvasElement; source: FrameSource } | null = null;
   private spare: HTMLCanvasElement | null = null;
+  /** 打了馬賽克的，另外留一份沒遮的給 AI 看。 */
+  private bare: HTMLCanvasElement | null = null;
   private busy = false;
   private lastLook = 0;
   private disposed = false;
@@ -66,6 +69,8 @@ export class PreviewCutout {
     this.forget();
     releaseCanvas(this.spare);
     this.spare = null;
+    releaseCanvas(this.bare);
+    this.bare = null;
   }
 
   private forget(): void {
@@ -80,7 +85,7 @@ export class PreviewCutout {
     if (!linked) return null;
     const zoom = zoomStep(behindZoom(linked, segment, use, box));
     const raster = this.photos.get([asset, box.width, box.height, zoom].join("|"), () => rasterizeImage(linked.file, linked.file.name, box, zoom));
-    return raster === "waiting" ? "waiting" : raster && rasterSource(raster);
+    return raster === "waiting" ? "waiting" : raster && masked(rasterSource(raster), segment.behindMosaic, null, false);
   }
 
   private personOf(segment: VisualSegment, source: FrameSource, { box, playing, at }: DressContext): FrameSource | "waiting" {
@@ -88,7 +93,9 @@ export class PreviewCutout {
     if (state === "failed") return source;
     const scene = segment.side ? segment.clipId : segment.assetId;
     const size = rasterSize(source, box, zoomStep(stillZoom(segment)));
-    const key = [scene, at, size.width, size.height].join("|");
+    // 停著的時候改了馬賽克：留下來的那一份是舊的樣子，要重看一次。
+    const hidden = [segment, ...(segment.side?.cells.map((cell) => cell.segment) ?? [])].map((one) => one.mosaic?.key);
+    const key = [scene, at, size.width, size.height, ...hidden].join("|");
     if (this.shown?.key !== key) this.look(key, scene, source, size, playing);
     // 同一支影片的上一格先頂著：最多差幾十毫秒，看不出來。
     if (this.shown?.scene === scene) return this.shown.source;
@@ -99,15 +106,14 @@ export class PreviewCutout {
     if (this.busy || (playing && performance.now() - this.lastLook < LOOK_INTERVAL_MS)) return;
     this.busy = true;
     this.lastLook = performance.now();
-    const canvas = this.spare ?? canvasOf(size, true).canvas;
+    const canvas = copied(source.draw, size, this.spare);
     this.spare = null;
-    canvas.width = size.width;
-    canvas.height = size.height;
-    const whole = { x: 0, y: 0, ...size };
-    source.draw(canvas.getContext("2d")!, whole);
+    const { unmasked, ...rest } = source;
+    const bare = unmasked ? copied(unmasked, size, this.bare) : null;
+    if (bare) this.bare = null;
     // 其他的照舊（濾鏡套過了沒、並排標的字）：只有畫面換成留下來的這一份。
-    const kept: FrameSource = { ...source, draw: (ctx, rect) => ctx.drawImage(canvas, rect.x, rect.y, rect.width, rect.height) };
-    void personIn(kept)
+    const kept: FrameSource = { ...rest, draw: painted(canvas) };
+    void personIn(bare ? { ...kept, unmasked: painted(bare) } : kept)
       .then((person) => {
         this.spare = this.shown?.canvas ?? null;
         this.shown = { key, scene, canvas, source: { ...kept, person } };
@@ -118,8 +124,20 @@ export class PreviewCutout {
       })
       .finally(() => {
         this.busy = false;
+        if (bare) this.bare = bare;
         if (this.disposed) this.dispose();
         else this.onReady();
       });
   }
 }
+
+/** 把這一格留在畫布上（有現成的畫布就重複用）。 */
+function copied(paint: Paint, size: Size, reuse: HTMLCanvasElement | null): HTMLCanvasElement {
+  const canvas = reuse ?? canvasOf(size, true).canvas;
+  canvas.width = size.width;
+  canvas.height = size.height;
+  paint(canvas.getContext("2d")!, { x: 0, y: 0, ...size });
+  return canvas;
+}
+
+const painted = (canvas: HTMLCanvasElement): Paint => (ctx, rect) => ctx.drawImage(canvas, rect.x, rect.y, rect.width, rect.height);

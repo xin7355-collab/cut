@@ -74,12 +74,12 @@ function failureText(failed: VersionsOutcome["failed"]): string {
   return messages.length === 1 ? messages[0]! : failed.map(({ version, message }) => `${version.name}：${message}`).join("\n");
 }
 
-interface VideoExportProps extends Pick<ComponentProps<typeof ExportCheck>, "onShow" | "onSoundTools"> {
+interface VideoExportProps extends Pick<ComponentProps<typeof ExportCheck>, "onShow" | "onTool"> {
   controller: SessionController;
   view: ProjectView;
 }
 
-export function VideoExport({ controller: session, view, onShow, onSoundTools }: VideoExportProps) {
+export function VideoExport({ controller: session, view, onShow, onTool }: VideoExportProps) {
   const { key: sessionKey, history: { present: doc } } = session.session!;
   const media = useMedia(sessionKey);
   const plan = useMemo(() => buildRenderPlan(doc, view, new Set(media.keys())), [doc, view, media]);
@@ -269,7 +269,7 @@ export function VideoExport({ controller: session, view, onShow, onSoundTools }:
             </div>
           ) : null}
           {/* 開始輸出就收掉：檢查到一半會停下來，不會兩邊同時解影片（手機記憶體不夠）。 */}
-          {plan.video.length ? <ExportCheck controller={session} view={view} sound={sound} onSound={setSound} onShow={onShow} onSoundTools={onSoundTools} /> : null}
+          {plan.video.length ? <ExportCheck controller={session} view={view} sound={sound} onSound={setSound} onShow={onShow} onTool={onTool} /> : null}
           <label className="block text-sm">
             <span className="mb-1 block text-slate-300">輸出什麼</span>
             <select value={output} onChange={(event) => setOutput(event.target.value as OutputKind)} className={panelSelectClass} aria-label="輸出什麼">

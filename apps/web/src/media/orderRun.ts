@@ -13,6 +13,8 @@ import { FILTER_PRESETS, filterPatch } from "./color";
 import { Draft } from "./draft";
 import { followCommands, worthFollowing } from "./followEdit";
 import { clipsToFollow } from "./formats";
+import { faceJobs, hideFaces, keepFaces, mainFaces, mosaicItems, type FaceJob } from "./mosaicEdit";
+import type { FaceScan } from "./mosaicScan";
 import { styleCommands } from "./myStyle";
 import { orderText } from "./orders";
 import { CANVAS_FORMATS } from "./placement";
@@ -38,6 +40,8 @@ import { DEFAULT_TRANSITION_SECONDS, jointCommands, joints } from "./transitions
 export interface OrderTools extends ShortTools {
   /** 量畫面，算出亮度、顏色怎麼調自然。 */
   brighten: (view: ProjectView, clips: readonly ClipView[]) => Promise<AutoColorPlan>;
+  /** 一格一格找臉。 */
+  faces: (jobs: readonly FaceJob[]) => Promise<FaceScan>;
 }
 
 export interface OrderScene {
@@ -124,6 +128,8 @@ export function orderProblem(order: Order, orders: readonly Order[], scene: Orde
       return count < 2 && !orders.some((other) => CUTTING.has(other.do)) ? "只有一段，沒有換畫面的地方。" : null;
     case "caption_size": case "caption_place": case "caption_color": case "word_by_word": case "remove_captions":
       return !view.captions.length ? "還沒有字幕：到「字幕」用「自動字幕」產生。" : view.editable.captionStyle || order.do === "remove_captions" ? null : "這份專案的字幕樣式只能檢視。";
+    case "hide_faces":
+      return order.who === "none" && !mosaicItems(view, "face").some(({ track }) => !track.off) ? "現在沒有遮臉。" : null;
     case "music":
       return musicOf(view).length || orders.some((other) => other.do === "song") ? null : "還沒有背景音樂：說「加一首輕快的音樂」，或到「聲音」的「背景音樂」加。";
     default:
@@ -423,6 +429,27 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
     if (nobody === targets.length) throw new Error("沒有看到人（或貓、狗）。");
     draft.apply(edits.flatMap((edit) => edit ?? []));
     skip(nobody, "沒看到人，沒有跟");
+  });
+  await attempt(of("hide_faces"), async () => {
+    const { who, look } = of("hide_faces").at(-1)!;
+    const jobs = who === "none" ? [] : faceJobs(draft.view);
+    const { found, unlinked, unreadable } = await (jobs.length ? tools.faces(jobs) : { found: [], unlinked: [], unreadable: [] });
+    draft.apply(keepFaces(draft.view, found));
+    const faces = mosaicItems(draft.view, "face");
+    const unseen = [...unlinked, ...unreadable];
+    if (!faces.length) throw new Error(unseen.length ? `看不到畫面：影片還沒連結，或這支手機解不開（${unseen.join("、")}）。` : "沒有找到臉。背對鏡頭、很暗的常常找不到：到「整支」的「馬賽克」自己框起來。");
+    const main = who === "others" ? mainFaces(faces) : null;
+    if (main?.size === faces.length) throw new Error("只有主角的臉，沒有找到別人的。");
+    draft.apply(hideFaces(faces, who));
+    if (look) draft.apply({ type: "set_project_own", patch: { mosaic: { ...draft.view.mosaicStyle, face: look } } });
+    if (who === "none") {
+      if (mosaicItems(draft.view, "spot").length) notes.push("自己框起來遮住的東西還在：要拿掉，到「整支」的「馬賽克」。");
+      return;
+    }
+    if (unseen.length) notes.push(`${unseen.length} 個檔案沒有找臉（還沒連結，或這支手機解不開）：${unseen.join("、")}。`);
+    if (main) notes.push(main.size ? "最大、最常出現的那張臉當成主角，沒有遮。不對的話，到「整支」的「馬賽克」點一下換。" : "看不出誰是主角，先全部遮起來：到「整支」的「馬賽克」點不用遮的那張臉。");
+    notes.push("找臉會漏：上傳前整支看一遍，漏掉的到「整支」的「馬賽克」框起來。");
+    return `遮住 ${faces.length - (main?.size ?? 0)} 張臉${main?.size ? `，留 ${main.size} 張` : ""}`;
   });
   const styled = of("style").at(-1);
   await attempt(of("style"), () => {

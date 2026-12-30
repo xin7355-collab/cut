@@ -104,6 +104,9 @@
     介面一次要改好幾步用 `state/useDraft.ts`（副本做完才換上去，一筆復原）。
   - 標題躲在人後面（0.24.0，字卡的 `cut.under`）：`stage.ts` 的 `hidden()` 畫、`media/hideTitle.ts` 決定擺哪裡（Node 可測；用真正的畫法量哪裡會被擋住，不要另外換算座標）＋`components/HideTitle.tsx`。
     給 AI 看的圖一律壓成正方形：新的畫面來源（`FrameSource.draw`）要整張一起壓扁，不能照新的比例重新裁，不然人的位置會對不上。
+  - 馬賽克（0.26.0，存在素材上：`assets[].cut.mosaic`、指令 `set_asset_own`；樣子存 `cut.mosaic`）：規則 `media/mosaicEdit.ts`、`mosaicCheck.ts`＋`components/Mosaic.tsx`、`SpotFrame.tsx`；
+    找臉 `faces.ts` → `faceWatch.ts` → `faceTrace.ts`，框的東西 `spot.ts` → `spotTrail.ts`（除了 `mosaicScan.ts` 都 Node 可測）；畫在 `mosaicDraw.ts`。
+    新的畫面來源一律先過 `stage.ts` 的 `prepared()`，臉才不會漏遮；包一層換掉 `draw` 的，`unmasked`（沒遮的，只給找人的 AI）也要一起包。
   - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
   - 疊加（0.14.0）：字卡與貼圖是 `motionGraphics`，圖片與子母畫面在另一條影片軌。規則 `media/titleStyles.ts`（樣式、範本）、`titles.ts`（排版、動畫）、
     `overlayPlace.ts`（九宮格、拖動）、`addOverlay.ts`、`slowZoom.ts`、`autoColor.ts` 都 Node 可測；單元測試的假專案在 `media/testing.ts`。

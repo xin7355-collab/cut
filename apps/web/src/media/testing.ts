@@ -4,6 +4,7 @@ import type { Portrait } from "./alike";
 import type { ShortTools } from "./autoShort";
 import type { Measure } from "./captions";
 import { thumbnailOf } from "./follow";
+import type { FaceTrace } from "./faceTrace";
 import type { Footage } from "./footageScan";
 import type { LinkedMedia } from "./library";
 import type { Look } from "./looks";
@@ -100,6 +101,11 @@ export function shortToolsFor(seen: Seen = {}, more: Partial<ShortTools> = {}): 
   };
 }
 
+/** 找到的一張臉：from～to 秒都停在同一個地方。 */
+export function fakeFace(from: number, to: number, { x = 0.5, height = 0.2, best = (from + to) / 2, unsure = [] }: { x?: number; height?: number; best?: number; unsure?: [number, number][] } = {}): FaceTrace {
+  return { points: [from, to].map((time) => ({ time, x, y: 0.4, width: height * 0.8, height, angle: 0 })), seen: 5, score: 0.9, best, unsure };
+}
+
 /** 假裝這些素材都連結好手機裡的檔案了。 */
 export function linkedAssets(doc: JsonObject): Map<string, LinkedMedia> {
   return new Map([...viewOf(doc).assetById].map(([id, { name, kind, duration, width, height }]) => [
@@ -114,18 +120,21 @@ function speck(x: number, y: number, seed: number): number {
   return ((value ^ (value >>> 16)) >>> 0) / 2 ** 32;
 }
 
-/** 假的風景：大大小小的深淺斑塊（0～1），到處都看得出有沒有移動。單位是「小圖的像素」。 */
-function scenery(x: number, y: number): number {
-  let total = 0;
-  for (const [size, weight, seed] of [[34, 0.45, 1], [13, 0.35, 2], [6, 0.2, 3]] as const) {
-    const [left, top] = [Math.floor(x / size), Math.floor(y / size)];
-    const ease = (value: number) => value * value * (3 - 2 * value);
-    const [fx, fy] = [ease(x / size - left), ease(y / size - top)];
-    const mix = (a: number, b: number, share: number) => a + (b - a) * share;
-    total += weight * mix(mix(speck(left, top, seed), speck(left + 1, top, seed), fx), mix(speck(left, top + 1, seed), speck(left + 1, top + 1, seed), fx), fy);
-  }
-  return total;
+/** 一種大小的斑塊。一張小圖要算十幾萬次：不用陣列、不用小函式，測試才跑得快。 */
+function blobs(x: number, y: number, size: number, seed: number): number {
+  const left = Math.floor(x / size);
+  const top = Math.floor(y / size);
+  const u = x / size - left;
+  const v = y / size - top;
+  const fx = u * u * (3 - 2 * u);
+  const fy = v * v * (3 - 2 * v);
+  const [a, b, c, d] = [speck(left, top, seed), speck(left + 1, top, seed), speck(left, top + 1, seed), speck(left + 1, top + 1, seed)];
+  const above = a + (b - a) * fx;
+  return above + (c + (d - c) * fx - above) * fy;
 }
+
+/** 假的風景：大大小小的深淺斑塊（0～1），到處都看得出有沒有移動。單位是「小圖的像素」。 */
+const scenery = (x: number, y: number): number => 0.45 * blobs(x, y, 34, 1) + 0.35 * blobs(x, y, 13, 2) + 0.2 * blobs(x, y, 6, 3);
 
 /** 鏡頭對著哪裡（小圖的像素）、轉了多少、放大幾倍。 */
 export interface FakeShot {
@@ -154,6 +163,50 @@ export function fakeShot({ x = 0, y = 0, angle = 0, zoom = 1, gain = 1, plain = 
       let light = plain ? 0.5 : scenery(cos * u + sin * v + x + place * 5000, -sin * u + cos * v + y);
       if (person && Math.abs(column - (width - 1) / 2 - person.moved) < (person.share * width) / 2 && row > height * 0.15) light = scenery(column - person.moved + 9000, row);
       pixels[row * width + column] = Math.max(0, Math.min(255, Math.round(light * 255 * gain)));
+    }
+  }
+  return { width, height, pixels };
+}
+
+/** 畫面裡的一塊牌子（車牌、門牌，也當作一張臉）：中心、大小（像素）、順時針轉幾度（弧度）。words 不同就是不一樣的牌子。 */
+export interface FakeSign {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  angle?: number;
+  words?: number;
+  /** 左邊這麼多（0～1）被東西擋住。 */
+  covered?: number;
+  /** 整塊一個顏色，沒有字。 */
+  blank?: boolean;
+}
+
+/** 掛在風景裡的牌子（位置從風景的原點算起），從這個鏡頭看出去在畫面的哪裡：照 fakeShot 的畫法反過來算。 */
+export function hung(sign: FakeSign, { x = 0, y = 0, angle = 0, zoom = 1 }: FakeShot, width = 320, height = 180): FakeSign {
+  const [dx, dy] = [sign.x - x, sign.y - y];
+  return {
+    ...sign, x: (dx * Math.cos(angle) - dy * Math.sin(angle)) * zoom + (width - 1) / 2, y: (dx * Math.sin(angle) + dy * Math.cos(angle)) * zoom + (height - 1) / 2,
+    width: sign.width * zoom, height: sign.height * zoom, angle: (sign.angle ?? 0) + angle,
+  };
+}
+
+/** 在畫好的風景上放幾塊牌子，變成一格縮小的畫面（RGBA）。 */
+export function signShot(shot: FakeShot, signs: readonly FakeSign[], width = 320, height = 180): { width: number; height: number; pixels: Uint8ClampedArray<ArrayBuffer> } {
+  const { pixels: behind } = fakeShot(shot, width, height);
+  const pixels = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let row = 0, index = 0; row < height; row += 1) {
+    for (let column = 0; column < width; column += 1, index += 1) {
+      let light = behind[index]!;
+      for (const { angle = 0, words = 0, covered = 0, blank = false, ...sign } of signs) {
+        const [dx, dy] = [column - sign.x, row - sign.y];
+        const u = (dx * Math.cos(angle) + dy * Math.sin(angle)) / sign.width + 0.5;
+        const v = (-dx * Math.sin(angle) + dy * Math.cos(angle)) / sign.height + 0.5;
+        if (u < 0 || v < 0 || u > 1 || v > 1) continue;
+        // 白底黑字：照牌子自己的座標畫，放大、轉過之後還是同一塊。
+        light = u < covered ? 255 * scenery(column + 30000, row) : blank || scenery(u * 80 + 12000 + words * 700, v * 40) > 0.5 ? 225 : 40;
+      }
+      pixels.fill(light, index * 4, index * 4 + 3);
     }
   }
   return { width, height, pixels };

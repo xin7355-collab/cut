@@ -10,7 +10,7 @@ import { MUSIC_SPAN, ordersOf, type Found } from "./orderRules";
 const does = (...kinds: Order["do"][]) => (order: Order) => kinds.includes(order.do);
 const removes = (order: Order) =>
   ["cut", "delete_clip", "remove_bad", "remove_silence", "remove_captions", "shorten"].includes(order.do) || ("change" in order && (order.change === "remove" || order.change === "mute"))
-  || ("transition" in order && order.transition === "none") || ("filter" in order && order.filter === "none") || ("move" in order && order.move === "none") || ("on" in order && !order.on);
+  || ("transition" in order && order.transition === "none") || ("filter" in order && order.filter === "none") || ("move" in order && order.move === "none") || ("on" in order && !order.on) || ("who" in order && order.who === "none");
 
 const MENTIONS: ReadonlyArray<readonly [RegExp, (order: Order) => boolean]> = [
   [/音樂|配樂|bgm|伴奏/i, does("music", "song", "sound")],
@@ -29,6 +29,7 @@ const MENTIONS: ReadonlyArray<readonly [RegExp, (order: Order) => boolean]> = [
   [/(?:拍攝|先後|日期).{0,3}(?:順序|排)|排(?:一下|順序|好)|照順序/, does("sort_by_time", "move_clip", "side_by_side")],
   [/推近|拉遠|推進/, does("slow_zoom", "transitions")],
   [/並排|兩兩/, does("side_by_side")],
+  [/馬賽克|打碼|遮(?:起來|掉)|^(?!.*(?:字幕?|標題|字卡|貼圖).{0,8}遮住).*遮住/, does("hide_faces")],
   // 「不要讓人切掉」說的是畫面有沒有裁到人。
   [/刪|[剪拿去丟砍切]掉/, (order) => removes(order) || order.do === "follow"],
 ];

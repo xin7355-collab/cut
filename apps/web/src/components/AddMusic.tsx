@@ -122,7 +122,7 @@ export function AddMusic({ controller, view, playhead, active }: { controller: S
   /** 這個時間已經有一首開始放：會換掉它，不是疊上去。 */
   const replacing = musicOf(view).some(({ segments }) => Math.abs(segments[0]!.start - start) < 0.5 / view.fps);
   return (
-    <Section title="背景音樂" testId="add-music" busy={busy !== null} onFold={stop}>
+    <Section title="背景音樂" testId="add-music" busy={busy !== null} onToggle={(open) => (open ? undefined : stop())}>
       <Choice
         label="內建配樂"
         value={songId}

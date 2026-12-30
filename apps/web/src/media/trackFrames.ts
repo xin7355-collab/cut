@@ -9,7 +9,7 @@ import type { LinkedMedia } from "./library";
 import { isCutOut, segmentIndexAt, sourceTimeAt, type Segment, type SideView, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { panelOf, sidePicture, type SidePanel } from "./sidePicture";
-import { steadied, stillZoom, type FrameSource } from "./stage";
+import { prepared, stillZoom, type FrameSource } from "./stage";
 import { unreadable } from "./unreadable";
 
 /** 取格時往後偏一點點：避免 2.9999999 秒這種浮點誤差拿到上一格。比 240 fps 的一格（4 毫秒）小很多。 */
@@ -88,7 +88,7 @@ export class TrackFrames {
     }
     const { reader } = this;
     const source = segment && reader ? await this.read(segment, frame, () => reader.next()) : null;
-    return segment && { segment, source: source && (await this.cutouts.dress(segment, steadied(segment, source, this.context.media), under)) };
+    return segment && { segment, source: source && (await this.cutouts.dress(segment, prepared(segment, source, this.context.media), under)) };
   }
 
   /** 解不開時說得出是哪一支、時間軸第幾秒。 */

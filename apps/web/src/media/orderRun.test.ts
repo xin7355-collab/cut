@@ -6,18 +6,25 @@ import { makeShort } from "./autoShort";
 import { musicOf } from "./beatCuts";
 import { filterOf } from "./color";
 import { EDIT_STYLES } from "./editStyles";
+import type { FaceTrace } from "./faceTrace";
 import type { Sighting } from "./follow";
+import { mosaicItems, unseenPictures, type FaceJob } from "./mosaicEdit";
 import { orderProblem, runOrders, type OrderOptions, type OrderTools } from "./orderRun";
 import { orderText } from "./orders";
 import { mainEnd } from "./plan";
 import { loadShortPrefs, shortStyleOf } from "./shortPrefs";
-import { edit, footage, linkedAssets, movie, shortToolsFor, soundCommands, titleCommand, viewOf, type Seen } from "./testing";
+import { edit, fakeFace, footage, linkedAssets, movie, shortToolsFor, soundCommands, titleCommand, viewOf, type Seen } from "./testing";
 
 const WIDE = { width: 1920, height: 1080 };
 
 function toolsFor(doc: JsonObject, seen: Seen = {}, more: Partial<OrderTools> = {}): OrderTools {
-  return { ...shortToolsFor(seen), media: linkedAssets(doc), brighten: async () => ({ commands: [], dark: 0, unlinked: 0 }), ...more };
+  return {
+    ...shortToolsFor(seen), media: linkedAssets(doc), brighten: async () => ({ commands: [], dark: 0, unlinked: 0 }), faces: async (jobs) => lookedAt(jobs, () => []), ...more,
+  };
 }
+
+/** 看過這幾段了，每個素材裡有 facesIn 說的臉。 */
+const lookedAt = (jobs: readonly FaceJob[], facesIn: (assetId: string) => FaceTrace[]) => ({ found: jobs.map(({ asset, spans }) => ({ assetId: asset.id, seen: spans, faces: facesIn(asset.id) })), unlinked: [], unreadable: [] });
 
 const OPTIONS: OrderOptions = { history: null, prefs: loadShortPrefs(null), styleOf: (id) => shortStyleOf(id, []) };
 const run = (doc: JsonObject, orders: readonly Order[], more: { options?: Partial<OrderOptions>; tools?: OrderTools } = {}) =>
@@ -402,6 +409,70 @@ describe("配樂換成內建的", () => {
   });
 });
 
+describe("遮臉", () => {
+  /** 主角的大臉從頭到尾都在，路人的小臉只有一下子。 */
+  const people = () => [fakeFace(0, 10, { height: 0.4 }), fakeFace(2, 5, { x: 0.1, height: 0.1 }), fakeFace(6, 8, { x: 0.9, height: 0.12 })];
+  const hidden = (doc: JsonObject) => mosaicItems(viewOf(doc), "face").map(({ track }) => !track.off);
+  const face = (who: "all" | "others" | "none", look?: "blur"): Order => ({ do: "hide_faces", who, ...(look ? { look } : {}) });
+
+  it("全部遮、只遮別人；說做了幾張，也說會漏、要自己看一遍", async () => {
+    const doc = movie([10], WIDE);
+    const tools = toolsFor(doc, {}, { faces: async (jobs) => lookedAt(jobs, people) });
+    const all = await run(doc, [face("all")], { tools });
+    expect([all.done, hidden(all.doc)]).toEqual([["遮住 3 張臉"], [true, true, true]]);
+    expect(all.notes).toEqual([expect.stringContaining("會漏")]);
+    const others = await run(doc, [face("others", "blur")], { tools });
+    expect([others.done, hidden(others.doc)]).toEqual([["遮住 2 張臉，留 1 張"], [false, true, true]]);
+    expect(others.notes).toEqual([expect.stringContaining("當成主角"), expect.stringContaining("會漏")]);
+    expect([viewOf(all.doc).mosaicStyle.face, viewOf(others.doc).mosaicStyle.face]).toEqual(["blocks", "blur"]);
+  });
+
+  it("先剪再找：剪掉的不用看；找過的不用再看一次，只換誰要遮", async () => {
+    const doc = movie([10, 10], WIDE);
+    const asked: string[][] = [];
+    const tools = toolsFor(doc, {}, {
+      faces: async (jobs) => {
+        asked.push(jobs.map(({ asset }) => asset.id));
+        return lookedAt(jobs, people);
+      },
+    });
+    const first = await run(doc, [face("all"), { do: "delete_clip", clip: 2 }], { tools });
+    expect(asked).toEqual([["asset-1"]]);
+    expect(unseenPictures(viewOf(first.doc))).toEqual([]);
+    const second = await run(first.doc, [face("others")], { tools });
+    expect(asked).toHaveLength(1);
+    expect(hidden(second.doc)).toEqual([false, true, true]);
+    const none = await run(second.doc, [face("none")], { tools });
+    expect([asked.length, none.done, none.notes, hidden(none.doc)]).toEqual([1, ["臉都不要遮"], [], [false, false, false]]);
+    await refused(none.doc, face("none"), "現在沒有遮臉", tools);
+  });
+
+  it("看不出誰是主角：先全部遮，寧可多遮也不要露出來", async () => {
+    const doc = movie([10], WIDE);
+    // 兩張一樣大的臉輪流比較大：沒有一張大多數時候是最大的。
+    const twins = () => [fakeFace(0, 10, { x: 0.2, height: 0.1 }), fakeFace(0, 10, { x: 0.4, height: 0.101 }), fakeFace(0, 1, { x: 0.8, height: 0.3 })].slice(0, 2).map((trace, index) => ({
+      ...trace, points: [0, 5, 10].map((time) => ({ time, x: 0.2 + index * 0.4, y: 0.4, width: 0.1, height: (time === 0) === (index === 0) || time === 5 ? 0.12 : 0.08, angle: 0 })),
+    }));
+    const { done, notes, doc: result } = await run(doc, [face("others")], { tools: toolsFor(doc, {}, { faces: async (jobs) => lookedAt(jobs, twins) }) });
+    expect([done, hidden(result)]).toEqual([["遮住 2 張臉"], [true, true]]);
+    expect(notes[0]).toContain("看不出誰是主角");
+  });
+
+  it("沒有臉、只有主角的臉、看不到畫面：說原因，專案不動", async () => {
+    const doc = movie([10], WIDE);
+    await refused(doc, face("all"), "沒有找到臉");
+    await refused(doc, face("others"), "只有主角的臉", toolsFor(doc, {}, { faces: async (jobs) => lookedAt(jobs, () => [fakeFace(0, 10)]) }));
+    await refused(doc, face("all"), "影片還沒連結，或這支手機解不開（家.mov）", toolsFor(doc, {}, { faces: async () => ({ found: [], unlinked: ["家.mov"], unreadable: [] }) }));
+  });
+
+  it("有的檔案沒看成：看得成的照遮，說是哪一個沒看", async () => {
+    const doc = movie([10, 5], WIDE);
+    const { done, notes } = await run(doc, [face("all")], { tools: toolsFor(doc, {}, { faces: async (jobs) => ({ ...lookedAt(jobs.slice(0, 1), people), unreadable: ["壞掉.mov"] }) }) });
+    expect(done).toEqual(["遮住 3 張臉"]);
+    expect(notes[0]).toContain("1 個檔案沒有找臉（還沒連結，或這支手機解不開）：壞掉.mov");
+  });
+});
+
 describe("做之前就說做不到", () => {
   const scene = { view: viewOf(movie([4, 6])), history: null };
   it.each<[Order, string]>([
@@ -429,7 +500,7 @@ const EVERY: Readonly<Record<Order["do"], Order>> = {
   filter: { do: "filter", filter: "mono" }, transitions: { do: "transitions", transition: "cut.blur" }, speed: { do: "speed", rate: 2 }, slow_zoom: { do: "slow_zoom", move: "in" },
   title: { do: "title", text: "標題" }, ending: { do: "ending", text: "再見" }, caption_size: { do: "caption_size", change: "smaller" }, caption_place: { do: "caption_place", place: "middle" },
   caption_color: { do: "caption_color", color: "red" }, word_by_word: { do: "word_by_word", on: true }, music: { do: "music", change: "softer" }, sound: { do: "sound", change: "mute" },
-  song: { do: "song", mood: "happy" }, side_by_side: { do: "side_by_side", clip: 1 },
+  song: { do: "song", mood: "happy" }, side_by_side: { do: "side_by_side", clip: 1 }, hide_faces: { do: "hide_faces", who: "all" },
 };
 
 describe("清單上的每一種動作都真的有做", () => {
@@ -441,6 +512,7 @@ describe("清單上的每一種動作都真的有做", () => {
     takenAt: async () => new Map([["asset-1", 200], ["asset-2", 100]]),
     brighten: async (_view, clips) => ({ commands: clips.map(({ id }) => ({ type: "set_clip_color", clipId: id, patch: { whiteBalanceRed: 0.1 } })), dark: 0, unlinked: 0 }),
     people: async (clips) => new Map(clips.map(({ id }) => [id, SOMEONE])),
+    faces: async (jobs) => lookedAt(jobs, () => [fakeFace(1, 9)]),
   });
   it.each(Object.values(EVERY))("$do", async (order) => {
     const take = await makeShort(before, { seconds: 10, by: "scene", style: null, format: null, placing: "fill", music: "keep", byTime: false, title: "", takes: [] }, shortToolsFor());
