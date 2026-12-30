@@ -188,6 +188,11 @@
    - 字和主畫面一起畫：`stage.ts` 的 `hidden()` 先把字畫在透明的畫布上，再把人蓋在有字的地方。預覽、輸出、封面都傳一個「畫字」的函式進去（`DrawUnder`）；
    - 人在哪：和去背同一個 AI（`vision.ts` 的 `personIn()`），只有看得到這種字的那幾格才找（`plan.ts` 的 `needsPerson()`）；並排的一格一格看，再拼回去（`cutout.ts` 的 `joinMasks()`）；
    - 擺在哪裡：`hideTitle.ts`。用真正的畫法、把字換成塗滿的顏色量哪裡會被擋住，再算字的位置；介面在 `components/HideTitle.tsx`（找人的進度、找不到人的說明）。
+30. 輸出前先檢查（0.25.0）：「匯出」頁的 `components/ExportCheck.tsx`。
+   - 規則全部是純計算（`preflight.ts` 的 `problemsOf()`）：空的地方與片尾 `blankSpots.ts`、停太久 `stillShots.ts`、被按鈕擋住的字 `coveredText.ts`、聲音 `soundCheck.ts`；
+     幾乎全黑、拍重複的用「找出拍壞的畫面」同一套（`badTakes.ts`）；
+   - 要看影片、聽聲音的在 `preflightScan.ts`：看的部分和「找出拍壞的畫面」共用，聽的部分和輸出走同一條聲音（`exportAudio.ts` 的 `measureSound()`），前景和音樂分開量；
+   - 修：每個問題帶著「怎麼修」，`repair()` 照順序在草稿上做完才換上去（`state/useDraft.ts`），一筆復原。
 
 ### 畫面怎麼畫（0.12.0 起預覽與輸出共用）
 

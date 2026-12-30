@@ -134,6 +134,11 @@ export function phoneCanvas(width: number | null, height: number | null): { widt
   return width > height ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 };
 }
 
+/** 字幕離下緣多遠（專案像素）。直的短影音，畫面下面將近兩成會被 App 的按鈕、說明蓋住，要放高一點。 */
+export function captionMargin({ width, height }: { width: number; height: number }): number {
+  return Math.round((height > width ? 0.2 : 0.07) * height);
+}
+
 /** 一支影片在 30 fps 時間軸上能放幾格：無條件捨去，片段才不會比素材長（Editkin 會判定超出素材而拒收）。 */
 export function usableFrames(duration: number, fps = PHONE_PROJECT_FPS): number {
   if (!Number.isFinite(duration) || duration <= 0) return 0;
@@ -189,7 +194,8 @@ export function createPhoneProject(media: readonly PhoneMediaInfo[], options: Ph
       { id: "caption-main", name: "字幕", kind: "caption", locked: false, muted: false, clips: [] },
     ],
     captions: [],
-    captionStyle: { ...EDITKIN_DEFAULT_CAPTION_STYLE },
+    // Editkin 的預設離下緣 72 像素：橫的剛好，直的會被 App 的按鈕蓋住。
+    captionStyle: { ...EDITKIN_DEFAULT_CAPTION_STYLE, ...(canvas.height > canvas.width ? { marginV: captionMargin(canvas) } : {}) },
     motionTracks: [],
     motionGraphics: [],
     director: { schema: EDITKIN_DIRECTOR_SCHEMA, reviewState: "draft", markers: [], updatedAt },

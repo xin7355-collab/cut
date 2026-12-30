@@ -123,6 +123,8 @@
   - 看懂畫面（0.18.0，不用下載模型，公式都 Node 可測）：`media/footage.ts`（逐格看）＋`footageScan.ts`（看過的留著）→ `motion.ts`（鏡頭怎麼動）、`looks.ts`（清不清楚）；
     防手震 `steady.ts`＋`steadyEdit.ts`＋`project-adapter/src/steady.ts`（`cut.steady` 的存法）＋`shownFrame.ts`；拍壞的 `badTakes.ts`＋`alike.ts`；封面建議 `coverPick.ts`。
     要看影片的介面都用 `components/Scan.tsx` 的 `useScan()`（進度、取消、看到一半換了專案）。
+  - 輸出前先檢查（0.25.0）：`media/preflight.ts`（列問題、一次修好的順序，Node 可測）← `blankSpots.ts`（空的地方、片尾）、`coveredText.ts`（被 App 按鈕擋住）、`stillShots.ts`（停太久）、`soundCheck.ts`（聲音）；
+    看影片、聽聲音在 `preflightScan.ts`＋`components/ExportCheck.tsx`。新的檢查加在這裡：只列有把握的，修不了的要說為什麼。
   - 一次輸出多種比例（0.18.0）：`media/formats.ts`（換比例，「畫面比例」也用它）＋`exportVersions.ts`（一支一支做，失敗、取消都留著做好的）＋`components/ExportFormats.tsx`、`ExportResults.tsx`。
     分享檔案一律用 `lib/share.ts` 的 `shareFiles()`；好幾支加起來 200 MB 以內才一起給（WebKit 會整個讀進記憶體），一支就超過的給「改用下載」。做好的留在 `exportCache.ts`，網頁被關掉還能再存。
   - 自動剪輯（0.19.0，流程都 Node 可測；看影片、聽聲音、問 AI 由 `media/shortTools.ts` 給，單元測試給假的）：

@@ -87,7 +87,7 @@ export function shortTools({ media, signal, settings, onStage }: ShortToolOption
     measure: measureText,
     newId: () => globalThis.crypto.randomUUID(),
     signal,
-    watch: (clips, skim) => watchForBadTakes(clips, media, { signal, onProgress: progress("一格一格看畫面", listened, WATCHED) }, skim),
+    watch: (clips, skim) => watchForBadTakes(clips, media, { signal, onProgress: progress("一格一格看畫面", listened, WATCHED) }, { skim }),
     listen,
     song: (id) => {
       progress("下載配樂", 0, 0);

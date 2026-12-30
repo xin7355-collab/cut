@@ -81,7 +81,8 @@ export function useScan(controller: SessionController, view: ProjectView) {
   return { media, latest, scan, cancel: () => abort.current?.abort(), percent };
 }
 
-export function ScanProgress({ label, name, percent, testId, onCancel }: { label: string; name: string; percent: number; testId: string; onCancel: () => void }) {
+/** stay：這個工具在哪個分頁，切走就會停掉。 */
+export function ScanProgress({ label, name, percent, testId, stay = "時間軸", onCancel }: { label: string; name: string; percent: number; testId: string; stay?: string; onCancel: () => void }) {
   const [left, setLeft] = useState<number | null>(null);
   const progress = useRef({ since: performance.now(), from: 0, last: 0 });
   useEffect(() => {
@@ -97,7 +98,7 @@ export function ScanProgress({ label, name, percent, testId, onCancel }: { label
       <div className="h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${percent}%` }} />
       </div>
-      {left === null ? null : <p className="text-xs text-slate-400">{formatLeft(left)}{left >= 60 ? "。先留在「時間軸」，切到別的分頁會停掉。" : ""}</p>}
+      {left === null ? null : <p className="text-xs text-slate-400">{formatLeft(left)}{left >= 60 ? `。先留在「${stay}」，切到別的分頁會停掉。` : ""}</p>}
       <Button tone="ghost" className="w-full" onClick={onCancel}>取消</Button>
     </div>
   );

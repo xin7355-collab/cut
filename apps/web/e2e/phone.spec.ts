@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, nav, openSample, seekSeconds } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, nav, openSample, seekSeconds, selectClip } from "./helpers";
 import { CAPTION_AREA, averageColor, downloadVideo, exportVideo, makeVideo, maxGreen, probe, test, tone } from "./media";
 
 /** 模擬 iOS 16.4～18 的 Safari：有影片編碼，沒有 AudioEncoder／AudioDecoder，也不能把檔案寫到手機儲存空間。 */
@@ -18,7 +18,7 @@ function inRange(value: number, min: number, max: number) {
   return value >= min && value <= max;
 }
 
-test("手機剪輯：選影片 → 剪掉開頭、加字幕 → 輸出 MP4，畫面、字幕、聲音都在對的時間", async ({ page, media }) => {
+test("手機剪輯：選影片 → 分割、刪掉開頭留空隙、加字幕 → 輸出 MP4，畫面、字幕、聲音都在對的時間", async ({ page, media }) => {
   test.setTimeout(150_000);
   await page.goto("./");
   await page.getByTestId("video-input").setInputFiles([media.red, media.blue]);
@@ -28,10 +28,14 @@ test("手機剪輯：選影片 → 剪掉開頭、加字幕 → 輸出 MP4，畫
   await expect(page.getByTestId("preview-video")).toHaveAttribute("src", /^blob:/);
   await expectNoHorizontalOverflow(page);
 
-  // 剪掉紅色的前 1 秒、留在原位：時間軸 0～1 秒變成黑畫面＋靜音，1～3 紅色（440Hz），3～6 藍色（880Hz）。
+  // 拿掉紅色的前 1 秒、後面留在原位：時間軸 0～1 秒變成黑畫面＋靜音，1～3 紅色（440Hz），3～6 藍色（880Hz）。
   await seekSeconds(page, 1);
   await page.getByRole("button", { name: "片段：red.mp4" }).click();
-  await page.getByRole("button", { name: "剪掉播放頭之前" }).click();
+  await page.getByRole("button", { name: "在播放頭分割" }).click();
+  await selectClip(page, 0);
+  await page.getByTestId("cut-tools").getByText("一格一格移、刪掉但留空隙").click();
+  await page.getByRole("button", { name: "刪除（留空隙）" }).click();
+  await expect(clipButtons(page)).toHaveCount(2);
   for (let index = 0; index < 3; index += 1) await page.getByRole("button", { name: "往後 1 秒" }).click();
   await expect(page.getByTestId("timecode")).toHaveText("00:04:00");
 
@@ -89,6 +93,36 @@ test("手機剪輯：選影片 → 剪掉開頭、加字幕 → 輸出 MP4，畫
   const main = saved.tracks.find((track) => track.id === "video-main")!;
   expect(main.clips.map((clip) => [clip.timelineStart, clip.sourceStart, clip.duration])).toEqual([[1, 1, 2], [3, 0, 3]]);
   expect(saved.captions).toMatchObject([{ text: "新字幕", start: 4, duration: 2 }]);
+});
+
+test("剪掉播放頭之前、之後：後面跟著往前補，不會留一段黑畫面；播放頭留在剛剪的地方；一次就能復原", async ({ page, media }) => {
+  await page.goto("./");
+  await page.getByTestId("video-input").setInputFiles([media.red, media.blue]);
+  await expect(clipButtons(page)).toHaveCount(2);
+  const total = (clock: string) => expect(page.getByText(`/ ${clock}`)).toBeVisible();
+  await seekSeconds(page, 1);
+  await page.getByRole("button", { name: "片段：red.mp4" }).click();
+  await page.getByRole("button", { name: "剪掉播放頭之前" }).click();
+  await total("00:05:00");
+  await expect(page.getByTestId("timecode"), "剛才看的那一格現在在最前面").toHaveText("00:00:00");
+  await page.getByRole("button", { name: "往後 1 秒" }).click();
+  await page.getByRole("button", { name: "剪掉播放頭之後" }).click();
+  await total("00:04:00");
+
+  // 1 秒紅的接 3 秒藍的，沒有黑的。
+  await exportVideo(page, "720p");
+  const file = await downloadVideo(page);
+  const [r1, , b1] = averageColor(file, 0.5);
+  expect(r1 > 180 && b1 < 60, `第 0.5 秒是紅色（實際 ${[r1, b1]}）`).toBe(true);
+  const [r2, , b2] = averageColor(file, 1.2);
+  expect(b2 > 180 && r2 < 60, `第 1.2 秒是藍色（實際 ${[r2, b2]}）`).toBe(true);
+  expect(probe(file).duration).toBeLessThan(4.1);
+
+  await nav(page, "時間軸").click();
+  await page.getByRole("button", { name: "復原：剪掉播放頭之後" }).click();
+  await total("00:05:00");
+  await page.getByRole("button", { name: "復原：剪掉播放頭之前" }).click();
+  await total("00:06:00");
 });
 
 test("手機剪輯：重新整理後剪輯還在；存不了影片副本（私密瀏覽）時，重選影片會照檔名配回去", async ({ page, media }) => {

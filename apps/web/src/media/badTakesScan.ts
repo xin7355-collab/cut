@@ -21,21 +21,37 @@ export interface Watched extends Findings {
   partly?: Partly;
 }
 
+/** 上一次看過的結果，和那時候連結的檔案。 */
+export interface SeenBefore extends Pick<Watched, "photos" | "portraits"> {
+  media: ReadonlyMap<string, LinkedMedia>;
+}
+
+const sourceOf = ({ assetId, sourceStart, sourceDuration, timing }: ClipView) => JSON.stringify([assetId, sourceStart, sourceDuration, timing]);
+
 /**
  * 看過這些片段，給 badTakes.ts 判斷哪裡拍壞了、shots.ts 判斷哪裡精彩。
  * 給 skim 就是不必每一格都看（剪短影音）：影片很長時照它的順序看，看夠了就停。
+ * 給 before 就是再看一次（修好一項之後）：沒變的片段，代表畫面不用再解一次。
  */
-export async function watchForBadTakes(clips: readonly ClipView[], media: ReadonlyMap<string, LinkedMedia>, { signal, onProgress }: ScanProgressOptions, skim?: SkimPlan): Promise<Watched> {
+export async function watchForBadTakes(clips: readonly ClipView[], media: ReadonlyMap<string, LinkedMedia>, { signal, onProgress }: ScanProgressOptions, { skim, before }: { skim?: SkimPlan | undefined; before?: SeenBefore | null } = {}): Promise<Watched> {
   const watching: ScanProgressOptions = { signal, onProgress: (fraction) => onProgress(fraction * WATCHING) };
   const { footage, partly } = skim && secondsToWatch(clips, media) > SHORT_ENOUGH ? await skimFootage(skim, media, watching) : { footage: await scanFootage(clips, media, watching), partly: null };
   const photos = new Map<string, Look>();
   const portraits: Portrait[] = [];
+  const seen = new Map(before?.portraits.map((portrait) => [sourceOf(portrait.clip), portrait]));
   for (const [index, clip] of clips.entries()) {
     signal.throwIfAborted();
     onProgress(WATCHING + ((1 - WATCHING) * index) / clips.length);
     const linked = media.get(clip.assetId);
     // 沒看到的影片不會用到，不用比有沒有拍重複。
     if (!linked || (linked.info.kind === "video" && !footage.has(clip.id))) continue;
+    const same = before?.media.get(clip.assetId) === linked ? seen.get(sourceOf(clip)) : undefined;
+    if (same) {
+      const photo = before!.photos.get(same.clip.id);
+      if (photo) photos.set(clip.id, photo);
+      portraits.push({ ...same, clip });
+      continue;
+    }
     const times = MOMENTS.map((share) => clip.sourceStart + sourceOffsetAt(clip.timing, clip.duration, share * clip.duration));
     const samples = await sampleMedia(linked, times, { width: MOTION_SIZE, height: MOTION_SIZE });
     const pictures = samples.map((sample) => ({ grey: greyOf(sample.pixels, sample.width, sample.height), thumb: thumbnailOf(sample, sample.width) }));

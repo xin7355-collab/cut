@@ -159,6 +159,22 @@ describe("人聲降噪（RNNoise）", () => {
     again.close();
   });
 
+  it("順便回報像不像在講話：每 10 毫秒一次，聽不聽回報聲音都一樣；安靜的時候說不像", () => {
+    const talk = voice(2);
+    const chances: number[] = [];
+    const listening = denoiser.createProcessor((chance) => chances.push(chance));
+    const plain = denoiser.createProcessor();
+    const heard = listening.process([talk, talk])[0]!;
+    expect(Array.from(heard)).toEqual(Array.from(plain.process([talk, talk])[0]!));
+    expect(chances).toHaveLength(200);
+    expect(chances.every((chance) => chance >= 0 && chance <= 1)).toBe(true);
+    const quiet: number[] = [];
+    const silent = denoiser.createProcessor((chance) => quiet.push(chance));
+    silent.process([new Float32Array(RATE), new Float32Array(RATE)]);
+    expect(Math.max(...quiet)).toBeLessThan(0.1);
+    [listening, plain, silent].forEach((processor) => processor.close());
+  });
+
   it("關掉之後再用會說清楚，重複關不會出錯", () => {
     const processor = denoiser.createProcessor();
     processor.close();

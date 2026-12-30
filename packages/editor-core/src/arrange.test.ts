@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  asObjects, buildView, createPhoneProject, newMediaAsset, newTimelineClip, validateEditable, type JsonObject,
+  asObjects, buildView, createPhoneProject, newGraphic, newMediaAsset, newTimelineClip, validateEditable, type JsonObject,
 } from "@cut/project-adapter";
-import { applyEdit, EditError, OWN_COMMANDS, type AssetInput, type ClipInput, type EditCommand } from "./index";
+import { applyEdit, EditError, OWN_COMMANDS, type AssetInput, type ClipInput, type EditCommand, type GraphicInput } from "./index";
 
 const FPS = 30;
 let ids = 0;
@@ -21,9 +21,9 @@ const withCaptions = (doc: JsonObject, captions: Array<[string, number, number]>
   captions.reduce((current, [text, start, end]) => edit(current, { type: "add_caption", caption: { id: `cap-${text}`, text, start, duration: end - start } }), doc);
 
 /** 在聲音軌放一段（role 給了就是背景音樂）。 */
-function withSound(doc: JsonObject, id: string, start: number, duration: number, role?: string): JsonObject {
+function withSound(doc: JsonObject, id: string, start: number, duration: number, role?: string, trackId = "audio-main"): JsonObject {
   const asset = newMediaAsset({ id: `asset-${id}`, name: `${id}.m4a`, kind: "audio", duration, width: null, height: null, ...(role ? { role } : {}) });
-  const clip = newTimelineClip({ id, assetId: `asset-${id}`, trackId: "audio-main", timelineStart: start, sourceStart: 0, duration, volume: 1 });
+  const clip = newTimelineClip({ id, assetId: `asset-${id}`, trackId, timelineStart: start, sourceStart: 0, duration, volume: 1 });
   return edit(doc, { type: "batch", label: "聲音", commands: [{ type: "import_asset", asset: asset as unknown as AssetInput }, { type: "add_clip", clip: clip as ClipInput }] });
 }
 
@@ -126,6 +126,63 @@ describe("insert_gap", () => {
     expect(code(() => edit(doc, { type: "insert_gap", at: 2, seconds: 1 }))).toBe("NOT_ADJACENT");
     expect(code(() => edit(doc, { type: "insert_gap", at: 4, seconds: 0 }))).toBe("OUT_OF_RANGE");
     expect(code(() => edit(doc, { type: "insert_gap", at: -1, seconds: 1 }))).toBe("OUT_OF_RANGE");
+  });
+});
+
+describe("close_gap", () => {
+  /** b 拿掉、留空：a 是 0～4 秒、空 4～11 秒、c 是 11～13 秒。 */
+  const holed = () => edit(project(), { type: "delete_clip", clipId: B });
+  const title = (doc: JsonObject, id: string, timelineStart: number, duration: number) => edit(doc, {
+    type: "add_motion_graphic",
+    graphic: newGraphic({
+      id, name: "標題", kind: "title", text: id, timelineStart, duration, x: 0.1, y: 0.1, width: 0.5, fontSize: 80, fontFamily: "Noto Sans TC", fontWeight: 700,
+      outlineWidth: 6, shadowDepth: 0, cornerRadius: 10, textColor: "#FFFFFF", backgroundColor: "#000000", accentColor: "#000000", animation: "fade", own: {},
+    }) as unknown as GraphicInput,
+  });
+  const titles = (doc: JsonObject) => buildView(doc).graphics.map((graphic) => [graphic.id, frames(graphic.start), frames(graphic.end)]);
+
+  it("後面全部往前補；拖過來的字幕、字卡跟著變短，背景音樂、從前面開始的旁白照樣播", () => {
+    let doc = withCaptions(holed(), [["前", 1, 2], ["拖進空的", 3, 6], ["後", 11.5, 12.5]]);
+    doc = edit(withSound(doc, "ding", 12, 0.5), { type: "add_track", track: { id: "audio-2", name: "音樂", kind: "audio", locked: false, muted: false, clips: [] } });
+    doc = withSound(doc, "music", 0, 13, "background-music", "audio-2");
+    doc = title(title(title(doc, "跨過去", 3, 9), "到空的為止", 2, 4), "在後面", 11, 1);
+    const next = edit(doc, { type: "close_gap", at: 7 });
+    expect(spans(next)).toEqual([[A, 0, 120], [C, 120, 180]]);
+    expect(captionFrames(next)).toEqual([["前", 30, 60], ["拖進空的", 90, 120], ["後", 135, 165]]);
+    expect(titles(next)).toEqual([["跨過去", 90, 150], ["到空的為止", 60, 120], ["在後面", 120, 150]]);
+    expect(spans(next, audioTrack(next))).toEqual([["ding", 150, 165]]);
+    expect(spans(next, buildView(next).tracks.findIndex((track) => track.id === "audio-2"))).toEqual([["music", 0, 390]]);
+    expect(errors(next)).toEqual([]);
+    // 拿掉的就是空出來的：在同一個地方空出一樣長，片段回到原位。
+    expect(spans(edit(next, { type: "insert_gap", at: 4, seconds: 7 }))).toEqual(spans(doc));
+  });
+
+  it("空的地方的頭、尾、最前面都算；有畫面的地方、後面沒有片段的拒絕", () => {
+    for (const at of [4, 5, 11]) expect(spans(edit(holed(), { type: "close_gap", at })), String(at)).toEqual([[A, 0, 120], [C, 120, 180]]);
+    const late = edit(project(), { type: "delete_clip", clipId: A });
+    expect(spans(edit(late, { type: "close_gap", at: 0 }))).toEqual([[B, 0, 210], [C, 210, 270]]);
+    expect(code(() => edit(holed(), { type: "close_gap", at: 2 }))).toBe("NO_CHANGE");
+    expect(code(() => edit(project(), { type: "close_gap", at: 4 }))).toBe("NO_CHANGE");
+    expect(code(() => edit(holed(), { type: "close_gap", at: 12 }))).toBe("OUT_OF_RANGE");
+    expect(code(() => edit(holed(), { type: "close_gap", at: -1 }))).toBe("OUT_OF_RANGE");
+  });
+
+  it("空的地方上面放了字、旁白、音效：不動手；背景音樂不算", () => {
+    expect(code(() => edit(withCaptions(holed(), [["黑底的字", 5, 7]]), { type: "close_gap", at: 5 }))).toBe("gap-content");
+    expect(code(() => edit(title(holed(), "黑底標題", 4, 3), { type: "close_gap", at: 5 }))).toBe("gap-content");
+    expect(code(() => edit(withSound(holed(), "voice", 6, 6), { type: "close_gap", at: 5 }))).toBe("gap-content");
+    expect(spans(edit(withSound(holed(), "music", 6, 6, "background-music"), { type: "close_gap", at: 5 }))).toEqual([[A, 0, 120], [C, 120, 180]]);
+    // 剛好從空的地方的開頭開始、一路講到下一段：不是放在上面的，照樣從那裡開始。
+    const voice = edit(withSound(holed(), "voice", 4, 8), { type: "close_gap", at: 5 });
+    expect(spans(voice, audioTrack(voice))).toEqual([["voice", 120, 360]]);
+  });
+
+  it("往前補會讓聲音疊在一起的拒絕；鎖定的軌道不動", () => {
+    const doc = withSound(withSound(holed(), "long", 2, 8), "ding", 12, 0.5);
+    expect(code(() => edit(doc, { type: "close_gap", at: 5 }))).toBe("OVERLAP");
+    const locked = { ...doc, tracks: asObjects(doc.tracks).map((track) => (track.kind === "audio" ? { ...track, locked: true } : track)) };
+    const next = edit(locked, { type: "close_gap", at: 5 });
+    expect(spans(next, audioTrack(next))).toEqual(spans(locked, audioTrack(locked)));
   });
 });
 

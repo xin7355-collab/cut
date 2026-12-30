@@ -2,7 +2,7 @@ import {
   alignTime, asObjects, captionOwnProblem, CAPTION_STYLE_RULES, chromaKeyConflict, chromaKeyProblem, editabilityOf, EDITKIN_DEFAULT_LAYER, externalReferences, isFiniteNumber, isObject, isWhole,
   loopOf, newErrors, sideOf, validateEditable, withOwn, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
-import { duplicateClip, insertGap, renameProject, reorderClips } from "./arrange";
+import { closeGap, duplicateClip, insertGap, renameProject, reorderClips } from "./arrange";
 import {
   COLOR_KEYS, EditError, TRANSFORM_KEYS, type AssetInput, type CaptionInput, type CaptionOwnPatch, type CaptionPatch, type CaptionStylePatch, type ClipInput,
   type ColorKey, type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
@@ -118,6 +118,7 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   resize_clip: "full",
   reorder_clips: "full",
   insert_gap: "full",
+  close_gap: "full",
   duplicate_clip: "full",
   // 只換片段的素材和起點，時間軸上的位置、長度不變。
   replace_clip_source: "none",
@@ -202,6 +203,8 @@ function applyRaw(before: JsonObject, command: Exclude<EditCommand, { type: "bat
       return { doc: reorderClips(doc, command.order), command };
     case "insert_gap":
       return { doc: insertGap(doc, command.at, command.seconds), command };
+    case "close_gap":
+      return { doc: closeGap(doc, command.at), command };
     case "duplicate_clip": {
       const newClipId = command.newClipId ?? idFactory("clip");
       return { doc: duplicateClip(doc, command.clipId, newClipId), command: { ...command, newClipId } };

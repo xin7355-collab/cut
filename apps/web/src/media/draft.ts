@@ -1,4 +1,4 @@
-import { applyEdit, type EditCommand } from "@cut/editor-core";
+import { applyEdit, EditError, type EditCommand } from "@cut/editor-core";
 import { buildView, type JsonObject, type ProjectView } from "@cut/project-adapter";
 
 /**
@@ -22,5 +22,17 @@ export class Draft {
     if (!commands.length) return;
     this.doc = applyEdit(this.doc, { type: "batch", label: "自動剪輯", commands }).doc;
     this.present = buildView(this.doc);
+  }
+}
+
+/** 在副本上試做一次：做不到（軌道鎖定、那裡放了別的東西）就說原因，專案不動。 */
+export function tryOut(doc: JsonObject, change: (draft: Draft) => void): { draft: Draft; blocked: string | null } {
+  const draft = new Draft(doc);
+  try {
+    change(draft);
+    return { draft, blocked: null };
+  } catch (error) {
+    if (!(error instanceof EditError)) throw error;
+    return { draft, blocked: error.message };
   }
 }

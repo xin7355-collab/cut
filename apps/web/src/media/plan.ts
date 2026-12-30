@@ -403,23 +403,7 @@ function unsupportedEffects(doc: JsonObject, view: ProjectView, main: TrackView 
   if (blank) warnings.push(`主畫面軌有 ${blank} 個片段是巢狀合成或找不到素材，手機輸出時那段會是黑畫面。`);
   const absent = drawn.filter((track) => track !== main).reduce((sum, track) => sum + unplayable(track), 0);
   if (absent) warnings.push(`疊在上面的畫面有 ${absent} 個是巢狀合成或找不到素材，手機輸出時不會出現。`);
-  const tail = blackTail(view);
-  if (tail) warnings.push(tail);
   return warnings;
-}
-
-/** 主畫面播完了，後面還有別的東西（刪掉最後幾段後常發生）：輸出會多一段黑畫面，要先講是什麼拖長的。 */
-function blackTail(view: ProjectView): string | null {
-  const end = mainEnd(view);
-  if (end <= 0 || view.duration - end < 0.5 / view.fps) return null;
-  const later = (items: readonly { end: number }[]) => items.some((item) => item.end > end + EPSILON);
-  const what = [
-    later(overlayTracks(view).flatMap((track) => track.clips)) ? "疊在上面的畫面" : "",
-    later(view.tracks.filter((track) => track.kind === "audio").flatMap((track) => track.clips)) ? "聲音軌" : "",
-    later(view.captions) ? "字幕" : "",
-    later(view.graphics) ? "字卡" : "",
-  ].filter(Boolean).join("、");
-  return `主畫面在 ${formatClock(end)} 就結束了，${what || "其他軌道"}還沒完：最後 ${(view.duration - end).toFixed(1)} 秒會是黑畫面。不要的話，把它縮短或刪掉。`;
 }
 
 /** 把專案整理成「輸出要做的事」。linked：已經連結手機檔案的素材 id。 */

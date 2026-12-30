@@ -145,23 +145,55 @@ export function masterReader(premix: AudioReader, options: MasterOptions): Audio
   };
 }
 
-/**
- * 先把整支的聲音量一遍（不輸出）：拉平要先知道全片的響度。只留每 100 毫秒一個數字。
- * 一次讀 1 秒，每讀幾秒讓畫面喘口氣（更新進度、回應取消）。
- */
-export async function measureProgram(
-  premix: AudioReader,
-  totalSamples: number,
-  options: { sampleRate: number; signal?: AbortSignal; onProgress?: (fraction: number) => void },
-): Promise<Float64Array> {
-  const meter = new LoudnessMeter();
-  const window = options.sampleRate;
-  for (let position = 0, step = 0; position < totalSamples; position += window, step += 1) {
-    options.signal?.throwIfAborted();
-    const frames = Math.min(window, totalSamples - position);
-    meter.push(await premix.read(frames));
-    options.onProgress?.((position + frames) / totalSamples);
-    if (step % 5 === 4) await new Promise((resolve) => setTimeout(resolve, 0));
+export interface MeasureOptions {
+  sampleRate: number;
+  signal?: AbortSignal;
+  onProgress?: (fraction: number) => void;
+}
+
+/** 一次處理 1 秒，每隔幾秒讓畫面喘口氣（更新進度、回應取消）。 */
+async function everySecond(totalSamples: number, { sampleRate, signal, onProgress }: MeasureOptions, step: (frames: number) => Promise<void>): Promise<void> {
+  for (let position = 0, count = 0; position < totalSamples; position += sampleRate, count += 1) {
+    signal?.throwIfAborted();
+    const frames = Math.min(sampleRate, totalSamples - position);
+    await step(frames);
+    onProgress?.((position + frames) / totalSamples);
+    if (count % 5 === 4) await new Promise((resolve) => setTimeout(resolve, 0));
   }
+}
+
+/** 先把整支的聲音量一遍（不輸出）：拉平要先知道全片的響度。只留每 100 毫秒一個數字。 */
+export async function measureProgram(premix: AudioReader, totalSamples: number, options: MeasureOptions): Promise<Float64Array> {
+  const meter = new LoudnessMeter();
+  await everySecond(totalSamples, options, async (frames) => meter.push(await premix.read(frames)));
   return meter.energies();
+}
+
+/** 還沒混在一起的三路；沒有的是 null。 */
+export interface SoundParts {
+  voice: AudioReader | null;
+  effects: AudioReader | null;
+  music: AudioReader | null;
+}
+
+/** 每 100 毫秒的能量：前景（影片本身的聲音、旁白、音效）、照輸出的做法壓低過的背景音樂。 */
+export interface PartLevels {
+  front: Float64Array;
+  music: Float64Array;
+}
+
+/** 輸出前檢查用：前景和背景音樂分開量，才知道音樂會不會蓋過講話。onVoice：每一秒的人聲（還沒加音效）。 */
+export async function measureParts({ voice, effects, music }: SoundParts, totalSamples: number, options: MeasureOptions & { onVoice?: (channels: Float32Array[]) => void }): Promise<PartLevels> {
+  const [frontMeter, musicMeter] = [new LoudnessMeter(), new LoudnessMeter()];
+  const ducker = (voice || effects) && music ? new Ducker() : null;
+  await everySecond(totalSamples, options, async (frames) => {
+    const front = voice ? await voice.read(frames) : silence(frames);
+    if (voice) options.onVoice?.(front);
+    if (effects) addInPlace(front, await effects.read(frames));
+    const bed = music ? await music.read(frames) : silence(frames);
+    ducker?.processInPlace(bed, front);
+    frontMeter.push(front);
+    musicMeter.push(bed);
+  });
+  return { front: frontMeter.energies(), music: musicMeter.energies() };
 }

@@ -16,7 +16,7 @@ const version = (doc: JsonObject, id: string, more: Partial<FormatOptions> = {})
 const person = (x: number): Sighting[] => [0, 1, 2, 3].map((time) => ({ time, found: [{ kind: "person", score: 0.9, left: x - 0.1, right: x + 0.1, top: 0.2, bottom: 0.9 }] }));
 
 describe("換畫面比例要改什麼", () => {
-  it("主畫面、疊加的畫面、字卡一起換", () => {
+  it("主畫面、疊加的畫面、字卡、字幕的位置一起換", () => {
     const doc = edit(
       wide(), place("clip-2", { scale: 1.3, x: 100 }), titleCommand("title", 0, 3),
       { type: "add_track", track: { id: "logo-track", name: "疊加", kind: "video", locked: false, muted: false, clips: [] } },
@@ -26,7 +26,7 @@ describe("換畫面比例要改什麼", () => {
     const commands = formatCommands(viewOf(doc), none, format("9:16"), measure);
     expect(commands[0]).toEqual({ type: "set_project_resolution", width: 1080, height: 1920 });
     // 第一段完整顯示，換了還是完整顯示：不用改。第二段放大又移過：左右照新的寬度移。
-    expect(commands.slice(1).map((command) => ("clipId" in command ? command.clipId : "graphicId" in command ? command.graphicId : command.type))).toEqual(["clip-2", "logo", "title"]);
+    expect(commands.slice(1).map((command) => ("clipId" in command ? command.clipId : "graphicId" in command ? command.graphicId : command.type))).toEqual(["clip-2", "logo", "title", "set_caption_style"]);
     expect(commands[1]).toMatchObject({ patch: { scale: 1.3, x: 56.25, y: 0 } });
     // 指定填滿：每一段都改，放大過的比別段大。
     const [first, second] = [1, 2].map((index) => (formatCommands(viewOf(doc), none, format("9:16"), measure, "fill")[index] as { patch: { scale: number } }).patch.scale);
@@ -42,6 +42,34 @@ describe("換畫面比例要改什麼", () => {
       expect(commands).toEqual([{ type: "update_clip_transform", clipId: "clip-2", patch: { x: 108, y: 192 } }]);
     }
     expect(clipsToFollow(viewOf(doc), none, [format("9:16")]).map(({ id }) => id)).toEqual(["clip-3"]);
+  });
+
+  it("字幕：沒調過的換成新比例的標準位置，調過的照比例；換成直的不會落在 App 的按鈕下面", () => {
+    const marginAfter = (from: { width: number; height: number }, to: string, patch: { marginV?: number; alignment?: number } = {}) => {
+      const doc = movie([4], from);
+      const placed = Object.keys(patch).length ? edit(doc, { type: "set_caption_style", patch }) : doc;
+      return viewOf(edit(placed, ...formatCommands(viewOf(placed), none, format(to), measure))).captionStyle!.marginV;
+    };
+    const tall = format("9:16");
+    // 標準位置：直的離下緣兩成，橫的離一點點；Editkin 的預設 72 也算沒調過。
+    expect(marginAfter(WIDE, "9:16", { marginV: 72 })).toBe(384);
+    expect(marginAfter(tall, "16:9", { marginV: 384 })).toBe(76);
+    expect(marginAfter(tall, "4:5", { marginV: 384 })).toBe(270);
+    // 調過的：橫的 200／1080 換成直的 356／1920，還是會被蓋住，放到 384；400／1080 是 711，照比例。
+    expect(marginAfter(WIDE, "9:16", { marginV: 200 })).toBe(384);
+    expect(marginAfter(WIDE, "9:16", { marginV: 400 })).toBe(711);
+    expect(marginAfter(tall, "16:9", { marginV: 960 })).toBe(540);
+    // 放在上面的只要離開標題列；一樣高的橫式互換不用動。
+    expect(marginAfter(WIDE, "9:16", { marginV: 20, alignment: 8 })).toBe(192);
+    expect(marginAfter(WIDE, "4:3", { marginV: 72 })).toBe(72);
+  });
+
+  it("單句自己放的位置也跟著換；沒有自己放的不動", () => {
+    const line = (id: string, start: number): EditCommand => ({ type: "add_caption", caption: { id, text: id, start, duration: 1 } });
+    const look = (captionId: string, style: object): EditCommand => ({ type: "set_caption_own", captionId, patch: { style } });
+    const doc = edit(movie([4], WIDE), line("上面", 0), line("紅字", 1), line("沒改", 2), look("上面", { alignment: 8, marginV: 60 }), look("紅字", { color: "#FF0000" }));
+    const next = viewOf(edit(doc, ...formatCommands(viewOf(doc), none, format("9:16"), measure)));
+    expect(next.captions.map((caption) => caption.look)).toEqual([{ alignment: 8, marginV: 192 }, { color: "#FF0000" }, null]);
   });
 
   it("名稱去掉括號裡的用途", () => {

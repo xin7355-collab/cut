@@ -92,9 +92,12 @@ export class Denoiser {
     return new Denoiser(wasm);
   }
 
-  /** 一條獨立的降噪（自己的狀態）：先量響度、再輸出時各用一條，兩次的結果才會一模一樣。 */
-  createProcessor(): DenoiseProcessor {
-    return new DenoiseProcessor(this.wasm);
+  /**
+   * 一條獨立的降噪（自己的狀態）：先量響度、再輸出時各用一條，兩次的結果才會一模一樣。
+   * onVoice：每 10 毫秒回報一次「有沒有人在講話」（0～1）。
+   */
+  createProcessor(onVoice?: (chance: number) => void): DenoiseProcessor {
+    return new DenoiseProcessor(this.wasm, onVoice);
   }
 }
 
@@ -110,7 +113,7 @@ export class DenoiseProcessor implements DelayedProcessor {
   private queueStart = 0;
   private queueEnd = FRAME;
 
-  constructor(private readonly wasm: RnnoiseExports) {
+  constructor(private readonly wasm: RnnoiseExports, private readonly onVoice?: (chance: number) => void) {
     this.state = wasm.rnnoise_create(0);
     this.input = wasm.malloc(FRAME * 4);
     this.output = wasm.malloc(FRAME * 4);
@@ -147,7 +150,9 @@ export class DenoiseProcessor implements DelayedProcessor {
     // 每格都重新取 view：wasm 的記憶體長大時，舊的 view 會失效。
     const input = new Float32Array(this.wasm.memory.buffer, this.input, FRAME);
     for (let index = 0; index < FRAME; index += 1) input[index] = this.pending[index]! * SCALE;
-    this.wasm.rnnoise_process_frame(this.state, this.output, this.input);
+    // 先算完再回報：寫成 onVoice?.(算) 的話，沒有人要聽回報時整個就不會算。
+    const voice = this.wasm.rnnoise_process_frame(this.state, this.output, this.input);
+    this.onVoice?.(voice);
     const output = new Float32Array(this.wasm.memory.buffer, this.output, FRAME);
     this.reserve(FRAME);
     for (let index = 0; index < FRAME; index += 1) {

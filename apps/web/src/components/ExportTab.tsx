@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { clipsEditkinRejects } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { exportSession, hasChanges, needsExport } from "../state/session";
@@ -7,7 +8,11 @@ import { PostText } from "./PostText";
 import { Button, Card, Help, Stat } from "./ui";
 import { VideoExport } from "./VideoExport";
 
-export function ExportTab({ controller }: { controller: SessionController }) {
+interface ExportTabProps extends Pick<ComponentProps<typeof VideoExport>, "onShow" | "onSoundTools"> {
+  controller: SessionController;
+}
+
+export function ExportTab({ controller, onShow, onSoundTools }: ExportTabProps) {
   const session = controller.session!;
   const view = controller.view!;
   const phone = session.origin === "phone";
@@ -45,7 +50,7 @@ export function ExportTab({ controller }: { controller: SessionController }) {
 
   return (
     <Card className="space-y-4">
-      <VideoExport sessionKey={session.key} view={view} doc={session.history.present} />
+      <VideoExport controller={controller} view={view} onShow={onShow} onSoundTools={onSoundTools} />
       <PostText controller={controller} view={view} />
       <hr className="border-slate-800" />
       <section className="space-y-4" aria-labelledby="project-export-title">

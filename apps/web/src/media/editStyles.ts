@@ -1,5 +1,5 @@
 import type { CaptionStylePatch } from "@cut/editor-core";
-import type { KaraokeMode } from "@cut/project-adapter";
+import { captionMargin, type KaraokeMode } from "@cut/project-adapter";
 import { karaokeWith } from "./captionPresets";
 import { FILTER_PRESETS, filterPatch } from "./color";
 import type { StyleParts } from "./myStyle";
@@ -105,12 +105,11 @@ export const PLAIN_PACE: Pick<EditStyle, "shot" | "hook" | "punch" | "ambience">
 
 const round = (value: number) => Number(value.toFixed(1));
 
-/** 直式的短影音，畫面下面兩成會被 App 的按鈕、說明擋住：字幕要放高一點。 */
-function captionPatch({ size, color, outline, panel, serif, italic }: CaptionDesign, { width, height }: Size): CaptionStylePatch {
-  const fontSize = Math.min(160, Math.max(20, Math.round(size * Math.min(width, height))));
+function captionPatch({ size, color, outline, panel, serif, italic }: CaptionDesign, canvas: Size): CaptionStylePatch {
+  const fontSize = Math.min(160, Math.max(20, Math.round(size * Math.min(canvas.width, canvas.height))));
   return {
     fontFamily: serif ? "Noto Serif TC" : "Noto Sans TC", fontSize, color, outlineColor: outline, outlineWidth: panel ? 0 : round(fontSize * 0.08), backgroundColor: panel ?? "#00000000",
-    bold: true, italic: italic ?? false, alignment: 2, marginV: Math.round((height > width ? 0.2 : 0.07) * height),
+    bold: true, italic: italic ?? false, alignment: 2, marginV: captionMargin(canvas),
     translationFontSize: Math.round(fontSize * 0.66),
   };
 }

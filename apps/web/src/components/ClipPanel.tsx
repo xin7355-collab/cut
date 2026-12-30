@@ -1,3 +1,4 @@
+import { hasUnknownTimedContainers } from "@cut/editor-core";
 import { formatClock, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
 import type { Selection, Span } from "../state/selection";
 import type { SessionController } from "../state/useSession";
@@ -68,7 +69,7 @@ export function ClipPanel({ controller, view, clip, playhead, tool, setTool, onS
       </div>
       {clip.hidden ? <p className="rounded-xl bg-amber-950/40 p-3 text-sm text-amber-200">這段在電腦上設成不顯示（圖層關掉，或只用來控制別的圖層）：預覽和輸出都不會出現，和電腦版一樣。</p> : null}
       <ToolTabs label="片段工具" tools={tools} value={active} onChange={setTool} />
-      {active === "cut" ? <CutTools controller={controller} view={view} clip={clip} place={place} playhead={playhead} onDeleted={onClose} /> : null}
+      {active === "cut" ? <CutTools controller={controller} view={view} clip={clip} place={place} playhead={playhead} onShow={onShow} onDeleted={onClose} /> : null}
       {active === "speed" ? <SpeedPicker controller={controller} view={view} clip={clip} playhead={playhead} /> : null}
       {active === "transition" ? <TransitionPicker controller={controller} view={view} clip={clip} /> : null}
       {active === "color" ? <ColorPicker controller={controller} view={view} clip={clip} place={place} /> : null}
@@ -88,7 +89,15 @@ export function ClipPanel({ controller, view, clip, playhead, tool, setTool, onS
 }
 
 /** 分割、修剪、對調、複製、刪除、音量；少用的（一格一格移、留空隙刪除）收在下面。 */
-function CutTools({ controller, view, clip, place, playhead, onDeleted }: { controller: SessionController; view: ProjectView; clip: ClipView; place: ClipPlace; playhead: number; onDeleted: () => void }) {
+function CutTools({ controller, view, clip, place, playhead, onShow, onDeleted }: {
+  controller: SessionController;
+  view: ProjectView;
+  clip: ClipView;
+  place: ClipPlace;
+  playhead: number;
+  onShow: (selection: Selection, span: Span) => void;
+  onDeleted: () => void;
+}) {
   const { fps } = view;
   const { analysis } = clip;
   const frameOf = (seconds: number) => Math.round(seconds * fps);
@@ -103,6 +112,27 @@ function CutTools({ controller, view, clip, place, playhead, onDeleted }: { cont
   const remove = (ripple: boolean) => {
     if (run({ type: ripple ? "ripple_delete_clip" : "delete_clip", clipId: clip.id })) onDeleted();
   };
+  /**
+   * 剪掉播放頭的前面（後面）。主畫面剪完後面跟著往前補：留一段空的，輸出就是黑畫面。
+   * 其他軌道的東西是對著畫面放的，留在原位；有手機不認識的時間元素的新版專案不能往前補，也留在原位。
+   */
+  const cutAway = (edge: "start" | "end") => {
+    const label = edge === "start" ? "剪掉播放頭之前" : "剪掉播放頭之後";
+    if (place === "main" && !hasUnknownTimedContainers(controller.session!.history.present)) {
+      const seconds = edge === "start" ? clip.end - playhead : playhead - clip.start;
+      const done = run({ type: "batch", label, commands: [{ type: "resize_clip", clipId: clip.id, edge, seconds }] });
+      // 播放頭底下的畫面現在在這一段的開頭：跟過去，不然看到的會跳到後面。
+      if (done && edge === "start") onShow({ kind: "clip", id: clip.id }, { start: clip.start, duration: 0 });
+      return;
+    }
+    run({
+      type: "batch",
+      label,
+      commands: edge === "start"
+        ? [{ type: "trim_clip_start", clipId: clip.id, seconds: playhead - clip.start }, { type: "move_clip", clipId: clip.id, timelineStart: playhead }]
+        : [{ type: "trim_clip_end", clipId: clip.id, seconds: clip.end - playhead }],
+    });
+  };
   const swap = (direction: -1 | 1) => {
     const next = [...order];
     [next[index], next[index + direction]] = [next[index + direction]!, next[index]!];
@@ -114,18 +144,8 @@ function CutTools({ controller, view, clip, place, playhead, onDeleted }: { cont
       <div className="grid grid-cols-2 gap-2">
         <Button tone="primary" disabled={!analysis.canRetime || !inside} title={inside ? undefined : outside} onClick={() => run({ type: "split_clip", clipId: clip.id, at: playhead })}>在播放頭分割</Button>
         <Button disabled={!analysis.canRetime} onClick={() => run({ type: "duplicate_clip", clipId: clip.id })}>複製這一段</Button>
-        <Button
-          disabled={!analysis.canRetime || !inside}
-          onClick={() => run({
-            type: "batch",
-            label: "剪掉播放頭之前",
-            commands: [
-              { type: "trim_clip_start", clipId: clip.id, seconds: playhead - clip.start },
-              { type: "move_clip", clipId: clip.id, timelineStart: playhead },
-            ],
-          })}
-        >剪掉播放頭之前</Button>
-        <Button disabled={!analysis.canRetime || !inside} onClick={() => run({ type: "trim_clip_end", clipId: clip.id, seconds: clip.end - playhead })}>剪掉播放頭之後</Button>
+        <Button disabled={!analysis.canRetime || !inside} onClick={() => cutAway("start")}>剪掉播放頭之前</Button>
+        <Button disabled={!analysis.canRetime || !inside} onClick={() => cutAway("end")}>剪掉播放頭之後</Button>
         {index >= 0 ? (
           <>
             <Button disabled={!analysis.canMove || index === 0} onClick={() => swap(-1)}>和前一段對調</Button>
@@ -147,8 +167,8 @@ function CutTools({ controller, view, clip, place, playhead, onDeleted }: { cont
         </div>
         {place === "main" ? (
           <>
-            <p>留空隙：只拿掉這個片段，後面的東西位置不變（中間會是黑畫面）。</p>
-            <p>補位：後面的片段往前補上，字幕、字卡、導演台註記也會一起往前移（和 Editkin 的波紋刪除相同）。</p>
+            <p>留空隙：只拿掉這個片段，後面的東西位置不變（中間會是黑畫面）。「匯出」的「輸出前先檢查」找得到黑畫面，可以一次補起來。</p>
+            <p>補位：後面的片段往前補上，字幕、字卡、導演台註記也會一起往前移（和 Editkin 的波紋刪除相同）。剪掉播放頭之前、之後也會這樣補。</p>
           </>
         ) : null}
       </Help>

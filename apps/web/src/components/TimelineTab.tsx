@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { alignTime, formatTimecode, type ClipView, type ProjectView } from "@cut/project-adapter";
 import type { SessionController } from "../state/useSession";
 import { songOf } from "../media/addMusic";
@@ -58,6 +58,8 @@ interface TimelineProps {
   setClipTool: (tool: ClipTool) => void;
   projectTool: ProjectTool;
   setProjectTool: (tool: ProjectTool) => void;
+  /** 打開時直接捲到下面那一排工具（看過就設回 false）。 */
+  toTools: RefObject<boolean>;
   openCaption: (id: string) => void;
 }
 
@@ -135,6 +137,14 @@ export function TimelineTab(props: TimelineProps) {
     else if (selection && rows.current) uncover(rows.current, preview.current);
     reveal.current = false;
   }, [selection]);
+
+  const tools = useRef<HTMLDivElement>(null);
+  const { toTools } = props;
+  // 換分頁時整頁會先回到頂端（App 的 layout effect），這裡要等它做完。
+  useEffect(() => {
+    if (toTools.current && tools.current) revealBelow(tools.current, null);
+    toTools.current = false;
+  }, [toTools]);
 
   /** 列出找到的東西時預覽停在上方：把清單捲到預覽下面，才不會被蓋住。 */
   const review = useCallback((list: HTMLElement | null) => {
@@ -270,7 +280,7 @@ export function TimelineTab(props: TimelineProps) {
         </div>
       ) : null}
       {/* 選了東西、換到別組時只是藏起來、不拆掉：分析到一半的聲音、AI 已經給的建議（用掉了免費次數）才不會不見。 */}
-      <div className="space-y-3 px-4" hidden={selected} data-testid="project-tools">
+      <div ref={tools} className="space-y-3 px-4" hidden={selected} data-testid="project-tools">
         <p className="text-sm text-slate-400">點時間軸上的片段，可以分割、變速、加轉場和濾鏡；點紫色方塊改字幕。</p>
         <ToolTabs label="整支影片的工具" tools={groups} value={group} onChange={props.setProjectTool} />
         {linkedAny ? <div hidden={group !== "add"}><AddMedia controller={controller} view={view} playhead={aligned} /></div> : null}

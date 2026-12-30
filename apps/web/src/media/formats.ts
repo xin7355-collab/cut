@@ -1,11 +1,12 @@
 import type { EditCommand } from "@cut/editor-core";
-import type { ClipView, JsonObject, ProjectView } from "@cut/project-adapter";
+import { captionMargin, EDITKIN_DEFAULT_CAPTION_STYLE, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
 import { reframeOverlays, type OverlayClip } from "./addOverlay";
 import type { Measure } from "./captions";
 import { Draft } from "./draft";
 import type { Sighting } from "./follow";
 import { followCommands, worthFollowing } from "./followEdit";
 import type { LinkedMedia } from "./library";
+import { safeArea } from "./overlayPlace";
 import { buildRenderPlan, clipSizeOf, framable, mainVideoTrack, overlayTracks, sourceSizeOf, type RenderPlan } from "./plan";
 import { reframe, type CANVAS_FORMATS, type FramedClip, type Size } from "./placement";
 import { reframeTitles } from "./titleStyles";
@@ -36,6 +37,33 @@ export function formatCommands(view: ProjectView, media: Media, next: Size, meas
     ...moved.map(({ id, transform: { x, y } }): EditCommand => ({ type: "update_clip_transform", clipId: id, patch: { x: (x * next.width) / view.width, y: (y * next.height) / view.height } })),
     ...reframeOverlays(overlays, view, next),
     ...reframeTitles(view, next, measure),
+    ...recaption(view, next),
+  ];
+}
+
+/**
+ * 字幕離上下邊緣的距離存的是像素：畫面換了高度，不跟著換算的話，直的放在下面兩成的字幕，換成橫的會跑到畫面中間；
+ * 橫的換成直的則會落在 App 按鈕的下面。沒調過的換成新比例的標準位置，自己調過的照比例換算。
+ */
+function recaption(view: ProjectView, next: Size): EditCommand[] {
+  const style = view.captionStyle;
+  if (!style || !view.editable.captionStyle) return [];
+  const [tall, willBeTall] = [view.height > view.width, next.height > next.width];
+  const move = (margin: number, alignment: number) => {
+    const scaled = Math.round((margin * next.height) / view.height);
+    if (tall === willBeTall) return scaled;
+    if (margin === captionMargin(view) || margin === EDITKIN_DEFAULT_CAPTION_STYLE.marginV) return captionMargin(next);
+    // 橫的影片沒有東西會蓋住邊緣，放得比較靠邊；換成直的至少要離開按鈕（上面是標題列）。
+    return willBeTall ? Math.max(scaled, alignment > 6 ? Math.round(safeArea(next).top * next.height) : captionMargin(next)) : scaled;
+  };
+  const margin = move(style.marginV, style.alignment);
+  return [
+    ...(margin === style.marginV ? [] : [{ type: "set_caption_style", patch: { marginV: margin } } as const]),
+    ...view.captions.flatMap(({ id, look }): EditCommand[] => {
+      if (look?.marginV === undefined) return [];
+      const own = move(look.marginV, look.alignment ?? style.alignment);
+      return own === look.marginV ? [] : [{ type: "set_caption_own", captionId: id, patch: { style: { ...look, marginV: own } } }];
+    }),
   ];
 }
 

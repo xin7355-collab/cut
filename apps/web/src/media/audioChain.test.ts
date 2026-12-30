@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignedReader, masterReader, measureProgram, mixReader, premixReader, sanitizeInPlace, sumReader, type AudioReader, type DelayedProcessor } from "./audioChain";
+import { alignedReader, masterReader, measureParts, measureProgram, mixReader, premixReader, sanitizeInPlace, sumReader, type AudioReader, type DelayedProcessor } from "./audioChain";
 import { Ducker, EDITKIN_LOUDNESS, GainCurve, levelingGains, LoudnessMeter, programLoudness, truePeak, TruePeakLimiter } from "./mastering";
 
 const RATE = 48_000;
@@ -231,5 +231,44 @@ describe("measureProgram", () => {
     const controller = new AbortController();
     controller.abort();
     await expect(measureProgram(arrayReader(source), source[0]!.length, { sampleRate: RATE, signal: controller.signal })).rejects.toThrow();
+  });
+});
+
+describe("measureParts（輸出前檢查）", () => {
+  const energies = (channels: Float32Array[]) => {
+    const meter = new LoudnessMeter();
+    meter.push(channels);
+    return meter.energies();
+  };
+  const closeTo = (actual: Float64Array, expected: Float64Array) => {
+    expect(actual.length).toBe(expected.length);
+    actual.forEach((value, index) => expect(value).toBeCloseTo(expected[index]!, 9));
+  };
+
+  it("前景是人聲加音效，音樂照輸出的做法壓低過；人聲在加上音效之前先交出來", async () => {
+    const [voice, effects, music] = [tone(2.5, 440, 0.2), tone(1.2, 990, 0.1), tone(2.5, 150, 0.1)];
+    const total = Math.round(2.5 * RATE);
+    const heard: number[] = [];
+    const parts = await measureParts({ voice: arrayReader(voice), effects: arrayReader(effects), music: arrayReader(music) }, total, { sampleRate: RATE, onVoice: ([left]) => heard.push(...left!.slice(0, 3)) });
+    const front = voice.map((channel) => channel.map((value, index) => value + (effects[0]![index] ?? 0)));
+    const bed = music.map((channel) => channel.slice());
+    new Ducker().processInPlace(bed, front);
+    closeTo(parts.front, energies(front));
+    closeTo(parts.music, energies(bed));
+    expect(programLoudness(parts.music), "講話時音樂壓低了").toBeLessThan(loudness(music) - 3);
+    expect(heard, "每一秒的開頭都還沒加音效").toEqual([0, 1, 2].flatMap((second) => [...voice[0]!.slice(second * RATE, second * RATE + 3)]));
+  });
+
+  it("只有音樂時不壓低；少的那一路是無聲；進度到 1；可以取消", async () => {
+    const music = tone(1.5, 150, 0.1);
+    const progress: number[] = [];
+    const only = await measureParts({ voice: null, effects: null, music: arrayReader(music) }, music[0]!.length, { sampleRate: RATE, onProgress: (fraction) => progress.push(fraction) });
+    closeTo(only.music, energies(music));
+    expect([...only.front].every((energy) => energy === 0)).toBe(true);
+    expect(progress.at(-1)).toBe(1);
+    const talk = await measureParts({ voice: arrayReader(music), effects: null, music: null }, music[0]!.length, { sampleRate: RATE });
+    closeTo(talk.front, energies(music));
+    expect([...talk.music].every((energy) => energy === 0)).toBe(true);
+    await expect(measureParts({ voice: null, effects: null, music: null }, RATE, { sampleRate: RATE, signal: AbortSignal.abort() })).rejects.toThrow();
   });
 });

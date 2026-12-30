@@ -98,19 +98,6 @@ describe("buildRenderPlan", () => {
     expect(withLayer({ blendMode: "screen" })).toEqual({ drawn: ["clip-locked"], heard: ["clip-plain", "clip-locked"], warnings: 1 });
   });
 
-  it("主畫面播完了還有別的東西：先講是什麼拖長的、多幾秒黑畫面", () => {
-    const base = phoneDoc();
-    const music = { id: "clip-song", assetId: "asset-song", trackId: "audio-main", timelineStart: 0, sourceStart: 0, duration: 8, volume: 0.3 };
-    const doc: JsonObject = {
-      ...base,
-      assets: [...(base.assets as JsonObject[]), { id: "asset-song", name: "song.m4a", kind: "audio", uri: "song.m4a", duration: 60 }],
-      tracks: asObjects(base.tracks).map((track) => (track.id === "audio-main" ? { ...track, clips: [music] } : track)),
-    };
-    expect(buildRenderPlan(doc, buildView(doc), new Set()).warnings).toEqual([
-      "主畫面在 0:05.0 就結束了，聲音軌還沒完：最後 3.0 秒會是黑畫面。不要的話，把它縮短或刪掉。",
-    ]);
-  });
-
   it("濾鏡／調色：帶進畫面片段（輸出與預覽照著畫），不列成提醒；有關鍵影格動畫的片段不畫調色", () => {
     const doc = phoneDoc();
     const [first, second] = mainVideoTrack(buildView(doc))!.clips;

@@ -185,6 +185,8 @@ export type EditCommand =
   | { type: "reorder_clips"; order: string[] }
   /** 掌鏡自己的：在主畫面的接縫空出幾秒，後面往後移（插入素材用）。 */
   | { type: "insert_gap"; at: number; seconds: number }
+  /** 掌鏡自己的：主畫面第 at 秒那一段是空的（黑畫面），拿掉它，後面往前補。 */
+  | { type: "close_gap"; at: number }
   /** 掌鏡自己的：複製一段接在後面；不給 newClipId 就自動產生。 */
   | { type: "duplicate_clip"; clipId: string; newClipId?: string }
   /**
@@ -230,6 +232,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   resize_clip: "調整長短",
   reorder_clips: "換順序",
   insert_gap: "空出位置",
+  close_gap: "拿掉黑畫面",
   duplicate_clip: "複製片段",
   replace_clip_source: "換掉畫面",
   set_clip_own: "片段設定",
@@ -245,7 +248,7 @@ const LABELS: Record<EditCommand["type"], string> = {
 
 /** Editkin 0.15 沒有的指令。 */
 export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set([
-  "set_clip_speed", "freeze_frame", "set_still_duration", "resize_clip", "reorder_clips", "insert_gap", "duplicate_clip", "replace_clip_source",
+  "set_clip_speed", "freeze_frame", "set_still_duration", "resize_clip", "reorder_clips", "insert_gap", "close_gap", "duplicate_clip", "replace_clip_source",
   "set_clip_own", "set_project_own", "set_caption_own",
 ]);
 

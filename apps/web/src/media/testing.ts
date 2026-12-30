@@ -1,11 +1,13 @@
 import { applyEdit, type EditCommand, type GraphicInput } from "@cut/editor-core";
-import { buildView, createPhoneProject, newGraphic, newMediaAsset, newTimelineClip, type JsonObject, type NewGraphicFields, type ProjectView } from "@cut/project-adapter";
+import { buildView, createPhoneProject, newGraphic, newMediaAsset, newTimelineClip, type ClipView, type JsonObject, type NewGraphicFields, type ProjectView } from "@cut/project-adapter";
+import type { Portrait } from "./alike";
 import type { ShortTools } from "./autoShort";
 import type { Measure } from "./captions";
+import { thumbnailOf } from "./follow";
 import type { Footage } from "./footageScan";
 import type { LinkedMedia } from "./library";
 import type { Look } from "./looks";
-import type { Grey } from "./motion";
+import { pyramidOf, type Grey } from "./motion";
 
 /** 單元測試共用的假專案與量字寬（只給 *.test.ts 用）。 */
 
@@ -156,6 +158,16 @@ export function fakeShot({ x = 0, y = 0, angle = 0, zoom = 1, gain = 1, plain = 
   }
   return { width, height, pixels };
 }
+
+/** 一段影片的三張代表畫面。 */
+export const portrait = (clip: ClipView, ...shots: FakeShot[]): Portrait => ({
+  clip,
+  pictures: shots.map((shot) => {
+    const grey = fakeShot(shot);
+    const rgba = Uint8ClampedArray.from({ length: grey.pixels.length * 4 }, (_, index) => grey.pixels[index >> 2]!);
+    return { pyramid: pyramidOf(grey), thumb: thumbnailOf({ pixels: rgba, width: grey.width, height: grey.height }, grey.width) };
+  }),
+});
 
 /** 假的 <audio>／<video>：時間靠 pass() 往前走。照真的瀏覽器量到的樣子，可以設成各種難搞的播放器。 */
 export class FakePlayer extends EventTarget {

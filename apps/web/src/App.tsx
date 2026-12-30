@@ -1,4 +1,4 @@
-import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useSessionController } from "./state/useSession";
 import { selectionExists, type Selection } from "./state/selection";
 import { needsExport } from "./state/session";
@@ -39,6 +39,8 @@ function Editor() {
   /** 片段面板停在哪個工具：換選別的片段、切到別的分頁再回來都留著，一段一段設轉場時不用每次重選。 */
   const [clipTool, setClipTool] = useState<ClipTool>("cut");
   const [projectTool, setProjectTool] = useState<ProjectTool>("add");
+  /** 從「匯出」的檢查帶到時間軸找工具：直接捲到那一排，不用自己往下找。 */
+  const toTools = useRef(false);
   const sessionKey = session?.key;
 
   // 用 layout effect：畫面出現之前就清好。用一般的 effect 會晚一步，手機忙的時候剛點的片段會被洗掉（E2E 在很忙的機器上遇過）。
@@ -116,6 +118,7 @@ function Editor() {
             setClipTool={setClipTool}
             projectTool={projectTool}
             setProjectTool={setProjectTool}
+            toTools={toTools}
             openCaption={(id) => {
               setSelectedCaptionId(id);
               setTab("captions");
@@ -124,7 +127,21 @@ function Editor() {
         ) : tab === "captions" ? (
           <CaptionsTab controller={controller} view={view} playhead={playhead} setPlayhead={setPlayhead} selectedCaptionId={selectedCaptionId} setSelectedCaptionId={setSelectedCaptionId} />
         ) : (
-          <ExportTab controller={controller} />
+          <ExportTab
+            controller={controller}
+            onShow={(time) => {
+              setSelection(null);
+              setPlayhead(time);
+              setTab("timeline");
+              toast("看完按下面的「匯出」回來，檢查的結果還在。", "info");
+            }}
+            onSoundTools={() => {
+              setSelection(null);
+              setProjectTool("sound");
+              toTools.current = true;
+              setTab("timeline");
+            }}
+          />
         )}
       </main>
 

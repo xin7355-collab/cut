@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { formatClock, safeFileStem, type ClipView, type JsonObject, type ProjectView } from "@cut/project-adapter";
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { formatClock, safeFileStem, type ClipView, type ProjectView } from "@cut/project-adapter";
+import type { SessionController } from "../state/useSession";
 import type { SoundMode } from "../media/exportAudio";
 import { clearExportCache, lastExport, rememberExport, type LastExport } from "../media/exportCache";
 import type { ExportOptions, RenderProgress } from "../media/exportFile";
@@ -15,6 +16,7 @@ import { startStep } from "../lib/stepGuard";
 import { toast } from "../lib/toast";
 import { holdReload } from "../lib/updateGate";
 import { holdScreen } from "../lib/wakeLock";
+import { ExportCheck } from "./ExportCheck";
 import { ExportFormats } from "./ExportFormats";
 import { ExportResults } from "./ExportResults";
 import { MediaNotice } from "./media";
@@ -72,7 +74,13 @@ function failureText(failed: VersionsOutcome["failed"]): string {
   return messages.length === 1 ? messages[0]! : failed.map(({ version, message }) => `${version.name}：${message}`).join("\n");
 }
 
-export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; view: ProjectView; doc: JsonObject }) {
+interface VideoExportProps extends Pick<ComponentProps<typeof ExportCheck>, "onShow" | "onSoundTools"> {
+  controller: SessionController;
+  view: ProjectView;
+}
+
+export function VideoExport({ controller: session, view, onShow, onSoundTools }: VideoExportProps) {
+  const { key: sessionKey, history: { present: doc } } = session.session!;
   const media = useMedia(sessionKey);
   const plan = useMemo(() => buildRenderPlan(doc, view, new Set(media.keys())), [doc, view, media]);
   const [output, setOutput] = useState<OutputKind>("video");
@@ -260,6 +268,8 @@ export function VideoExport({ sessionKey, view, doc }: { sessionKey: string; vie
               </div>
             </div>
           ) : null}
+          {/* 開始輸出就收掉：檢查到一半會停下來，不會兩邊同時解影片（手機記憶體不夠）。 */}
+          {plan.video.length ? <ExportCheck controller={session} view={view} sound={sound} onSound={setSound} onShow={onShow} onSoundTools={onSoundTools} /> : null}
           <label className="block text-sm">
             <span className="mb-1 block text-slate-300">輸出什麼</span>
             <select value={output} onChange={(event) => setOutput(event.target.value as OutputKind)} className={panelSelectClass} aria-label="輸出什麼">

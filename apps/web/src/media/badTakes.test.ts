@@ -1,12 +1,11 @@
 import type { ClipView } from "@cut/project-adapter";
 import { describe, expect, it } from "vitest";
-import { alike, repeats, type Portrait } from "./alike";
+import { alike, repeats } from "./alike";
 import { badParts, planBadTakes, surelyBad, type BadPart, type Findings } from "./badTakes";
-import { thumbnailOf } from "./follow";
 import { lookOf, type Look } from "./looks";
-import { pyramidOf, type Grey } from "./motion";
+import type { Grey } from "./motion";
 import type { CameraTrack } from "./steady";
-import { edit, fakeShot, movie, viewOf, type FakeShot } from "./testing";
+import { edit, movie, portrait, viewOf, type FakeShot } from "./testing";
 
 /** 方塊拼成的圖：到處都有硬邊。blur 是模糊幾次（每次和左右、上下的鄰居平均）。 */
 function tiles(blur = 0, width = 320, height = 180): Grey {
@@ -114,16 +113,6 @@ describe("哪裡拍壞了", () => {
     const [part] = badParts(viewOf(talking), clipsOf(talking), findings(new Map([["clip-1", seen(10, (time) => (time >= 4 && time < 6 ? { bright: 5 } : {}))]])));
     expect([part!.spoken, surelyBad(part!), surelyBad({ ...part!, spoken: false })]).toEqual([true, false, true]);
   });
-});
-
-/** 一段影片的三張代表畫面。 */
-const portrait = (clip: ClipView, ...shots: FakeShot[]): Portrait => ({
-  clip,
-  pictures: shots.map((shot) => {
-    const grey = fakeShot(shot);
-    const rgba = Uint8ClampedArray.from({ length: grey.pixels.length * 4 }, (_, index) => grey.pixels[index >> 2]!);
-    return { pyramid: pyramidOf(grey), thumb: thumbnailOf({ pixels: rgba, width: grey.width, height: grey.height }, grey.width) };
-  }),
 });
 
 describe("拍重複", () => {

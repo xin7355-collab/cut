@@ -6,7 +6,7 @@
  */
 import { AudioMixer, OUTPUT_SAMPLE_RATE, type AudioPlacement } from "./audio";
 import { clipPlacement, clipSound, type OpenedAsset } from "./decode";
-import { masterReader, measureProgram, mixReader, premixReader, sumReader, type AudioReader } from "./audioChain";
+import { masterReader, measureParts, measureProgram, mixReader, premixReader, sumReader, type AudioReader, type PartLevels, type SoundParts } from "./audioChain";
 import { Denoiser, denoisedReader, type DenoiseProcessor } from "./denoise";
 import { Ducker, EDITKIN_LOUDNESS, GainCurve, levelingGains, musicFadeSeconds, PLAIN_TRUE_PEAK, programFade, TruePeakLimiter } from "./mastering";
 import type { AudioSegment, SoundRole } from "./plan";
@@ -51,21 +51,45 @@ interface Chain {
   close(): Promise<void>;
 }
 
+/** 人聲、音效、背景音樂各自混好的三路。用完要 close()。 */
+function openParts({ segments, assetOf }: Pick<ExportAudioOptions, "segments" | "assetOf">): SoundParts & { close(): Promise<void> } {
+  const mixers: AudioMixer[] = [];
+  const partOf = (role: SoundRole): AudioReader | null => {
+    const part = segments.filter((segment) => segment.role === role);
+    if (!part.length) return null;
+    const placements = part.map((segment): AudioPlacement => clipPlacement(segment, assetOf(segment).startTime, segment.volume, role === "music" ? musicFadeSeconds(segment.end - segment.start) : 0));
+    const mixer = new AudioMixer(placements, async (_, index) => clipSound(assetOf(part[index]!), part[index]!));
+    mixers.push(mixer);
+    return mixReader(mixer);
+  };
+  return {
+    voice: partOf("voice"), effects: partOf("effect"), music: partOf("music"),
+    async close() {
+      for (const mixer of mixers) await mixer.close().catch(() => undefined);
+    },
+  };
+}
+
+/** 整支聽一遍、只量不輸出（輸出前檢查）：音量、淡入淡出、壓低音樂都和輸出一樣，只是還沒拉平。 */
+export async function measureSound({ duration, signal, onProgress, onVoice, ...sources }: Pick<ExportAudioOptions, "segments" | "assetOf" | "duration" | "signal"> & {
+  onProgress: (fraction: number) => void;
+  onVoice?: (channels: Float32Array[]) => void;
+}): Promise<PartLevels> {
+  const parts = openParts(sources);
+  try {
+    return await measureParts(parts, Math.round(duration * OUTPUT_SAMPLE_RATE), { sampleRate: OUTPUT_SAMPLE_RATE, signal, onProgress, ...(onVoice ? { onVoice } : {}) });
+  } finally {
+    await parts.close();
+  }
+}
+
 const DENOISE_FAILED = "人聲降噪的模組載入失敗（可能是網路斷了），這次只拉平音量、沒有降噪。連上網路後再輸出一次就會有。";
 
 /** 準備好第二遍要讀的聲音；拉平模式會先跑完第一遍（量響度），期間回報 onMeasure。 */
 export async function prepareExportAudio(options: ExportAudioOptions): Promise<ExportAudio> {
   const totalSamples = Math.round(options.duration * OUTPUT_SAMPLE_RATE);
-  const toPlacement = (segment: AudioSegment): AudioPlacement =>
-    clipPlacement(segment, options.assetOf(segment).startTime, segment.volume, segment.role === "music" ? musicFadeSeconds(segment.end - segment.start) : 0);
-  const partOf = (role: SoundRole) => {
-    const segments = options.segments.filter((segment) => segment.role === role);
-    return { segments, placements: segments.map(toPlacement) };
-  };
-  const [voice, music, effects] = [partOf("voice"), partOf("music"), partOf("effect")];
-
   let denoiser: Denoiser | null = null;
-  if (options.sound === "level-denoise" && voice.segments.length) {
+  if (options.sound === "level-denoise" && options.segments.some(({ role }) => role === "voice")) {
     try {
       denoiser = await Denoiser.create();
     } catch {
@@ -74,29 +98,21 @@ export async function prepareExportAudio(options: ExportAudioOptions): Promise<E
   }
 
   const buildChain = (): Chain => {
-    const mixers: AudioMixer[] = [];
-    const processors: DenoiseProcessor[] = [];
-    const mixerFor = ({ segments, placements }: ReturnType<typeof partOf>): AudioReader | null => {
-      if (!segments.length) return null;
-      const mixer = new AudioMixer(placements, async (_, index) => clipSound(options.assetOf(segments[index]!), segments[index]!));
-      mixers.push(mixer);
-      return mixReader(mixer);
-    };
-    let voiceReader = mixerFor(voice);
-    if (voiceReader && denoiser) {
-      const processor = denoiser.createProcessor();
-      processors.push(processor);
-      voiceReader = denoisedReader(voiceReader, processor, totalSamples);
+    const parts = openParts(options);
+    let processor: DenoiseProcessor | null = null;
+    let { voice } = parts;
+    if (voice && denoiser) {
+      processor = denoiser.createProcessor();
+      voice = denoisedReader(voice, processor, totalSamples);
     }
-    const front = sumReader(voiceReader, mixerFor(effects));
-    const musicReader = mixerFor(music);
+    const front = sumReader(voice, parts.effects);
     // Editkin：有人聲又有背景音樂才壓低音樂（只有音樂時照原樣）。
-    const ducker = front && musicReader ? new Ducker() : null;
+    const ducker = front && parts.music ? new Ducker() : null;
     return {
-      premix: premixReader(front, musicReader, ducker),
+      premix: premixReader(front, parts.music, ducker),
       async close() {
-        for (const processor of processors) processor.close();
-        for (const mixer of mixers) await mixer.close().catch(() => undefined);
+        processor?.close();
+        await parts.close();
       },
     };
   };

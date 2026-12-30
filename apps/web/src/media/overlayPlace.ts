@@ -42,13 +42,18 @@ export const ANCHORS: ReadonlyArray<{ id: Anchor; label: string }> = [
   { id: "bottom-left", label: "左下" }, { id: "bottom-center", label: "下面中間" }, { id: "bottom-right", label: "右下" },
 ];
 
-/** 靠邊時離畫面邊緣多遠（比例）。直式影片上下要多留：Reels、Shorts 的標題與按鈕會蓋住那裡。 */
-function safeArea(project: Size): { side: number; top: number; bottom: number } {
-  return project.height > project.width * 1.2 ? { side: 0.05, top: 0.1, bottom: 0.18 } : { side: 0.05, top: 0.07, bottom: 0.07 };
+/** 直的影片：放到 Reels、Shorts，上下兩端會蓋上 App 的標題與按鈕。 */
+export function isTall({ width, height }: Size): boolean {
+  return height > width * 1.2;
+}
+
+/** 靠邊時離畫面邊緣多遠（比例）。直的影片上下要多留。 */
+export function safeArea(project: Size): { side: number; top: number; bottom: number } {
+  return isTall(project) ? { side: 0.05, top: 0.1, bottom: 0.18 } : { side: 0.05, top: 0.07, bottom: 0.07 };
 }
 
 /** 旋轉後佔的寬高。 */
-function outerSize(box: Size, rotation: number): Size {
+export function outerSize(box: Size, rotation: number): Size {
   const angle = (rotation * Math.PI) / 180;
   const cos = Math.abs(Math.cos(angle));
   const sin = Math.abs(Math.sin(angle));

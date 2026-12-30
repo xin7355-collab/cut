@@ -52,6 +52,13 @@ describe("createPhoneProject", () => {
     expect(view.editable).toMatchObject({ timeline: true, captions: true, captionStyle: true });
   });
 
+  it("字幕的位置：直的影片放高一點，不會被 App 的按鈕蓋住；橫的、正方形照 Editkin 的預設", () => {
+    const marginOf = (width: number, height: number) => buildView(createPhoneProject([{ name: "a.mov", duration: 5, width, height }], { name: "字幕", now: NOW }).doc).captionStyle!.marginV;
+    expect(marginOf(1080, 1920)).toBe(384);
+    expect(marginOf(1920, 1080)).toBe(72);
+    expect(marginOf(1080, 1080)).toBe(72);
+  });
+
   it("50 支長度不整齊的影片：相鄰片段剛好接上，不會因浮點誤差被判定重疊", () => {
     const media = Array.from({ length: 50 }, (_, index) => ({ name: `clip${index}.mov`, duration: 1.1 + index * 0.0137, width: 1920, height: 1080 }));
     const project = createPhoneProject(media, { name: "很多段", now: NOW });
