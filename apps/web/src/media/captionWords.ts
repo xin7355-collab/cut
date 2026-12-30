@@ -60,6 +60,8 @@ export function splitWords(text: string): CaptionWord[] {
 
 /** 每隔多久量一次聲音（秒）。 */
 export const VOICE_STEP = 0.02;
+/** 一次量素材的幾秒（voiceMeter.ts）。放在這裡：要用這個數字的畫面不必為了它載入解聲音的程式。 */
+export const VOICE_CHUNK = 10;
 /** 音量的刻度：分貝＋100（0＝沒聲音，100＝最大聲）。 */
 export type Loudness = (time: number) => number | undefined;
 

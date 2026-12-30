@@ -4,6 +4,7 @@ import "./index.css";
 import { App } from "./App";
 import { startUpdateWatcher } from "./lib/pwa";
 import { hasLastExport } from "./media/exportCache";
+import { holdStripsAfterCrash } from "./media/filmstripLoader";
 import { holdPreviewAfterCrash, startMediaServer } from "./media/mediaServer";
 import { interruptedPickMessage, sessionStore, takeInterruptedPick } from "./lib/pickGuard";
 import { copyText } from "./lib/share";
@@ -14,6 +15,7 @@ import { toast } from "./lib/toast";
 // 不然專案一打開又載入那支、又被關掉，一直重來。
 const crashed = takeCrashedAtStartup();
 const previewHeld = holdPreviewAfterCrash(crashed);
+holdStripsAfterCrash(crashed);
 // 先開始和背景程式確認影片網址（只要幾毫秒）：專案一打開就要決定預覽用哪種網址。
 startMediaServer();
 const root = document.getElementById("root");

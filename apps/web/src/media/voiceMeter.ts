@@ -1,5 +1,5 @@
 import type { CaptionView } from "@cut/project-adapter";
-import { VOICE_STEP, type Loudness } from "./captionWords";
+import { VOICE_CHUNK, VOICE_STEP, type Loudness } from "./captionWords";
 import { openAsset, type OpenedAsset } from "./decode";
 import type { LinkedMedia } from "./library";
 import { sourceTimeAt, type AudioSegment } from "./plan";
@@ -9,9 +9,7 @@ import { sourceTimeAt, type AudioSegment } from "./plan";
  * 量的是素材本身，剪接、搬動、變速之後同一段不用再量；只留每 20 毫秒一個數字，一小時約 180 KB。
  */
 
-/** 一次解 10 秒。 */
-const CHUNK_SECONDS = 10;
-const STEPS = Math.round(CHUNK_SECONDS / VOICE_STEP);
+const STEPS = Math.round(VOICE_CHUNK / VOICE_STEP);
 
 interface Measured {
   chunks: Map<number, Uint8Array>;
@@ -33,7 +31,7 @@ export function voiceChunks(segments: readonly AudioSegment[], captions: readonl
       const from = Math.max(segment.start, caption.start);
       const to = Math.min(segment.end, caption.end);
       if (to <= from) continue;
-      const [first, last] = [sourceTimeAt(segment, from), sourceTimeAt(segment, to)].map((time) => Math.floor(Math.max(0, time) / CHUNK_SECONDS)) as [number, number];
+      const [first, last] = [sourceTimeAt(segment, from), sourceTimeAt(segment, to)].map((time) => Math.floor(Math.max(0, time) / VOICE_CHUNK)) as [number, number];
       const chunks = needed.get(segment.assetId) ?? new Set<number>();
       needed.set(segment.assetId, chunks);
       for (let chunk = Math.min(first, last); chunk <= Math.max(first, last); chunk += 1) chunks.add(chunk);
@@ -62,44 +60,60 @@ export interface MeasureVoiceOptions {
 
 /** 量還沒量過的部分；有量到新的東西回 true。一支讀不了就跳過（那幾句照字數平均），不讓預覽或輸出整個停下來。 */
 export async function measureVoice(segments: readonly AudioSegment[], captions: readonly CaptionView[], media: Media, options: MeasureVoiceOptions): Promise<boolean> {
-  const { signal } = options;
+  const { signal, opened } = options;
   const jobs = missing(voiceChunks(segments, captions), media);
   const total = jobs.reduce((sum, job) => sum + job.chunks.length, 0);
   let done = 0;
   for (const { linked, assetId, chunks } of jobs) {
-    signal.throwIfAborted();
-    const entry: Measured = measured.get(linked.file) ?? { chunks: new Map(), state: "ok" };
-    measured.set(linked.file, entry);
-    const shared = options.opened?.get(assetId);
-    let asset: OpenedAsset | null = shared ?? null;
-    try {
-      asset ??= await openAsset(linked, { video: false });
-      if (!asset.audioSink) {
-        entry.state = asset.hasAudio ? "unreadable" : "silent";
-        continue;
-      }
-      for (const chunk of chunks) {
-        entry.chunks.set(chunk, await measureChunk(asset, chunk, signal));
+    await measureChunks(linked, chunks, {
+      signal,
+      opened: opened?.get(assetId),
+      onChunk: () => {
         done += 1;
         options.onProgress?.(done / total);
-        // 量完一塊讓畫面喘口氣（預覽可能正在播）。
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-    } catch (error) {
-      if (signal.aborted) throw error;
-      entry.state = "unreadable";
-    } finally {
-      if (!shared) asset?.input.dispose();
-    }
+      },
+    });
   }
   return total > 0;
+}
+
+/** 量一支檔案的第幾個 10 秒（時間軸的波形也用這個，量過的兩邊共用）。讀不了的記下來，之後不再試。 */
+export async function measureChunks(linked: LinkedMedia, chunks: readonly number[], { signal, opened, onChunk }: { signal: AbortSignal; opened?: OpenedAsset; onChunk?: () => void }): Promise<void> {
+  signal.throwIfAborted();
+  const entry: Measured = measured.get(linked.file) ?? { chunks: new Map(), state: "ok" };
+  measured.set(linked.file, entry);
+  let asset: OpenedAsset | null = opened ?? null;
+  try {
+    asset ??= await openAsset(linked, { video: false });
+    if (!asset.audioSink) {
+      entry.state = asset.hasAudio ? "unreadable" : "silent";
+      return;
+    }
+    for (const chunk of chunks) {
+      entry.chunks.set(chunk, await measureChunk(asset, chunk, signal));
+      onChunk?.();
+      // 量完一塊讓畫面喘口氣（預覽可能正在播）。
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  } catch (error) {
+    if (signal.aborted) throw error;
+    entry.state = "unreadable";
+  } finally {
+    if (!opened) asset?.input.dispose();
+  }
+}
+
+/** 這支檔案第幾個 10 秒的大小聲（每 20 毫秒一個數字）；還沒量是 undefined，沒有聲音、讀不了是 null。 */
+export function levelsOf(file: File, chunk: number): Uint8Array | null | undefined {
+  const entry = measured.get(file);
+  return entry && entry.state !== "ok" ? null : entry?.chunks.get(chunk);
 }
 
 async function measureChunk(asset: OpenedAsset, chunk: number, signal: AbortSignal): Promise<Uint8Array> {
   const energy = new Float64Array(STEPS);
   const counts = new Uint32Array(STEPS);
-  const from = asset.startTime + chunk * CHUNK_SECONDS;
-  for await (const sample of asset.audioSink!.samples(Math.max(0, from), from + CHUNK_SECONDS)) {
+  const from = asset.startTime + chunk * VOICE_CHUNK;
+  for await (const sample of asset.audioSink!.samples(Math.max(0, from), from + VOICE_CHUNK)) {
     try {
       signal.throwIfAborted();
       const data = new Float32Array(sample.numberOfFrames);
@@ -143,8 +157,8 @@ export function voiceOf(segments: readonly AudioSegment[], media: Media): Loudne
       const entry = linked && measured.get(linked.file);
       if (entry?.state === "silent") continue;
       const source = Math.max(0, sourceTimeAt(segment, time));
-      const chunk = Math.floor(source / CHUNK_SECONDS);
-      const level = entry?.chunks.get(chunk)?.[Math.min(STEPS - 1, Math.floor((source - chunk * CHUNK_SECONDS) / VOICE_STEP))];
+      const chunk = Math.floor(source / VOICE_CHUNK);
+      const level = entry?.chunks.get(chunk)?.[Math.min(STEPS - 1, Math.floor((source - chunk * VOICE_CHUNK) / VOICE_STEP))];
       if (level === undefined) return undefined;
       loudest = Math.max(loudest, level);
     }

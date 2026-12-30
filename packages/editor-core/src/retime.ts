@@ -65,13 +65,14 @@ export function pieceFields(clip: JsonObject, from: number, to: number, fps: num
 }
 
 /**
- * 把一個片段換成一段或幾段、長度可能不同，後面的東西跟著走（變速、定格、改停留時間共用）。
+ * 把一個片段換成一段或幾段、長度可能不同，後面的東西跟著走（變速、定格、改停留時間、拉頭尾共用）。
  * inside：片段裡原本的第幾秒 → 新的第幾秒。
  * - 主畫面軌：字幕、字卡、導演註記、其他沒鎖的軌道都跟著畫面走。片段裡面的時間點照 inside 換算（講到那句話時字幕還是那句），
  *   片段之後的整批平移。字幕頭尾都換算（畫面變快字幕就跟著變短）；其他東西只移起點、長度不變。
  * - 其他軌道（音樂、疊加畫面）的片段：位置是對著主畫面擺的，不能因為它變短就全部往前補；只在變長、壓到同一軌後面的片段時往後推。
+ * cutting：有一部分被剪掉了，只在那裡的字幕跟著拿掉（和自動剪空白一樣）；不是剪掉的話，再短也留一格。
  */
-function replaceAndRipple(doc: JsonObject, at: Located, parts: readonly JsonObject[], inside: (local: number) => number): JsonObject {
+export function replaceAndRipple(doc: JsonObject, at: Located, parts: readonly JsonObject[], inside: (local: number) => number, cutting = false): JsonObject {
   const { trackIndex, track, clip, fps } = at;
   const start = num(clip.timelineStart);
   const oldEnd = start + num(clip.duration);
@@ -100,8 +101,7 @@ function replaceAndRipple(doc: JsonObject, at: Located, parts: readonly JsonObje
    */
   const mapExact = (time: number): number => {
     const mapped = mapTime(time);
-    const aligned = alignTime(mapped, fps);
-    return mapped === time ? time : Math.abs(aligned - mapped) < EPSILON ? aligned : roundTime(mapped);
+    return mapped === time ? time : snapTime(mapped, fps);
   };
   const shiftClip = (item: JsonObject): JsonObject => {
     if (!isFiniteNumber(item.timelineStart)) return item;
@@ -120,15 +120,21 @@ function replaceAndRipple(doc: JsonObject, at: Located, parts: readonly JsonObje
   const next: JsonObject = { ...doc, tracks };
   if (Array.isArray(doc.captions)) {
     const original = asObjects(doc.captions);
+    // 剛好從這段開頭開始、在這段結尾結束的字幕，講的是這一段：片段頭尾拉長時，字幕不能跟著蓋到多出來的地方。
+    const mapFrom = (time: number) => (Math.abs(time - start) < EPSILON ? snapTime(start + inside(0), fps) : mapExact(time));
+    const mapTo = (time: number) => (Math.abs(time - oldEnd) < EPSILON ? snapTime(start + inside(oldEnd - start), fps) : mapExact(time));
+    const gone = new Set<JsonObject>();
     const captions = mapIfChanged(original, (caption) => {
       const from = num(caption.start);
       const to = from + num(caption.duration);
       // 完全在前面的字幕一個位元都不動。
       if (to <= start + EPSILON) return caption;
-      const mappedStart = mapExact(from);
-      return { ...caption, start: mappedStart, duration: Math.max(1 / fps, roundTime(mapExact(to) - mappedStart)) };
+      const mappedStart = mapFrom(from);
+      const length = roundTime(mapTo(to) - mappedStart);
+      if (cutting && length < 1 / fps - EPSILON) gone.add(caption);
+      return { ...caption, start: mappedStart, duration: Math.max(1 / fps, length) };
     });
-    if (captions !== original) next.captions = sortCaptions(captions);
+    if (captions !== original) next.captions = sortCaptions(captions.filter((_, index) => !gone.has(original[index]!)));
   }
   if (Array.isArray(doc.motionGraphics)) next.motionGraphics = mapIfChanged(asObjects(doc.motionGraphics), (graphic) => moveKey(graphic, "timelineStart", mapExact));
   if (isObject(doc.director) && Array.isArray(doc.director.markers)) {
@@ -156,7 +162,13 @@ function pushApart(ordered: readonly JsonObject[], move: (clip: JsonObject) => J
   });
 }
 
-function assetOf(doc: JsonObject, clip: JsonObject): JsonObject | undefined {
+/** 剛好在整數格上（浮點誤差以內）就用整數格的值，不在的照原樣：不硬對齊，來回改才不會越差越多。 */
+export function snapTime(time: number, fps: number): number {
+  const aligned = alignTime(time, fps);
+  return Math.abs(aligned - time) < EPSILON ? aligned : roundTime(time);
+}
+
+export function assetOf(doc: JsonObject, clip: JsonObject): JsonObject | undefined {
   return asObjects(doc.assets).find((asset) => asset.id === clip.assetId);
 }
 

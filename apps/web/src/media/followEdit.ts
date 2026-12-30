@@ -28,6 +28,14 @@ export function followCommands(clip: ClipView, source: Size, project: Size, sigh
   ];
 }
 
+/** 片段拉長過：有一部分在看過的範圍外面，那裡畫面會停在最後看到人的地方。 */
+export function followFallsShort({ follow, sourceStart, sourceDuration }: Pick<ClipView, "follow" | "sourceStart" | "sourceDuration">): boolean {
+  if (!follow) return false;
+  // 人站著不動時，路徑只記到最後一次移動：差一秒以內不算。
+  const slack = 1;
+  return follow[0]![0] > sourceStart + slack || follow.at(-1)![0] < sourceStart + sourceDuration - slack;
+}
+
 const samePath = (a: FollowPath | null, b: FollowPath) => a !== null && JSON.stringify(a) === JSON.stringify(b);
 
 /** 「換一個人跟」：現在跟的是第幾個人，換成下一個。這一段只看到一個人是 null。 */

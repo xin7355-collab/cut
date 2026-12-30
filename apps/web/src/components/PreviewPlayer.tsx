@@ -148,18 +148,20 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     /** 錄旁白時：不出聲；照實際的時間走（keepTime），起點是畫面開始動的那一刻（clock）。 */
     silent: false, keepTime: false, clock: null as { shown: number; at: number } | null,
   });
-  const latest = useRef({ segments, overlays, titles, looks, sounds, volumes, ducks, media, view, setPlayhead, box, playhead });
-  latest.current = { segments, overlays, titles, looks, sounds, volumes, ducks, media, view, setPlayhead, box, playhead };
+  /** 停住時看哪一格：播放頭在最尾端（剛播完、跳到結尾）時那裡已經沒有畫面，看最後一格，不要一片黑。 */
+  const shown = Math.min(playhead, Math.max(0, view.duration - 1 / view.fps));
+  const latest = useRef({ segments, overlays, titles, looks, sounds, volumes, ducks, media, view, setPlayhead, box, shown });
+  latest.current = { segments, overlays, titles, looks, sounds, volumes, ducks, media, view, setPlayhead, box, shown };
 
   const anyLinked = segments.some((segment) => media.has(segment.assetId));
-  const current = segmentIndexAt(segments, playhead);
+  const current = segmentIndexAt(segments, shown);
   const currentSegment = current >= 0 ? segments[current]! : null;
   const currentMissing = currentSegment !== null && !media.has(currentSegment.assetId);
   const currentLinked = currentSegment ? media.get(currentSegment.assetId) : undefined;
   // 每次畫面更新都重算（serverVersion 變了也會重畫）：太大先不預覽時，說明原因和還能做什麼。
   const currentBlocked = currentLinked ? blockedNote(currentLinked.file, currentLinked.info.kind) : null;
   /** 播放頭這一刻有要用 AI 去背的畫面。 */
-  const cutsPerson = [currentSegment, ...overlays.map((list) => list[segmentIndexAt(list, playhead)])].some((segment) => segment?.person);
+  const cutsPerson = [currentSegment, ...overlays.map((list) => list[segmentIndexAt(list, shown)])].some((segment) => segment?.person);
 
   const seek = useCallback((element: HTMLVideoElement, target: number) => {
     // 還在讀檔或上一次跳轉還沒完成時先記著：連續拖動時只跳到最後的位置，不排一長串跳轉。
@@ -306,7 +308,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     const target = layer.current;
     if (!staged || !canvas || !target) return;
     const player = new PreviewStage(canvas, (graders.current ??= new GraderPool()), () => {
-      if (state.current.mode === null) paint(latest.current.playhead, true);
+      if (state.current.mode === null) paint(latest.current.shown, true);
     });
     stage.current = player;
     target.style.opacity = "";
@@ -314,11 +316,11 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     if (graded.current) graded.current.style.display = "none";
     if (flash.current) flash.current.style.display = "none";
     gradeState.current.stamp = "";
-    paint(latest.current.playhead, true);
+    paint(latest.current.shown, true);
     return () => {
       stage.current = null;
       player.dispose();
-      paint(latest.current.playhead, true);
+      paint(latest.current.shown, true);
     };
   }, [staged, paint]);
 
@@ -327,10 +329,10 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   useEffect(() => {
     if (!hasOverlays || !overlayCanvas.current || !overlayHost.current) return;
     const player = new PreviewOverlays(overlayCanvas.current, overlayHost.current, (graders.current ??= new GraderPool()), () => {
-      if (state.current.mode === null) paintOver(latest.current.playhead);
+      if (state.current.mode === null) paintOver(latest.current.shown);
     });
     overlayPlayer.current = player;
-    paintOver(latest.current.playhead);
+    paintOver(latest.current.shown);
     return () => {
       overlayPlayer.current = null;
       player.dispose();
@@ -341,7 +343,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     if (!hasCaptions || !captionCanvas.current) return;
     const player = new PreviewCaptions(captionCanvas.current);
     captionPlayer.current = player;
-    paintOver(latest.current.playhead);
+    paintOver(latest.current.shown);
     return () => {
       captionPlayer.current = null;
       player.dispose();
@@ -352,7 +354,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     if (!hasTitles || !titleCanvas.current) return;
     const player = new PreviewTitles(titleCanvas.current);
     titlePlayer.current = player;
-    paintOver(latest.current.playhead);
+    paintOver(latest.current.shown);
     return () => {
       titlePlayer.current = null;
       player.dispose();
@@ -554,7 +556,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   // 停住時：播放頭移到哪就顯示哪一格（照片就顯示那張）。
   useEffect(() => {
     if (playing) return;
-    const index = segmentIndexAt(segments, playhead);
+    const index = segmentIndexAt(segments, shown);
     const segment = index >= 0 ? segments[index]! : null;
     if (segment?.kind === "image") {
       setStill(photoUrl(segment));
@@ -562,8 +564,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       return;
     }
     setStill(null);
-    setShowVideo(segment !== null && load(segment, playhead) !== null);
-  }, [playing, playhead, segments, media, load, photoUrl, serverVersion]);
+    setShowVideo(segment !== null && load(segment, shown) !== null);
+  }, [playing, shown, segments, media, load, photoUrl, serverVersion]);
 
   // 字型剛下載好：字幕要重新排版；字卡是先畫好再貼的圖，要整張重畫才會換掉備援字型。
   useEffect(() => {
@@ -573,8 +575,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
 
   // 停住時、片段或畫面大小改了：照播放頭那一格重新畫。
   useEffect(() => {
-    if (!playing) paint(playhead);
-  }, [playing, playhead, segments, overlays, captions, looks, titles, media, box, still, showVideo, fontEpoch, serverVersion, paint]);
+    if (!playing) paint(shown);
+  }, [playing, shown, segments, overlays, captions, looks, titles, media, box, still, showVideo, fontEpoch, serverVersion, paint]);
 
   // 播放中使用者自己拖了時間軸、按了 ±1 格：停下來。
   useEffect(() => {
@@ -620,7 +622,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     };
     // 停住時影片畫面讀好了（跳轉完成）：重畫濾鏡、畫布。播放中每一格本來就會畫。
     const regrade = () => {
-      if (state.current.mode === null) paint(latest.current.playhead, true);
+      if (state.current.mode === null) paint(latest.current.shown, true);
     };
     element.addEventListener("loadedmetadata", flush);
     element.addEventListener("seeked", flush);
@@ -655,7 +657,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       movable: view.editable.timeline,
     })),
   ];
-  const chosen = selection && !playing && box.width ? placedAt(playhead).find((item) => isSelected(selection, item.selection.kind, item.selection.id)) : undefined;
+  const chosen = selection && !playing && box.width ? placedAt(shown).find((item) => isSelected(selection, item.selection.kind, item.selection.id)) : undefined;
   const scale = box.width / view.width;
 
   /** 點畫面上的字卡、圖片就選它；點空白的地方取消。主畫面的片段在時間軸上選。 */
@@ -664,7 +666,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     const frame = event.currentTarget.getBoundingClientRect();
     const x = (event.clientX - frame.left) / scale;
     const y = (event.clientY - frame.top) / scale;
-    const hit = placedAt(playhead).reverse().find((item) => hits(item.box, x, y, 8 / scale));
+    const hit = placedAt(shown).reverse().find((item) => hits(item.box, x, y, 8 / scale));
     if (hit) onSelect(hit.selection);
     else if (chosen) onSelect(null);
   };
@@ -692,7 +694,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
               className={`absolute inset-0 h-full w-full object-contain ${staged ? "opacity-0" : ""}`}
               data-testid="preview-photo"
               onLoad={() => {
-                if (state.current.mode === null) paint(latest.current.playhead, true);
+                if (state.current.mode === null) paint(latest.current.shown, true);
               }}
             />
           ) : null}
@@ -711,7 +713,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
         ) : null}
         {hasCaptions ? <canvas ref={captionCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-captions" /> : null}
         {hasTitles ? <canvas ref={titleCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-titles" /> : null}
-        {cutsPerson ? <VisionNote onRetry={() => paint(latest.current.playhead, true)} /> : null}
+        {cutsPerson ? <VisionNote onRetry={() => paint(latest.current.shown, true)} /> : null}
         {!anyLinked ? (
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
         ) : currentMissing ? (
@@ -732,7 +734,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
             label={chosen.label}
             onDrag={(move) => {
               drag.current = move && { selection: chosen.selection, ...move };
-              paintOver(playhead);
+              paintOver(shown);
             }}
             onDrop={(dx, dy) => onMove?.(chosen.selection, dx, dy)}
           />

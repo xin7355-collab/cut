@@ -25,8 +25,8 @@ const MAX_DETAIL_LENGTH = 300;
 const MAX_WHAT_LENGTH = 4;
 const MAX_VERSION_LENGTH = 32;
 
-export type StepKind = "preview" | "copy" | "export" | "share" | "silence" | "vision" | "footage";
-const KINDS: readonly StepKind[] = ["preview", "copy", "export", "share", "silence", "vision", "footage"];
+export type StepKind = "preview" | "copy" | "export" | "share" | "silence" | "vision" | "footage" | "strip";
+const KINDS: readonly StepKind[] = ["preview", "copy", "export", "share", "silence", "vision", "footage", "strip"];
 
 export interface StepRecord {
   kind: StepKind;
@@ -82,6 +82,11 @@ export class StepTracker {
   /** 進行中的工作數。 */
   get size(): number {
     return this.active.size;
+  }
+
+  /** 正在做的是哪幾種事。 */
+  kinds(): StepKind[] {
+    return [...this.active.values()].map((entry) => entry.record.kind);
   }
 
   start(kind: StepKind, bytes: number, options: StepOptions = {}): StepHandle {
@@ -191,7 +196,7 @@ export function takeCrashedSteps(storage: StorageLike | null, now: number): Step
 }
 
 /** 哪一件最可能是原因（建議照它講）：分享會把整支讀進記憶體，輸出、分析也很吃；存副本已經一塊一塊讀，最不可能。 */
-const ORDER: readonly StepKind[] = ["share", "export", "silence", "vision", "footage", "preview", "copy"];
+const ORDER: readonly StepKind[] = ["share", "export", "silence", "vision", "footage", "preview", "strip", "copy"];
 
 function byLikelihood(steps: readonly StepRecord[]): StepRecord[] {
   return [...steps].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
@@ -213,6 +218,8 @@ function label(step: StepRecord): string {
       return "看畫面找人";
     case "footage":
       return "看影片的每一格";
+    case "strip":
+      return "畫時間軸的縮圖";
   }
 }
 
@@ -233,6 +240,8 @@ function advise(primary: StepKind | undefined, { previewHeld, exportKept }: Afte
       return `${kept}先關掉其他 App；還是不行，改用 720p 重新輸出（檔案比較小）。`;
     case "copy":
       return "重新選同一支影片，會從中斷的地方接著存。";
+    case "strip":
+      return "這次時間軸先不畫縮圖（剪輯、預覽、輸出照常）；想再試，按時間軸下面的「再試一次」。";
     case "preview":
       if (previewHeld) return "這次先不預覽這麼大的影片（剪輯、加字幕、輸出照常）；想再試，按預覽畫面的「再試一次預覽」。";
   }
@@ -247,7 +256,8 @@ export function crashMessage(steps: readonly StepRecord[], after: AfterCrash): s
   const advice = advise(primary, after);
   // 副本沒存完時一定要講：不然重新打開專案會看到影片沒連結，不知道重選就能接著存。
   const copy = primary !== "copy" && sorted.some((step) => step.kind === "copy") ? "影片副本沒存完：重新選同一支影片，會從中斷的地方接著存。" : "";
-  return `上次${labels.join("、")}的時候，網頁沒有正常結束（多半是 iPhone 記憶體不夠，被系統關掉了）。${advice}${copy}`;
+  const strip = primary !== "strip" && sorted.some((step) => step.kind === "strip") ? "時間軸也先不畫縮圖；想再試，按時間軸下面的「再試一次」。" : "";
+  return `上次${labels.join("、")}的時候，網頁沒有正常結束（多半是 iPhone 記憶體不夠，被系統關掉了）。${advice}${strip}${copy}`;
 }
 
 const seconds = (ms: number) => `${Math.max(0, Math.round(ms / 1000))} 秒`;
@@ -312,6 +322,11 @@ export function startStep(kind: StepKind, bytes: number, options?: StepOptions):
       }
     },
   };
+}
+
+/** 正在做吃記憶體的事（看著預覽、畫縮圖不算）：不急的工作（時間軸的縮圖）先等它做完。 */
+export function heavyStepRunning(): boolean {
+  return tracker?.kinds().some((kind) => kind !== "preview" && kind !== "strip") ?? false;
 }
 
 /** 打開 App 時、開始任何工作之前呼叫一次（main.tsx）。之後 startupCrashReport() 都拿得到（專案頁的紀錄）。 */

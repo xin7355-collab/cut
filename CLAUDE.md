@@ -98,6 +98,8 @@
   - `apps/web/src/media/stage.ts`：畫一格（位置 → 濾鏡 → 轉場），輸出（`render.ts`＋`frames.ts`）和預覽（`previewStage.ts`）共用：新的畫面效果加在這裡，不要兩邊各寫一次。
     平常預覽走 `<video>`＋CSS，`needsStage()` 說需要時才用畫布。片段蓋不到的地方：手機上做的專案沒選過就是模糊的同一個畫面（`state/session.ts` 的 `withBackdrop()` 寫進專案），電腦存的檔案維持黑色。
     播放時同一格不重畫：新的效果如果影片停在同一格也會自己變（例如慢慢推近），要讓 `settledAt()` 回 false，不然照片上的效果一秒才動一下。
+  - 時間軸（0.22.0）：縮圖、波形 `media/filmstrip.ts`（哪一格畫第幾秒，Node 可測）＋`filmstripLoader.ts`（排隊、快取；播放頭一動就停手）＋`filmstripFrames.ts`＋`components/ClipStrip.tsx`；
+    拉頭尾 `media/clipDrag.ts`（像素換秒數，Node 可測）＋`components/ClipHandles.tsx`＋`state/useResize.ts`（拉的時候算草稿，放開才寫）＋`editor-core/src/resize.ts`（指令 `resize_clip`）。
   - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
   - 疊加（0.14.0）：字卡與貼圖是 `motionGraphics`，圖片與子母畫面在另一條影片軌。規則 `media/titleStyles.ts`（樣式、範本）、`titles.ts`（排版、動畫）、
     `overlayPlace.ts`（九宮格、拖動）、`addOverlay.ts`、`slowZoom.ts`、`autoColor.ts` 都 Node 可測；單元測試的假專案在 `media/testing.ts`。

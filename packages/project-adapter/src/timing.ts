@@ -199,6 +199,29 @@ export function sliceTiming(timing: ClipTiming | null, duration: number, from: n
   return { offset, timing: { ...timing, source: end - start, curve: timing.curve && sliceCurve(timing.curve, from / duration, to / duration) } };
 }
 
+/**
+ * sliceTiming 的反方向：片段往前多 before 秒、往後多 after 秒（拉長）。原本那一段的畫面完全不變，
+ * 多出來的照那一頭當時的速度接著走；速度曲線在兩頭補一段平的。
+ */
+export function extendTiming(timing: ClipTiming | null, duration: number, before: number, after: number): TimeSlice {
+  if (!timing) return { offset: -before, timing: null };
+  if (isFrozen(timing)) return { offset: 0, timing };
+  const head = before * speedAt(timing, duration, 0);
+  const tail = after * speedAt(timing, duration, duration);
+  return {
+    offset: timing.reverse ? -tail : -head,
+    timing: { ...timing, source: head + timing.source + tail, curve: timing.curve && extendCurve(timing.curve, duration, before, after) },
+  };
+}
+
+function extendCurve(curve: readonly SpeedPoint[], duration: number, before: number, after: number): SpeedPoint[] {
+  const total = before + duration + after;
+  const inside = curve.map(([position, speed]): SpeedPoint => [(before + position * duration) / total, speed]);
+  const points: SpeedPoint[] = [...(before > 0 ? [[0, curve[0]![1]] as const] : []), ...inside, ...(after > 0 ? [[1, curve.at(-1)![1]] as const] : [])];
+  // 一段平的中間不用留點：同一頭拉好幾次，點才不會越來越多（有上限）。
+  return points.filter(([, speed], index) => index === 0 || index === points.length - 1 || speed !== points[index - 1]![1] || speed !== points[index + 1]![1]);
+}
+
 function sliceCurve(curve: readonly SpeedPoint[], from: number, to: number): SpeedPoint[] {
   const span = to - from;
   const inside = curve.filter(([position]) => position > from + 1e-6 && position < to - 1e-6).map(([position, speed]): SpeedPoint => [(position - from) / span, speed]);

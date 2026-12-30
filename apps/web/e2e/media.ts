@@ -47,6 +47,12 @@ export function makeVideo(dir: string, name: string, spec: VideoSpec): string {
   return path;
 }
 
+/** 亮度 = 時間的影片：第 t 秒的灰階是 LEVEL_PER_SECOND×t（最長 4 秒）。看某個畫面多亮，就知道那裡放的是素材的第幾秒。 */
+export const LEVEL_PER_SECOND = (50 * 255) / 219;
+export function makeRamp(dir: string, name: string, seconds: number): string {
+  return makeVideo(dir, name, { color: "black", tone: 440, seconds, width: 320, height: 180, draw: "geq=lum='16+T*50':cb=128:cr=128" });
+}
+
 /**
  * 大一點的測試影片（測「存到一半被打斷」）：小影片後面接一個 MP4 的 free 區塊（讀影片的程式會略過）裝亂數。
  * 不用 ffmpeg 編出好幾 MB 的影片：慢，而且純色畫面壓縮後很小；亂數也讓「接錯位置、拼錯內容」比得出來。

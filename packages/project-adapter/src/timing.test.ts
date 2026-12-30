@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonObject } from "./json";
 import {
-  curveProblem, isFrozen, sliceTiming, sourceOffsetAt, speedAt, timedDuration, timelineOffsetAt, timingJson, timingOf, timingProblem,
+  curveProblem, extendTiming, isFrozen, sliceTiming, sourceOffsetAt, speedAt, timedDuration, timelineOffsetAt, timingJson, timingOf, timingProblem,
   type ClipTiming, type SpeedPoint,
 } from "./timing";
 
@@ -109,6 +109,48 @@ describe("切一段出來", () => {
   it("定格切開還是定格", () => {
     const value = timing({ source: 0 });
     expect(sliceTiming(value, 2, 0.5, 1)).toEqual({ offset: 0, timing: value });
+  });
+});
+
+describe("拉長", () => {
+  const frame = 1 / FPS;
+  /** 每一格顯示素材的第幾秒（從原本的起點算）。 */
+  const shown = (value: ClipTiming, duration: number, offset = 0) => Array.from({ length: Math.round(duration * FPS) }, (_, index) => offset + sourceOffsetAt(value, duration, index / FPS, frame));
+
+  it("原速：往前多用一點素材", () => {
+    expect(extendTiming(null, 5, 2, 1)).toEqual({ offset: -2, timing: null });
+  });
+
+  it("固定變速、曲線、倒轉：原本那一段每一格都不變，多出來的照那一頭的速度接著走", () => {
+    for (const value of [timing({ rate: 2 }), timing({ source: 9, curve: RAMP }), timing({ source: 3, rate: 0.5, reverse: true }), timing({ source: 9, curve: RAMP, reverse: true })]) {
+      const duration = timedDuration(value, FPS);
+      const whole = shown(value, duration);
+      const longer = extendTiming(value, duration, 1, 2);
+      const frames = shown(longer.timing!, duration + 3, longer.offset);
+      whole.forEach((time, index) => expect(frames[index + 30]).toBeCloseTo(time, 6));
+      // 頭尾多出來的每一格間隔都一樣：和原本第一格、最後一格的速度相同。
+      const step = whole[1]! - whole[0]!;
+      for (let index = 0; index < 30; index += 1) expect(frames[index + 1]! - frames[index]!).toBeCloseTo(step, 6);
+      const last = whole.at(-1)! - whole.at(-2)!;
+      for (let index = frames.length - 60; index < frames.length; index += 1) expect(frames[index]! - frames[index - 1]!).toBeCloseTo(last, 6);
+    }
+  });
+
+  it("拉長再縮回來就是原本那一段；同一頭拉很多次，曲線的點不會越來越多", () => {
+    const value = timing({ source: 9, curve: RAMP });
+    const longer = extendTiming(value, 8, 1, 2);
+    const back = sliceTiming(longer.timing, 11, 1, 9);
+    expect(longer.offset + back.offset).toBeCloseTo(0, 9);
+    expect(back.timing!.source).toBeCloseTo(9, 9);
+    let many = { timing: value as ClipTiming | null, duration: 8 };
+    for (let count = 0; count < 100; count += 1) many = { timing: extendTiming(many.timing, many.duration, 0.1, 0.1).timing, duration: many.duration + 0.2 };
+    expect(many.timing!.curve!.length).toBeLessThanOrEqual(RAMP.length + 2);
+    expect(curveProblem(many.timing!.curve)).toBeNull();
+  });
+
+  it("定格拉長還是停在同一格", () => {
+    const value = timing({ source: 0 });
+    expect(extendTiming(value, 2, 1, 1)).toEqual({ offset: 0, timing: value });
   });
 });
 

@@ -2,17 +2,10 @@ import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { clipButtons, expect, expectNoHorizontalOverflow, nav, openTool, seekSeconds, selectClip } from "./helpers";
-import { averageColor, downloadVideo, exportVideo, makePhoto, makeVideo, probe, test, tone } from "./media";
-
-/**
- * 亮度 = 時間的影片（第 t 秒的灰階約是 58×t）：看輸出的某一秒多亮，就知道那裡放的是素材的第幾秒，
- * 變速、倒轉、定格放對了沒有可以直接算出來。
- */
-const LEVEL_PER_SECOND = (50 * 255) / 219;
-const RAMP = "geq=lum='16+T*50':cb=128:cr=128";
+import { averageColor, downloadVideo, exportVideo, LEVEL_PER_SECOND, makePhoto, makeRamp, probe, test, tone } from "./media";
 
 function makeRamps(dir: string, count: number): string[] {
-  const first = makeVideo(dir, "ramp-1.mp4", { color: "black", tone: 440, seconds: 4, width: 320, height: 180, draw: RAMP });
+  const first = makeRamp(dir, "ramp-1.mp4", 4);
   return Array.from({ length: count }, (_, index) => {
     if (index === 0) return first;
     const path = join(dir, `ramp-${index + 1}.mp4`);

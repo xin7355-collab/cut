@@ -9,6 +9,7 @@ import {
 } from "./commands";
 import { editLoop, releaseLoop, settleLoops } from "./music";
 import { addMotionGraphic, addTrack, deleteMotionGraphic, releaseWhole, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
+import { resizeClip } from "./resize";
 import { freezeFrame, pieceFields, setClipSpeed, setStillDuration, sliceFields } from "./retime";
 import {
   clean, clipIdExists, endOf, EPSILON, fpsOf, hasUnknownTimedContainers, locate, MAIN_TRACK, mapIfChanged, num, replaceTrackClips, requireAllowed, requireTimeline,
@@ -113,6 +114,7 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   set_clip_speed: "full",
   freeze_frame: "full",
   set_still_duration: "full",
+  resize_clip: "full",
   reorder_clips: "full",
   insert_gap: "full",
   duplicate_clip: "full",
@@ -135,7 +137,7 @@ function batchSettleMode(commands: readonly EditCommand[]): SettleMode {
 }
 
 /** 直接改片段時間的動作：對「整支都顯示」的圖片做，就是不要它再跟著整支走了。 */
-const RETIMING: ReadonlySet<EditCommand["type"]> = new Set(["split_clip", "move_clip", "trim_clip_start", "trim_clip_end", "set_still_duration"]);
+const RETIMING: ReadonlySet<EditCommand["type"]> = new Set(["split_clip", "move_clip", "trim_clip_start", "trim_clip_end", "set_still_duration", "resize_clip"]);
 
 function applyRaw(before: JsonObject, command: Exclude<EditCommand, { type: "batch" }>, idFactory: IdFactory): ApplyResult {
   const doc = "clipId" in command && RETIMING.has(command.type) ? releaseWhole(before, command.clipId) : before;
@@ -191,6 +193,8 @@ function applyRaw(before: JsonObject, command: Exclude<EditCommand, { type: "bat
     }
     case "set_still_duration":
       return { doc: setStillDuration(doc, command.clipId, command.seconds), command };
+    case "resize_clip":
+      return { doc: resizeClip(doc, command.clipId, command.edge, command.seconds), command };
     case "reorder_clips":
       return { doc: reorderClips(doc, command.order), command };
     case "insert_gap":

@@ -139,6 +139,9 @@ export interface ClipSpeedInput {
   sound?: TimedSound;
 }
 
+/** 片段的頭或尾。 */
+export type ClipEdge = "start" | "end";
+
 /**
  * 指令名稱與參數刻意沿用 Editkin 0.15 的 EditorCommand（src/domain/commandTypes.ts），
  * 讓對照測試能把同一筆指令同時丟給 Editkin 與我們，逐欄比對結果。時間單位一律是秒（Editkin 的存法）。
@@ -172,6 +175,8 @@ export type EditCommand =
   | { type: "freeze_frame"; clipId: string; at: number; seconds: number; freezeId?: string; rightId?: string }
   /** 掌鏡自己的：照片、定格停留幾秒，後面跟著移。 */
   | { type: "set_still_duration"; clipId: string; seconds: number }
+  /** 掌鏡自己的：把片段的頭（或尾）拉到整段剩 seconds 秒，變短變長都行（範圍見 resizeRange）。主畫面軌後面的東西跟著移。 */
+  | { type: "resize_clip"; clipId: string; edge: ClipEdge; seconds: number }
   /** 掌鏡自己的：主畫面片段換順序（order 是全部片段的新順序）；字幕、音效跟著自己那一段走。 */
   | { type: "reorder_clips"; order: string[] }
   /** 掌鏡自己的：在主畫面的接縫空出幾秒，後面往後移（插入素材用）。 */
@@ -213,6 +218,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   set_clip_speed: "變速",
   freeze_frame: "定格",
   set_still_duration: "停留時間",
+  resize_clip: "調整長短",
   reorder_clips: "換順序",
   insert_gap: "空出位置",
   duplicate_clip: "複製片段",
@@ -229,7 +235,7 @@ const LABELS: Record<EditCommand["type"], string> = {
 
 /** Editkin 沒有的指令。 */
 export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set([
-  "set_clip_speed", "freeze_frame", "set_still_duration", "reorder_clips", "insert_gap", "duplicate_clip", "set_clip_own", "set_project_own", "set_caption_own",
+  "set_clip_speed", "freeze_frame", "set_still_duration", "resize_clip", "reorder_clips", "insert_gap", "duplicate_clip", "set_clip_own", "set_project_own", "set_caption_own",
 ]);
 
 export function commandLabel(command: EditCommand): string {

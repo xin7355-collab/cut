@@ -48,6 +48,18 @@ describe("網頁被關掉時在做什麼", () => {
     expect(storage.data.size).toBe(0);
   });
 
+  it("正在做哪幾種事：時間軸的縮圖靠它決定要不要讓路", () => {
+    const { tracker } = setup();
+    expect(tracker.kinds()).toEqual([]);
+    const preview = tracker.start("preview", GB, { idles: true });
+    const exporting = tracker.start("export", 0);
+    expect(tracker.kinds()).toEqual(["preview", "export"]);
+    exporting.end();
+    expect(tracker.kinds()).toEqual(["preview"]);
+    preview.end();
+    expect(tracker.kinds()).toEqual([]);
+  });
+
   it("切到背景、離開網頁時先拿掉，回到畫面再記回去（自己關 App、換新版、系統收掉背景網頁都不算跳掉）", () => {
     const { storage, tracker } = setup();
     tracker.start("export", 0);
@@ -185,6 +197,14 @@ describe("被關掉之後給使用者看的話", () => {
     expect(crashMessage([record({ kind: "silence", bytes: 0 })], NOTHING_KEPT)).toContain("上次分析聲音的時候");
     expect(crashMessage([record({ kind: "silence", bytes: 0 })], NOTHING_KEPT)).toContain("先關掉其他 App 再試一次。");
     expect(crashMessage([record({ kind: "preview" }), record({ kind: "vision", bytes: 0 })], NOTHING_KEPT)).toContain("看畫面找人");
+    const strip = crashMessage([record({ kind: "strip" })], NOTHING_KEPT);
+    expect(strip).toContain("上次畫時間軸的縮圖的時候");
+    expect(strip).toContain("這次時間軸先不畫縮圖");
+    expect(strip).toContain("再試一次");
+    // 大影片正在預覽，也可能是它：兩樣都先停，兩樣都要講。
+    const both = crashMessage([record({ kind: "strip" }), record()], HELD);
+    expect(both).toContain("這次先不預覽這麼大的影片");
+    expect(both).toContain("時間軸也先不畫縮圖");
   });
 
   it("診斷資訊有版本、瀏覽器、每一件的時間與細節，不含檔名", () => {

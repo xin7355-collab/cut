@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EditCommand } from "@cut/editor-core";
 import type { JsonObject } from "@cut/project-adapter";
 import type { Sighting } from "./follow";
-import { followCommands, nextPerson, worthFollowing } from "./followEdit";
+import { followCommands, followFallsShort, nextPerson, worthFollowing } from "./followEdit";
 import type { Detection } from "./people";
 import { edit, movie, viewOf } from "./testing";
 
@@ -37,6 +37,17 @@ describe("畫面跟著人：要存什麼", () => {
   it("比例和畫面一樣：沒有裁掉的部分，不用跟；自己放大過的就有", () => {
     const same = movie([4]);
     expect([worthFollowing(clipOf(project()), WIDE, TALL), worthFollowing(clipOf(same), TALL, TALL), worthFollowing(clipOf(edit(same, place(0, 0, 1.5))), TALL, TALL)]).toEqual([true, false, true]);
+  });
+
+  it("片段拉長超出看過的範圍：認得出來；人站著不動、差不到一秒的不算", () => {
+    // 第 0～3 秒看到人一路往右走，片段用到素材的第 0～4 秒。
+    const walking = [0, 1, 2, 3].map((time) => ({ time, found: [person(0.3 + time * 0.15)] }));
+    const clip = clipOf(follow(project(), walking));
+    const [first, last] = [clip.follow![0]![0], clip.follow!.at(-1)![0]];
+    const uses = (from: number, to: number) => followFallsShort({ follow: clip.follow, sourceStart: from, sourceDuration: to - from });
+    expect([uses(first, last), uses(first - 0.9, last + 0.9)]).toEqual([false, false]);
+    expect([uses(first - 1.1, last), uses(first, last + 1.1)]).toEqual([true, true]);
+    expect(followFallsShort({ follow: null, sourceStart: 0, sourceDuration: 60 })).toBe(false);
   });
 
   it("換一個人跟：輪流換，只有一個人就不能換", () => {

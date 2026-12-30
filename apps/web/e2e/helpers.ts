@@ -45,6 +45,20 @@ export async function selectClip(page: Page, index: number) {
   }).toPass({ timeout: 15_000 });
 }
 
+/** 用真的觸控事件從一個東西的中間往旁邊拖 dx 像素；回傳放開手指的函式（cancel：被系統打斷，不是自己放開）。 */
+export async function touchDrag(page: Page, target: Locator, dx: number, steps = 10): Promise<(cancel?: boolean) => Promise<void>> {
+  const box = (await target.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const client = await page.context().newCDPSession(page);
+  const send = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", at?: number) => client.send("Input.dispatchTouchEvent", { type, touchPoints: at === undefined ? [] : [{ x: at, y }] });
+  await send("touchStart", x);
+  for (let step = 1; step <= steps; step += 1) await send("touchMove", x + (dx * step) / steps);
+  return async (cancel = false) => {
+    await send(cancel ? "touchCancel" : "touchEnd");
+    await client.detach();
+  };
+}
+
 /** 片段面板一次只看一組工具：切到「轉場」「濾鏡」…（換選別的片段時會留在同一組）。 */
 export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" | "濾鏡" | "畫面" | "去背") {
   const tab = page.getByRole("tablist", { name: "片段工具" }).getByRole("tab", { name, exact: true });

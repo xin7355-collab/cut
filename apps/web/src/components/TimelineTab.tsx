@@ -10,8 +10,9 @@ import { loadShortPrefs, saveShortPrefs, type ShortPrefs } from "../media/shortP
 import type { TimeRange } from "../media/silence";
 import { moveTitlePatch, titleNoun } from "../media/titleStyles";
 import { measureText } from "../media/titles";
-import { revealBelow } from "../lib/scroll";
+import { revealBelow, uncover } from "../lib/scroll";
 import { playheadToShow, type Selection, type Span } from "../state/selection";
+import { useClipResize } from "../state/useResize";
 import { CopyProgress, MediaNotice } from "./media";
 import { AIDirector } from "./AIDirector";
 import { AutoShort } from "./AutoShort";
@@ -22,6 +23,7 @@ import { BadTakes } from "./BadTakes";
 import { BeatCut } from "./BeatCut";
 import { ClipOrder } from "./ClipOrder";
 import { ClipPanel, placeOfClip, type ClipTool } from "./ClipPanel";
+import { StripsHeld } from "./ClipStrip";
 import { CoverPhoto } from "./CoverPhoto";
 import { EditOrders } from "./EditOrders";
 import { FollowAll } from "./FollowPeople";
@@ -114,16 +116,23 @@ export function TimelineTab(props: TimelineProps) {
 
   const player = useRef<PreviewControls>(null);
   const narration = useNarration(controller, view, aligned, setPlayhead, player);
+  // 錄旁白時不能拉：時間軸的長度一變，正在錄的聲音就對不上了。
+  const { draft, resizing } = useClipResize({ controller, view, clip: narration.phase.kind === "idle" ? clip : undefined, setPlayhead, stop: () => player.current?.stop() });
+  /** 時間軸和預覽畫的：拉到一半時是「現在放開會變成的樣子」。 */
+  const shown = draft?.view ?? view;
+  const shownAt = draft?.time ?? aligned;
 
   /** 選了東西時停在畫面上方的預覽，和它下面的編輯面板。 */
   const preview = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
   const reveal = useRef(false);
   // 剛加上的東西：面板出現在原本那一排工具的位置，上半部會被停住的預覽擋到。捲一下讓整個面板露出來，才看得到可以改什麼。
+  // 點片段選起來的：預覽停到上方時可能剛好蓋住時間軸，剛點的片段不見了，也拉不到它的頭尾。
   useLayoutEffect(() => {
-    if (!reveal.current || !panel.current) return;
+    if (reveal.current && panel.current) revealBelow(panel.current, preview.current);
+    else if (selection && rows.current) uncover(rows.current, preview.current);
     reveal.current = false;
-    revealBelow(panel.current, preview.current);
   }, [selection]);
 
   /** 列出找到的東西時預覽停在上方：把清單捲到預覽下面，才不會被蓋住。 */
@@ -196,9 +205,9 @@ export function TimelineTab(props: TimelineProps) {
           <div ref={preview} className={selected || (reviewing && group === "auto") ? STICKY_PREVIEW : ""}>
             <PreviewPlayer
               sessionKey={session.key}
-              view={view}
-              doc={session.history.present}
-              playhead={playhead}
+              view={shown}
+              doc={draft?.doc ?? session.history.present}
+              playhead={draft?.time ?? playhead}
               setPlayhead={setPlayhead}
               selection={selection}
               onSelect={setSelection}
@@ -215,8 +224,8 @@ export function TimelineTab(props: TimelineProps) {
       ) : null}
       <div className="px-4">
         <div className="flex items-baseline justify-between">
-          <div className="font-mono text-3xl tabular-nums" data-testid="timecode">{formatTimecode(aligned, fps)}</div>
-          <div className="font-mono text-sm text-slate-400 tabular-nums">/ {formatTimecode(view.duration, fps)}</div>
+          <div className="font-mono text-3xl tabular-nums" data-testid="timecode">{formatTimecode(shownAt, fps)}</div>
+          <div className="font-mono text-sm text-slate-400 tabular-nums">/ {formatTimecode(shown.duration, fps)}</div>
         </div>
         {/* 窄螢幕（iPhone SE 320px）六顆按鈕也要排成一列：拿掉左右內距、不換行。 */}
         <div className="mt-2 grid grid-cols-6 gap-1 [&>button]:whitespace-nowrap [&>button]:px-0! [&>button]:text-sm!">
@@ -228,23 +237,28 @@ export function TimelineTab(props: TimelineProps) {
           <Button aria-label="下一個剪接點" onClick={() => jump(1)}>⇥</Button>
         </div>
       </div>
-      <Timeline
-        view={view}
-        pps={zoom}
-        playhead={playhead}
-        setPlayhead={setPlayhead}
-        selection={selection}
-        onSelectClip={toggleClip}
-        onSelectTitle={(picked) => (picked.id === title?.id ? setSelection(null) : show({ kind: "graphic", id: picked.id }, picked))}
-        openCaption={props.openCaption}
-        cutPreview={cutPreview}
-        beats={beats}
-      />
+      <div ref={rows}>
+        <Timeline
+          view={shown}
+          media={media}
+          pps={zoom}
+          playhead={playhead}
+          setPlayhead={setPlayhead}
+          selection={selection}
+          onSelectClip={toggleClip}
+          onSelectTitle={(picked) => (picked.id === title?.id ? setSelection(null) : show({ kind: "graphic", id: picked.id }, picked))}
+          openCaption={props.openCaption}
+          cutPreview={cutPreview}
+          beats={beats}
+          resizing={resizing}
+        />
+      </div>
       <div className="flex items-center justify-between gap-2 px-4">
         <Button tone="ghost" aria-label="縮小時間軸" disabled={zoomIndex <= 0} onClick={() => setZoom(ZOOM_LEVELS[zoomIndex - 1] ?? zoom)}>－</Button>
-        <span className="text-xs text-slate-400">左右滑動時間軸移動播放頭</span>
+        <span className="text-xs text-slate-400">{resizing ? "拉片段兩頭的白色把手，調整長短" : "左右滑動時間軸移動播放頭"}</span>
         <Button tone="ghost" aria-label="放大時間軸" disabled={zoomIndex >= ZOOM_LEVELS.length - 1} onClick={() => setZoom(ZOOM_LEVELS[zoomIndex + 1] ?? zoom)}>＋</Button>
       </div>
+      {linkedAny ? <StripsHeld /> : null}
       {selected ? (
         <div ref={panel} className="px-4">
           {clip ? (
