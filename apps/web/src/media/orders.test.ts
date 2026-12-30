@@ -204,6 +204,18 @@ describe("畫面和聲音", () => {
     expectOrders("鏡頭跟著我走", [{ do: "follow" }]);
   });
 
+  it("並排：整支的照片，或緊接著的兩段；做不到的說怎麼做", () => {
+    for (const text of ["直的照片兩兩並排", "照片兩張兩張並排", "把照片並排", "把直的照片拼在一起", "照片一張一張的好無聊，兩兩並排"]) expectOrders(text, [{ do: "side_by_side" }]);
+    for (const text of ["第二段和第三段並排", "把第 2、3 段並排", "第 2 段和後面那段並排"]) expectOrders(text, [{ do: "side_by_side", clip: 2 }]);
+    expectOrders("直的照片兩兩並排，字幕放大", [{ do: "side_by_side" }, { do: "caption_size", change: "bigger" }]);
+    const hint = (text: string, said: string) => expect(heard(text), text).toEqual({ orders: [], hints: [expect.stringContaining(said) as unknown], unknown: [] });
+    hint("第一段和第三段並排", "緊接著的兩段");
+    hint("幫我做前後對比", "標上文字");
+    hint("不要並排", "拆開");
+    // 說的是顏色的對比，不是兩個畫面對比。
+    expectOrders("對比強一點", [{ do: "filter", filter: "punchy" }]);
+  });
+
   it("音樂和原本的聲音分開；「太小聲」是要大聲一點", () => {
     expectOrders("音樂小聲一點", [{ do: "music", change: "softer" }]);
     expectOrders("音樂太大聲了", [{ do: "music", change: "softer" }]);

@@ -253,6 +253,24 @@ describe("照著說的做", () => {
     await refused(doc, { do: "sound", change: "mute", clip: 3 }, "照片沒有聲音");
   });
 
+  it("並排：連著的照片兩兩排好；說了哪兩段就排那兩段；沒有可以排的說清楚", async () => {
+    const doc = movie([4, -3, -3, 5], WIDE);
+    const media = new Map([["asset-2", { info: { width: 1080, height: 1920 } }], ["asset-3", { info: { width: 1080, height: 1920 } }]]) as unknown as OrderTools["media"];
+    const tools = { ...toolsFor(doc), media };
+    const pairs = (result: JsonObject) => mainOf(viewOf(result)).map(({ side }) => side?.others.length ?? 0);
+    const { doc: paired, done } = await run(doc, [{ do: "side_by_side" }], { tools });
+    expect([pairs(paired), done]).toEqual([[0, 1, 0], ["2 張照片並排成 1 組"]]);
+    // 換成直式之後，直的照片就不用並排了：先換比例，再看哪些要排。
+    const tall = await run(doc, [{ do: "side_by_side" }, { do: "format", format: "9:16" }], { tools });
+    expect(pairs(tall.doc)).toEqual([0, 0, 0, 0]);
+    expect(tall.notes).toContainEqual(expect.stringContaining("沒有連著放"));
+    // 前面剪掉之後，「第 3 段」還是使用者看到的第 3 段。
+    const third = await run(doc, [{ do: "side_by_side", clip: 3 }, { do: "delete_clip", clip: 1 }], { tools });
+    expect(mainOf(viewOf(third.doc)).map(({ id }) => id)).toEqual(["clip-2", "clip-4"]);
+    expect(pairs(third.doc)).toEqual([0, 1]);
+    await refused(doc, { do: "side_by_side", clip: 4 }, "後面沒有別的片段");
+  });
+
   it("轉場、鏡頭慢慢動、變速（倒轉的還是倒轉）", async () => {
     const doc = edit(movie([4, 6, -3]), { type: "set_clip_speed", clipId: "clip-2", speed: { rate: 1, reverse: true } });
     const { doc: result, notes } = await run(doc, [{ do: "transitions", transition: "cut.circle" }, { do: "slow_zoom", move: "in", photos: true }, { do: "speed", rate: 2 }]);
@@ -411,7 +429,7 @@ const EVERY: Readonly<Record<Order["do"], Order>> = {
   filter: { do: "filter", filter: "mono" }, transitions: { do: "transitions", transition: "cut.blur" }, speed: { do: "speed", rate: 2 }, slow_zoom: { do: "slow_zoom", move: "in" },
   title: { do: "title", text: "標題" }, ending: { do: "ending", text: "再見" }, caption_size: { do: "caption_size", change: "smaller" }, caption_place: { do: "caption_place", place: "middle" },
   caption_color: { do: "caption_color", color: "red" }, word_by_word: { do: "word_by_word", on: true }, music: { do: "music", change: "softer" }, sound: { do: "sound", change: "mute" },
-  song: { do: "song", mood: "happy" },
+  song: { do: "song", mood: "happy" }, side_by_side: { do: "side_by_side", clip: 1 },
 };
 
 describe("清單上的每一種動作都真的有做", () => {

@@ -6,7 +6,7 @@ import { Draft } from "./draft";
 import type { Sighting } from "./follow";
 import { followCommands, worthFollowing } from "./followEdit";
 import type { LinkedMedia } from "./library";
-import { buildRenderPlan, framable, mainVideoTrack, overlayTracks, sourceSizeOf, type RenderPlan } from "./plan";
+import { buildRenderPlan, clipSizeOf, framable, mainVideoTrack, overlayTracks, sourceSizeOf, type RenderPlan } from "./plan";
 import { reframe, type CANVAS_FORMATS, type FramedClip, type Size } from "./placement";
 import { reframeTitles } from "./titleStyles";
 
@@ -20,16 +20,20 @@ type Media = ReadonlyMap<string, LinkedMedia>;
 export const formatName = ({ label }: CanvasFormat) => label.replace(/（.*）/, "");
 
 export function framedClip(view: ProjectView, media: Media, clip: ClipView): FramedClip {
-  return { id: clip.id, transform: clip.transform, source: sourceSizeOf(view, media, clip.assetId), editable: framable(clip) };
+  return { id: clip.id, transform: clip.transform, source: clipSizeOf(view, media, clip), editable: framable(clip) };
 }
 
 /** 換成 next 這種畫面大小的全部修改：主畫面每一段、疊加的畫面、字卡。wanted：主畫面全部改成這種擺法；不給就各自維持原本的。 */
 export function formatCommands(view: ProjectView, media: Media, next: Size, measure: Measure, wanted?: "fit" | "fill"): EditCommand[] {
-  const clips = (mainVideoTrack(view)?.clips ?? []).map((clip) => framedClip(view, media, clip));
+  const main = mainVideoTrack(view)?.clips ?? [];
+  const clips = main.filter(({ side }) => !side).map((clip) => framedClip(view, media, clip));
+  // 並排的那幾段會照新的比例重新排，一樣剛好蓋滿：只有自己移過的位置要換算。
+  const moved = main.filter((clip) => clip.side && framable(clip) && (clip.transform.x !== 0 || clip.transform.y !== 0));
   const overlays = overlayTracks(view).flatMap((track) => track.clips).map((clip): OverlayClip => ({ ...framedClip(view, media, clip), shape: clip.shape }));
   return [
     { type: "set_project_resolution", width: next.width, height: next.height },
     ...reframe(clips, view, next, wanted).map(([clipId, patch]): EditCommand => ({ type: "update_clip_transform", clipId, patch })),
+    ...moved.map(({ id, transform: { x, y } }): EditCommand => ({ type: "update_clip_transform", clipId: id, patch: { x: (x * next.width) / view.width, y: (y * next.height) / view.height } })),
     ...reframeOverlays(overlays, view, next),
     ...reframeTitles(view, next, measure),
   ];
@@ -48,7 +52,7 @@ export const PLACINGS: readonly { value: Placing; label: string }[] = [
 export function clipsToFollow(view: ProjectView, media: Media, formats: readonly Size[]): ClipView[] {
   return (mainVideoTrack(view)?.clips ?? []).filter((clip) => {
     const source = sourceSizeOf(view, media, clip.assetId);
-    return framable(clip) && !clip.follow && !clip.hidden && source !== null && formats.some((format) => worthFollowing(clip, source, format));
+    return framable(clip) && !clip.side && !clip.follow && !clip.hidden && source !== null && formats.some((format) => worthFollowing(clip, source, format));
   });
 }
 

@@ -26,7 +26,7 @@ export interface Heard {
 /** 給使用者照抄、再改成自己要的：每一種能做的事都有一句。 */
 export const ORDER_EXAMPLES = [
   "幫我剪成 60 秒", "把不好看的畫面刪掉", "把沒講話的空白剪掉", "幫我做成電影風格", "做成直式，把小朋友放在畫面中間", "前面加上標題「澎湖三天兩夜」", "最後加上「謝謝觀看」",
-  "字幕放大一點，往上移", "音樂換成輕快的", "音樂小聲一點", "換畫面的地方加溶解轉場", "前面 5 秒剪掉", "第 3 段刪掉", "第 2 段快一點", "畫面不要那麼晃", "太暗了，調亮一點", "照拍攝時間排", "不滿意，換一版",
+  "字幕放大一點，往上移", "音樂換成輕快的", "音樂小聲一點", "換畫面的地方加溶解轉場", "前面 5 秒剪掉", "第 3 段刪掉", "第 2 段快一點", "畫面不要那麼晃", "太暗了，調亮一點", "照拍攝時間排", "直的照片兩兩並排", "不滿意，換一版",
 ] as const;
 
 /** 改的是哪個東西；一樣的話後面說的算數。比哪一種切法好時會一直問，記下來才不會每次重算。 */
@@ -437,6 +437,7 @@ export function orderText(order: Order): string {
     case "steady": return "防手震";
     case "brighten": return "自動調亮度、顏色";
     case "slow_zoom": return order.move === "none" ? "鏡頭不要慢慢動" : `${order.photos ? "每張照片" : "每一段鏡頭"}${nameOf(ZOOM_MOVES, order.move)}`;
+    case "side_by_side": return order.clip ? `第 ${order.clip} 段和後面那段並排` : "連著的照片兩兩並排";
     case "title": return `開頭加標題「${order.text}」`;
     case "ending": return `最後加上「${order.text}」`;
     case "caption_size": return `字幕${nameOf(CAPTION_SIZES, order.change)}`;

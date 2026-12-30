@@ -18,6 +18,7 @@ import { orderText } from "./orders";
 import { CANVAS_FORMATS } from "./placement";
 import { framable, isAnimated, mainEnd, mainVideoTrack, sourceSizeOf } from "./plan";
 import { lostCommands, removeParts, type ClipPart } from "./removeParts";
+import { mergeClips, pairPhotos } from "./sideEdit";
 import { NO_STYLE, SHORT_LENGTHS, type ShortPrefs } from "./shortPrefs";
 import { cutTargets, loadSilenceSettings, planSilenceCuts, silenceTargets, SKIP_TEXT } from "./silence";
 import { DEFAULT_ZOOM, planSlowZoom } from "./slowZoom";
@@ -115,6 +116,8 @@ export function orderProblem(order: Order, orders: readonly Order[], scene: Orde
       return order.from >= mainEnd(view) ? `影片只到 ${formatClock(mainEnd(view))}。` : null;
     case "move_clip":
       return order.to > count ? `現在只有 ${count} 段。` : null;
+    case "side_by_side":
+      return order.clip === count ? `第 ${count} 段後面沒有別的片段了。` : null;
     case "sort_by_time":
       return count < 2 ? "只有一段，不用排。" : null;
     case "transitions":
@@ -387,9 +390,25 @@ export async function runOrders(doc: JsonObject, orders: readonly Order[], { his
     if (cropped) notes.push("畫面放不下的地方裁掉了，留中間。要對著人，就說「畫面對著人」。");
     follow.forEach((order) => settled.add(order));
   });
+  // 換好比例才知道哪些照片放進來兩邊會空著。
+  for (const order of of("side_by_side")) {
+    await attempt([order], () => {
+      if (order.clip === undefined) {
+        const { photos, groups, notes: told } = pairPhotos(draft, media);
+        if (!groups) throw new Error("沒有連著放、方向和影片相反的照片（例如直的照片放進橫的影片）。別的要並排，點那一段，到「並排」選。");
+        notes.push(...told);
+        return `${photos} 張照片並排成 ${groups} 組`;
+      }
+      const last = clipsFor(order).at(-1)!;
+      const all = clipsOf(draft.view);
+      const next = all[all.findIndex(({ id }) => id === last.id) + 1];
+      if (!next) throw new Error("後面沒有別的片段了。");
+      notes.push(...mergeClips(draft, [last.id, next.id]).notes);
+    });
+  }
   await attempt(of("follow"), async () => {
     const { view } = draft;
-    const sized = clipsOf(view).filter(framable).flatMap((clip) => {
+    const sized = clipsOf(view).filter((clip) => framable(clip) && !clip.side).flatMap((clip) => {
       const source = sourceSizeOf(view, media, clip.assetId);
       return source && media.has(clip.assetId) ? [{ clip, source }] : [];
     });

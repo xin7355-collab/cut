@@ -59,6 +59,13 @@ describe("剪開的地方一大一小", () => {
     expect(punchCommands(buildView(framed), new Set([ids[4]!]))).toEqual([]);
   });
 
+  it("並排的不放大：旁邊那個畫面、中間的線會被推出去", () => {
+    const doc = phone();
+    const [talk, view] = main(doc);
+    const beside = applyEdit(doc, { type: "set_clip_own", clipId: talk!.id, patch: { side: { at: 0, others: [{ asset: view!.assetId, shift: 0 }] } } }).doc;
+    expect(scales(applyEdit(beside, withPunchIn(beside, buildView(beside), cutTalk(beside))).doc)).toEqual([1, 1, 1, 1, 1]);
+  });
+
   it("剪不了的批次原樣交回，由真正執行的地方說明原因", () => {
     const doc = phone();
     const broken: EditCommand = { type: "batch", label: "剪", commands: [{ type: "smart_cut_clip", clipId: "沒有這段", keepRanges: [{ start: 0, end: 1 }] }] };

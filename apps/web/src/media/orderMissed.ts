@@ -24,10 +24,11 @@ const MENTIONS: ReadonlyArray<readonly [RegExp, (order: Order) => boolean]> = [
   [/[快慢]一?點|加速|放慢|快轉|慢動作/, does("speed", "style", "shorten", "slow_zoom", "song")],
   [/亮一?點|調亮|太暗/, does("brighten", "filter", "remove_bad")],
   [/手震|防抖|[太很好]晃|穩/, does("steady", "remove_bad")],
-  [/直式|橫式|[直橫]的|比例|正方形/, does("format")],
+  [/直式|橫式|[直橫]的(?!照片|相片)|比例|正方形/, does("format")],
   [/風格/, does("style")],
-  [/(?:拍攝|先後|日期).{0,3}(?:順序|排)|排(?:一下|順序|好)|照順序/, does("sort_by_time", "move_clip")],
+  [/(?:拍攝|先後|日期).{0,3}(?:順序|排)|排(?:一下|順序|好)|照順序/, does("sort_by_time", "move_clip", "side_by_side")],
   [/推近|拉遠|推進/, does("slow_zoom", "transitions")],
+  [/並排|兩兩/, does("side_by_side")],
   // 「不要讓人切掉」說的是畫面有沒有裁到人。
   [/刪|[剪拿去丟砍切]掉/, (order) => removes(order) || order.do === "follow"],
 ];

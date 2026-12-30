@@ -339,7 +339,7 @@ const ClipBlock = memo(function ClipBlock({ clip, track, pps, fps, photo, name, 
       {width > 30 ? <span className={`relative block truncate pt-0.5 ${kind === "audio" ? "[text-shadow:0_0_3px_#022c22,0_0_3px_#022c22]" : "peer-data-drawn:hidden"}`}>{photo ? "🖼 " : ""}{name}</span> : null}
       {width > 60 && kind !== "audio" ? (
         <span className="block w-fit max-w-full truncate opacity-80 peer-data-drawn:absolute peer-data-drawn:bottom-0.5 peer-data-drawn:left-0.5 peer-data-drawn:rounded peer-data-drawn:bg-black/60 peer-data-drawn:px-1 peer-data-drawn:text-[10px] peer-data-drawn:opacity-100">
-          {formatClock(clip.duration)}{speed ? `・${speed}` : ""}
+          {formatClock(clip.duration)}{clip.side ? `・並排 ${clip.side.others.length + 1}` : ""}{speed ? `・${speed}` : ""}
         </span>
       ) : null}
     </button>

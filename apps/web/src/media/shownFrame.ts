@@ -1,3 +1,5 @@
+import type { FrameSource } from "./stage";
+
 /** 播放時，畫面上的這一格和 currentTime 最多差這麼多（秒）；差更多就是舊的（剛換影片、剛跳到別的地方）。 */
 const STALE_SECONDS = 0.25;
 
@@ -22,4 +24,18 @@ export function shownMoment(video: HTMLVideoElement): number {
   watch(video);
   const moment = shown.get(video) ?? NaN;
   return !video.paused && Math.abs(moment - video.currentTime) < STALE_SECONDS ? moment : video.currentTime;
+}
+
+export type PictureElement = HTMLVideoElement | HTMLImageElement;
+
+/** <video>、<img> 目前的畫面；還沒讀好、正在跳轉時是 null。 */
+export function elementSource(element: PictureElement | null): FrameSource | null {
+  if (!element) return null;
+  const video = element instanceof HTMLVideoElement;
+  const width = video ? element.videoWidth : element.naturalWidth;
+  const height = video ? element.videoHeight : element.naturalHeight;
+  const ready = video ? element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !element.seeking : element.complete;
+  if (!ready || !width || !height) return null;
+  // 同一個 <img> 會換著顯示不同的照片：用現在真的顯示的那個網址分辨是哪一張。
+  return { width, height, ...(video ? { moment: shownMoment(element) } : { still: element.currentSrc }), draw: (ctx, rect) => ctx.drawImage(element, rect.x, rect.y, rect.width, rect.height) };
 }

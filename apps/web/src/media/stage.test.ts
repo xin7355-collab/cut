@@ -12,6 +12,11 @@ const segment = (into: TransitionKind | null, out: TransitionKind | null = null)
 });
 
 const CANVAS = { width: 1920, height: 1080 };
+/** 兩格的並排；motion 是每一格自己慢慢推近。 */
+const beside = (more: Partial<VisualSegment> = {}): VisualSegment => ({
+  ...segment(null),
+  side: { layout: null, own: 0, line: null, labels: null, cells: [0, 1].map(() => ({ segment: { ...segment(null), ...more }, crop: { x: 0.5, y: 0.5, zoom: 1 }, recorded: null })) },
+});
 /** 畫面放在 1920×1080 裡；影片本身多大不說的話就是一樣大（剛好蓋滿）。 */
 const staged = (segments: VisualSegment[], backdrop: Backdrop | null = null, size: Size | null = CANVAS) => needsStage(segments, { ...CANVAS, backdrop }, () => size);
 
@@ -23,6 +28,10 @@ describe("needsStage：什麼時候預覽要整個用畫布畫", () => {
     expect(staged([segment("glitch")])).toBe(true);
     // 前後同時出現的轉場只看入場那一邊：離場那邊自己什麼都不用變。
     expect(staged([segment(null, "push-left")])).toBe(false);
+  });
+
+  it("並排的一個 <video> 放不下", () => {
+    expect(staged([segment(null), beside()])).toBe(true);
   });
 });
 
@@ -39,6 +48,11 @@ describe("settledAt：影片停在同一格時，畫出來的會不會變（不�
     const always: Partial<VisualSegment>[] = [{ motion: { from: 1, to: 1.3 } }, { follow: [[0, 0.3, 0.5]] }, { person: true }, { chroma: DEFAULT_KEYS.green }];
     for (const more of always) expect(at({ ...segment(null), ...more }, 1), JSON.stringify(more)).toEqual([false]);
     expect(at({ ...segment(null), transform: { x: 9, y: 0, scale: 2, rotation: 5, opacity: 0.5 } }, 1)).toEqual([true]);
+  });
+
+  it("並排的：每一格都停住就停住，有一格在慢慢推近就要一直畫", () => {
+    expect(at(beside(), 1)).toEqual([true]);
+    expect(at(beside({ motion: { from: 1, to: 1.3 } }), 1)).toEqual([false]);
   });
 });
 

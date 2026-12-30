@@ -8,7 +8,8 @@ import type { LinkedMedia } from "./library";
 import { isCutOut, outputSize, segmentIndexAt, type RenderPlan, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { grabStill } from "./previewStage";
-import { Stage, steadied } from "./stage";
+import { labelFonts, sideStill } from "./sidePicture";
+import { Stage, steadied, type FrameSource } from "./stage";
 import { TitlePainter } from "./titles";
 import { heldTransitionAt } from "./transitions";
 import { voiceOf } from "./voiceMeter";
@@ -40,7 +41,8 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
   const { canvas, ctx } = canvasOf(size);
   const rasters: Array<Raster | null> = [];
   const cutouts: CutoutSupply[] = [];
-  const still = async (segment: VisualSegment, at: number, use: GradeUse) => {
+  const still = async (segment: VisualSegment, at: number, use: GradeUse): Promise<FrameSource | null> => {
+    if (segment.side) return sideStill(segment, segment.side, media, plan, at, (cell) => still(cell, at, use));
     const linked = media.get(segment.assetId);
     const raster = linked ? await grabStill(linked, segment, at, step, size) : null;
     rasters.push(raster);
@@ -56,6 +58,16 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
     const index = segmentIndexAt(plan.video, time);
     const segment = plan.video[index] ?? null;
     const previous = index > 0 ? plan.video[index - 1]! : null;
+    // 畫布不會等字型：字幕、字卡、並排標的字，都要先下載好才開始畫。
+    const now = {
+      captionStyle: captions ? plan.captionStyle : null,
+      captions: captions ? plan.captions.filter((caption) => time >= caption.start && time < caption.end) : [],
+      graphics: plan.graphics.filter((graphic) => time >= graphic.start && time < graphic.end),
+    };
+    const labels = labelFonts([segment, previous].filter((item) => item !== null));
+    const report = await loadFonts(fontRequests(now.captionStyle, now.captions, [...now.graphics, ...labels]), { timeoutMs: FONT_TIMEOUT_MS, retryFailed: true });
+    notes.push(...fontNotes(report));
+    const drawn = withoutFamilies(now, report.failed);
     // 停在「前後兩段合在一起」的轉場裡：先畫好前一段的最後一格。
     if (segment && previous && Math.abs(previous.end - segment.start) < step / 2 && heldTransitionAt(segment.transitions, time - segment.start, step)) {
       stage.holdFrame(previous, await still(previous, previous.end - step, "main"), previous.end - step);
@@ -66,15 +78,6 @@ export async function renderFrame({ plan, media, time, size, captions }: FrameOp
       const source = layer && (await still(layer, time, `overlay-${level}`));
       if (source) stage.overlay(ctx, layer, source, time, level);
     }
-    const now = {
-      captionStyle: captions ? plan.captionStyle : null,
-      captions: captions ? plan.captions.filter((caption) => time >= caption.start && time < caption.end) : [],
-      graphics: plan.graphics.filter((graphic) => time >= graphic.start && time < graphic.end),
-    };
-    const fonts = fontRequests(now.captionStyle, now.captions, now.graphics);
-    const report = await loadFonts(fonts, { timeoutMs: FONT_TIMEOUT_MS, retryFailed: true });
-    notes.push(...fontNotes(report));
-    const drawn = withoutFamilies(now, report.failed);
     new CaptionPainter(size, plan, { style: drawn.captionStyle, karaoke: plan.karaoke, voice: voiceOf(plan.audio, media) }).draw(ctx, drawn.captions, time, true);
     titles.draw(ctx, drawn.graphics, time);
     return { canvas, notes };

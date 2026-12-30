@@ -79,6 +79,8 @@ export function CutoutPicker({ controller, view, clip, place, playhead }: { cont
     }
   };
 
+  if (clip.side) return <p className="rounded-xl bg-slate-800/50 p-3 text-sm text-slate-300">並排的片段不能去背：先到「並排」拆開，去背之後的人才有地方放。</p>;
+
   return (
     <div className="space-y-3" data-testid="cutout-picker">
       <Choice panel label="去背" value={method} disabled={disabled} options={CUT_METHODS} onChange={choose} />

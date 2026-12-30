@@ -56,12 +56,13 @@ export function FollowAll({ controller, view }: { controller: SessionController;
   const disabled = !view.editable.timeline;
 
   const start = () => {
-    const open = clips.filter(framable);
+    // 並排的不跟：每一格要露出哪裡，在「並排」自己調。
+    const open = clips.filter((clip) => framable(clip) && !clip.side);
     const sized = open.flatMap((clip) => sizedClip(view, media, clip) ?? []);
     const targets = sized.filter(({ clip, worth }) => worth && media.has(clip.assetId)).map(({ clip }) => clip);
     const unlinked = open.filter((clip) => !media.has(clip.assetId)).length;
     if (!targets.length) {
-      toast(unlinked ? `${unlinked} 段還沒連結影片：先在「專案」頁選手機裡的影片。` : sized.length ? "影片和畫面的比例一樣，沒有被裁掉的地方，不用跟。要做直式影片的話，先在上面把「畫面比例」改成直式。" : "沒有可以跟的片段：每一段都鎖住了或有動畫。", "info");
+      toast(unlinked ? `${unlinked} 段還沒連結影片：先在「專案」頁選手機裡的影片。` : sized.length ? "影片和畫面的比例一樣，沒有被裁掉的地方，不用跟。要做直式影片的話，先在上面把「畫面比例」改成直式。" : "沒有可以跟的片段：每一段都是並排的、鎖住了，或有動畫。", "info");
       return;
     }
     void scan(targets, (seen) => {
@@ -69,7 +70,7 @@ export function FollowAll({ controller, view }: { controller: SessionController;
       const commands: EditCommand[] = [];
       let nobody = 0;
       let done = 0;
-      for (const clip of (mainVideoTrack(now.view)?.clips ?? []).filter(framable)) {
+      for (const clip of (mainVideoTrack(now.view)?.clips ?? []).filter((item) => framable(item) && !item.side)) {
         const sightings = seen.get(clip.id);
         const source = sourceSizeOf(now.view, now.media, clip.assetId);
         if (!sightings || !source) continue;
@@ -84,7 +85,8 @@ export function FollowAll({ controller, view }: { controller: SessionController;
         nobody ? `${nobody} 段沒看到人，沒有改` : "",
         targets.length > seen.size ? `${targets.length - seen.size} 段的影片這支手機解不開` : "",
         unlinked ? `${unlinked} 段還沒連結影片` : "",
-        clips.length > open.length ? `${clips.length - open.length} 段鎖住了或有動畫` : "",
+        clips.some((clip) => clip.side) ? `${clips.filter((clip) => clip.side).length} 段是並排的` : "",
+        clips.some((clip) => !framable(clip)) ? `${clips.filter((clip) => !framable(clip)).length} 段鎖住了或有動畫` : "",
       ].filter(Boolean).join("；");
       if (!done) toast(`${left || "沒有看到人"}。`, "info");
       else if (!commands.length) toast(`${done} 段都已經跟著人了。${left ? `${left}。` : ""}`, "info");

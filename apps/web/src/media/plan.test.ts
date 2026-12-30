@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyEdit, NEUTRAL_COLOR, type ClipOwnPatch, type EditCommand } from "@cut/editor-core";
-import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, NARRATION_ROLE, newTimelineClip, parseEditkinText, SOUND_EFFECT_ROLE, type JsonObject } from "@cut/project-adapter";
+import { asObjects, BACKGROUND_MUSIC_ROLE, buildView, chromaKeyJson, createPhoneProject, DEFAULT_KEYS, NARRATION_ROLE, newTimelineClip, parseEditkinText, SOUND_EFFECT_ROLE, steadyJson, type JsonObject } from "@cut/project-adapter";
 import { fixtureText } from "@cut/project-adapter/testing";
-import { behindPhotoOf, buildRenderPlan, estimateBytes, isCutOut, mainVideoTrack, outputSize, overlaySegments, segmentIndexAt, sourceTimeAt, speechOf, trackSounds, videoBitrate, visualSegments, type Segment } from "./plan";
+import { behindPhotoOf, besideOf, buildRenderPlan, clipSizeOf, companionsOf, estimateBytes, isCutOut, mainVideoTrack, outputSize, overlaySegments, segmentIndexAt, sourceTimeAt, speechOf, trackSounds, videoBitrate, visualSegments, type Segment } from "./plan";
 import { edit, movie, soundCommands } from "./testing";
 
 function fixture(name: string): JsonObject {
@@ -236,6 +236,72 @@ describe("buildRenderPlan", () => {
     const doc = phoneDoc();
     const tracks = (doc.tracks as JsonObject[]).map((track) => (track.id === "video-main" ? { ...track, muted: true } : track));
     expect(buildRenderPlan({ ...doc, tracks }, buildView({ ...doc, tracks }), new Set()).audio).toEqual([]);
+  });
+});
+
+describe("並排", () => {
+  const crop = { x: 0.2, y: 0.3, zoom: 1.5 };
+  /** 第 1 段（影片，4 秒，從素材第 1 秒開始）和第 2、3 個素材並排。 */
+  const beside = (patch: ClipOwnPatch = {}) => edit(
+    movie([6, -3, 8]),
+    { type: "ripple_delete_clip", clipId: "clip-3" },
+    { type: "ripple_delete_clip", clipId: "clip-2" },
+    { type: "trim_clip_start", clipId: "clip-1", seconds: 1 },
+    { type: "set_clip_own", clipId: "clip-1", patch: { side: { at: 1, others: [{ asset: "asset-2", shift: 0 }, { asset: "asset-3", shift: -2.5, crop }], line: "#FFFFFF", labels: ["之前", "", "之後"] }, ...patch } },
+  );
+  const segments = (doc: JsonObject) => visualSegments(buildView(doc));
+
+  it("每一格是時間一樣、素材不同的一段：自己那格照順序插進去，別的影片差幾秒算進起點", () => {
+    const [segment] = segments(beside());
+    const { side } = segment!;
+    expect(side).toMatchObject({ layout: null, own: 1, line: "#FFFFFF", labels: ["之前", "", "之後"] });
+    expect(side!.cells.map((cell) => [cell.segment.assetId, cell.segment.kind, cell.segment.start, cell.segment.end, cell.segment.sourceStart])).toEqual([
+      ["asset-2", "image", 0, 5, 1], ["asset-1", "video", 0, 5, 1], ["asset-3", "video", 0, 5, -1.5],
+    ]);
+    // 沒調過露出哪裡的用預設（中間偏上），調過的照調的。
+    expect(side!.cells.map((cell) => cell.crop)).toEqual([{ x: 0.5, y: 0.4, zoom: 1 }, { x: 0.5, y: 0.4, zoom: 1 }, crop]);
+    // 還沒開始的那支影片停在第一格，不會去要「負的第幾秒」。
+    const late = side!.cells[2]!.segment;
+    expect([0, 1.5, 2.5].map((time) => sourceTimeAt(late, time))).toEqual([0, 0, 1]);
+  });
+
+  it("慢慢推近是每一格自己推，防手震只動自己那一格；位置、濾鏡、轉場是整張的", () => {
+    const steady = steadyJson({ zoom: 1.1, times: Float64Array.of(0, 1), x: Float32Array.of(0, 0.01), y: new Float32Array(2), angle: new Float32Array(2) });
+    const [segment] = segments(edit(beside({ motion: { from: 1, to: 1.3 }, steady }), { type: "set_clip_color", clipId: "clip-1", patch: { ...NEUTRAL_COLOR, saturation: 0 } }));
+    expect(segment!.motion).toBeUndefined();
+    expect(segment!.steady).toBeUndefined();
+    expect(segment!.grade).toBeDefined();
+    expect(segment!.side!.cells.map((cell) => cell.segment.motion)).toEqual([{ from: 1, to: 1.3 }, { from: 1, to: 1.3 }, { from: 1, to: 1.3 }]);
+    expect(segment!.side!.cells.map((cell) => cell.segment.steady !== undefined)).toEqual([false, true, false]);
+    expect(segment!.side!.cells.every((cell) => cell.segment.grade === undefined)).toBe(true);
+  });
+
+  it("要用到的素材包含其他格的：少了哪一個輸出前就擋；大小是整個畫面", () => {
+    const doc = beside();
+    const view = buildView(doc);
+    const [segment] = segments(doc);
+    expect(besideOf(segment!).map(({ assetId }) => assetId)).toEqual(["asset-2", "asset-3"]);
+    expect(companionsOf(segment!)).toEqual(["asset-2", "asset-3"]);
+    expect(buildRenderPlan(doc, view, new Set(["asset-1", "asset-3"])).missingVideo.map(({ id }) => id)).toEqual(["asset-2"]);
+    expect(buildRenderPlan(doc, view, new Set(["asset-1", "asset-2", "asset-3"])).missingVideo).toEqual([]);
+    const clip = mainVideoTrack(view)!.clips[0]!;
+    expect(clipSizeOf(view, new Map(), clip)).toEqual({ width: 1080, height: 1920 });
+    expect(clipSizeOf(view, new Map([["asset-1", { info: { width: 400, height: 300 } } as never]]), { ...clip, side: null })).toEqual({ width: 400, height: 300 });
+  });
+
+  it("只有主畫面會並排：疊在上面的片段寫了也照一般的畫", () => {
+    const doc = beside();
+    const [main, ...rest] = asObjects(doc.tracks);
+    const [[segment] = []] = overlaySegments(buildView({ ...doc, tracks: [{ ...main, clips: [] }, { ...main, id: "video-over" }, ...rest] }));
+    expect(segment).toMatchObject({ assetId: "asset-1" });
+    expect(segment!.side).toBeUndefined();
+  });
+
+  it("素材不見了就照一般的片段畫，不要整段變黑", () => {
+    const doc = beside();
+    const assets = asObjects(doc.assets).filter((asset) => asset.id !== "asset-3");
+    expect(segments({ ...doc, assets })[0]).toMatchObject({ assetId: "asset-1", kind: "video" });
+    expect(segments({ ...doc, assets })[0]!.side).toBeUndefined();
   });
 });
 

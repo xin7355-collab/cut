@@ -31,6 +31,8 @@ export interface FrameSource {
   behind?: FrameSource;
   /** 把整張畫面畫進目前座標系的這個範圍。 */
   draw(ctx: CanvasRenderingContext2D, rect: Rect): void;
+  /** 濾鏡套好之後才蓋上去的東西（並排中間的線、標的字）：不跟著變色。 */
+  over?(ctx: CanvasRenderingContext2D, rect: Rect): void;
 }
 
 /** 最糊的時候模糊多大（標準差佔畫面高度的比例）。 */
@@ -61,7 +63,7 @@ export function needsStage(segments: readonly VisualSegment[], project: Size & P
     return source !== null && covers(source, segment.transform, project, project);
   };
   return (backdrop === "blur" ? !segments.every(covered) : backdrop !== null)
-    || segments.some((segment) => isCutOut(segment) || segment.steady !== undefined || needsPrevious(segment.transitions)
+    || segments.some((segment) => segment.side !== undefined || isCutOut(segment) || segment.steady !== undefined || needsPrevious(segment.transitions)
       || [segment.transitions?.in, segment.transitions?.out].some((item) => item?.kind === "blur" || item?.kind === "glitch"));
 }
 
@@ -84,9 +86,9 @@ export function segmentEffectAt(segment: VisualSegment, time: number): FrameEffe
   return segment.motion ? { ...effect, scale: effect.scale * zoomAt(segment.motion, (time - segment.start) / length) } : effect;
 }
 
-/** 這一刻畫出來的樣子只看影片放到哪一格：沒有正在轉場、慢慢推近、跟著人走，也不用等去背算好。step 是一格多長。 */
+/** 這一刻畫出來的樣子只看影片放到哪一格：沒有正在轉場、慢慢推近（並排的是每一格自己推近）、跟著人走，也不用等去背算好。step 是一格多長。 */
 export function settledAt(segment: VisualSegment, time: number, step: number): boolean {
-  return segmentEffectAt(segment, time) === NO_EFFECT && !segment.follow && !isCutOut(segment)
+  return segmentEffectAt(segment, time) === NO_EFFECT && !segment.follow && !isCutOut(segment) && !segment.side?.cells.some((cell) => cell.segment.motion)
     && heldTransitionAt(segment.transitions, time - segment.start, step) === null;
 }
 
@@ -424,6 +426,7 @@ export class Stage {
       }
       if (!cut && !grade) {
         source.draw(ctx, content);
+        source.over?.(ctx, content);
         if (effect.flash > 0) brighten(ctx, effect.flash, content);
         return;
       }
@@ -456,9 +459,10 @@ export class Stage {
       } else {
         ctx.drawImage(front, visible.x, visible.y);
       }
-      if (!cut && effect.flash > 0) {
+      if (!cut && (source.over || effect.flash > 0)) {
         place(ctx, at);
-        brighten(ctx, effect.flash, content);
+        source.over?.(ctx, content);
+        if (effect.flash > 0) brighten(ctx, effect.flash, content);
       }
     } finally {
       ctx.restore();

@@ -60,7 +60,7 @@ export async function touchDrag(page: Page, target: Locator, dx: number, steps =
 }
 
 /** 片段面板一次只看一組工具：切到「轉場」「濾鏡」…（換選別的片段時會留在同一組）。 */
-export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" | "濾鏡" | "畫面" | "去背") {
+export async function openTool(page: Page, name: "剪接" | "速度" | "轉場" | "濾鏡" | "畫面" | "並排" | "去背") {
   const tab = page.getByRole("tablist", { name: "片段工具" }).getByRole("tab", { name, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
@@ -115,6 +115,15 @@ export async function canvasPrint(canvas: Locator): Promise<{ ink: number; hash:
     }
     return { ink, hash: (hash >>> 0).toString(16) };
   });
+}
+
+/** 畫布預覽上某個位置（寬高的比例 0～1）的顏色。 */
+export async function stageColor(page: Page, x: number, y: number): Promise<[number, number, number]> {
+  return page.getByTestId("preview-stage").evaluate((element, [left, top]) => {
+    const canvas = element as HTMLCanvasElement;
+    const [red, green, blue] = canvas.getContext("2d")!.getImageData(Math.floor(canvas.width * left!), Math.floor(canvas.height * top!), 1, 1).data;
+    return [red!, green!, blue!] as [number, number, number];
+  }, [x, y]);
 }
 
 /** 手機選色器：關掉時才送出一次 change（瀏覽器的選色器測試點不到，直接填值再觸發）。 */

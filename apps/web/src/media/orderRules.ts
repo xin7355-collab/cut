@@ -185,6 +185,11 @@ const ELSEWHERE: Names<string> = [
   ["分割：把播放頭移到要切的地方，點那一段，按「在播放頭分割」。", /分割|切開|切成|[剪分]成.{1,3}段/],
   ["要哪一種特效？可以說「加上轉場」「用復古濾鏡」「照片慢慢推近」。", /^(?:加|用|放|來)?[一些點個上入]*特效|^(?!.*(?:轉場|濾鏡|[之中]間|換)).*(?:加|用|放|來|[^不]要).{0,8}特效/],
 ];
+/** 兩個畫面排在一起。「對比強一點」說的是顏色；「大家排在一起拍照」是在說內容。 */
+const SIDE = /並[排列]|併排|兩兩|拼貼|拼[在成到](?:一起|同?一[張個])|分割畫面|(?:前後|左右|(?:之前|以前).{0,3}(?:之後|後來|現在))的?.{0,2}(?:對[比照]|比較)/;
+const COMPARE = "之前、之後對比：點「之前」的那一段，到「並排」從手機選「之後」的照片或影片，再把「標上文字」換成「之前、之後」。";
+const SIDE_APART = "並排的要拆開：點那一段，到「並排」按「拆開，變回一段一段」。";
+const SIDE_NEXT = "只有緊接著的兩段可以並排：先說「第 5 段移到第 3 個」，再說「第 2 段和第 3 段並排」。";
 const NO_SOUND = "要關掉聲音，說「影片的聲音關掉」；是聽不到聲音的話，先看 iPhone 有沒有開靜音。";
 const OTHER_TITLE = "改標題：點畫面上的標題，就能改字、大小、顏色、位置，或刪掉。";
 const OTHER_CAPTION = "字幕的字型、粗體、底色、外框：到「字幕」的「樣式」。";
@@ -369,6 +374,15 @@ const RULES: readonly Rule[] = [
   ({ text, times, quoted, film }) => {
     const hint = (quoted && !/[打寫]錯|錯別?字/.test(text)) || /不[要用必]加.*字幕/.test(text) || (REMOVE.test(text) && (spansIn(times, film.seconds).length || ONE_END.test(times))) ? null : named(ELSEWHERE, text);
     return hint ? [hint] : null;
+  },
+
+  ({ text, clips }) => {
+    if (!SIDE.test(text)) return null;
+    if (/不[要用必想]|別(?!的)|拆開|分開/.test(text)) return [SIDE_APART];
+    const [first, second] = [...clips].sort((a, b) => a - b);
+    if (first === undefined) return [/對[比照]|比較/.test(text) ? COMPARE : { do: "side_by_side" }];
+    const next = /(?:後面|下)的?那?一?[段個張]|隔壁/.test(text) || (clips.length === 2 && second === first + 1);
+    return [next ? { do: "side_by_side", clip: first } : SIDE_NEXT];
   },
 
   (heard) => {

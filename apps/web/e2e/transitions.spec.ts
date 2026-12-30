@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { clipButtons, expect, expectNoHorizontalOverflow, openTool, selectClip } from "./helpers";
+import { clipButtons, expect, expectNoHorizontalOverflow, openTool, selectClip, stageColor } from "./helpers";
 import { areaColor, downloadVideo, exportVideo, makeVideo, probe, test, type Area } from "./media";
 
 function within(value: number, min: number, max: number): boolean {
@@ -114,15 +114,6 @@ test("轉場：淡出淡入、甩鏡、閃白在預覽與輸出都照 Editkin �
   await page.getByTestId("transition-picker").getByLabel("轉場樣式").selectOption("");
   await expect(page.getByRole("button", { name: "復原：移除轉場" })).toBeVisible();
 });
-
-/** 畫布預覽上某個位置（寬高的比例 0～1）的顏色。 */
-async function stageColor(page: Page, x: number, y: number): Promise<[number, number, number]> {
-  return page.getByTestId("preview-stage").evaluate((element, [left, top]) => {
-    const canvas = element as HTMLCanvasElement;
-    const [red, green, blue] = canvas.getContext("2d")!.getImageData(Math.floor(canvas.width * left!), Math.floor(canvas.height * top!), 1, 1).data;
-    return [red!, green!, blue!] as [number, number, number];
-  }, [x, y]);
-}
 
 const isRed = ([red, green, blue]: readonly number[]) => red! > 200 && green! < 40 && blue! < 40;
 const isBlue = ([red, green, blue]: readonly number[]) => blue! > 200 && green! < 40 && red! < 40;

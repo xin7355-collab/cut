@@ -1,6 +1,6 @@
 import {
-  alignTime, asObjects, behindOf, behindProblem, clipOwnProblem, externalReferences, graphicProblem, GRAPHIC_SCHEMA, isFiniteNumber, isObject, isWhole, OWN_KEY, projectOwnProblem,
-  withOwn, type JsonObject, type JsonValue,
+  alignTime, asObjects, behindOf, behindProblem, chromaKeyOf, clipOwnProblem, externalReferences, followOf, graphicProblem, GRAPHIC_SCHEMA, isFiniteNumber, isObject, isPersonOnly, isWhole,
+  OWN_KEY, projectOwnProblem, sideAssetProblem, sideOf, withOwn, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import { EditError, type ClipOwnPatch, type GraphicInput, type GraphicPatch, type ProjectOwnPatch, type TrackInput } from "./commands";
 import { setLoop } from "./music";
@@ -80,9 +80,12 @@ export function addTrack(doc: JsonObject, input: TrackInput): JsonObject {
   return { ...doc, tracks: [...(doc.tracks as JsonValue[]), { ...input }] };
 }
 
-const CLIP_OWN_KEYS: ReadonlySet<string> = new Set<keyof ClipOwnPatch>(["motion", "shape", "whole", "loop", "duck", "cutout", "behind", "follow", "steady"]);
+const CLIP_OWN_KEYS: ReadonlySet<string> = new Set<keyof ClipOwnPatch>(["motion", "shape", "whole", "loop", "duck", "cutout", "behind", "follow", "steady", "side"]);
 
-/** 片段自己的設定：畫面的（慢慢推近、形狀、整支都顯示、去背、跟著人走、防手震）和聲音的（自動接到片尾、講話時影片變小聲）。變速存在同一個欄位，不會被動到。 */
+/** 並排的片段不能去背、跟著人走：那兩種都是對著「一個畫面」做的，並排時不知道是哪一格。存得進去卻看不出效果，不如直接說。 */
+export const BESIDE = "並排的畫面不能去背，也不能跟著人走：先拆開，或把那個設定拿掉。";
+
+/** 片段自己的設定：畫面的（慢慢推近、形狀、整支都顯示、去背、跟著人走、防手震、並排）和聲音的（自動接到片尾、講話時影片變小聲）。變速存在同一個欄位，不會被動到。 */
 export function setClipOwn(doc: JsonObject, clipId: string, patch: ClipOwnPatch): JsonObject {
   const { trackIndex, track, clip, analysis } = locate(doc, clipId);
   requireAllowed(analysis, analysis.canMove);
@@ -100,14 +103,16 @@ export function setClipOwn(doc: JsonObject, clipId: string, patch: ClipOwnPatch)
   const animated = analysis.blockers.find((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
   if ((patch.motion || patch.follow) && animated) throw new EditError("這段有電腦版的動畫，畫面已經會跟著動：請在電腦上用 Editkin 調。", "BLOCKED", animated.code);
   if ((patch.shape || patch.whole) && track.id === MAIN_TRACK) throw new EditError("這個設定只給疊在上面的畫面用，主畫面不行。", "BLOCKED", "main-track");
+  if (patch.side && track.id !== MAIN_TRACK) throw new EditError("並排只能用在主畫面；疊在上面的畫面，自己擺位置就好。", "BLOCKED", "not-main");
   const asset = asObjects(doc.assets).find((item) => item.id === clip.assetId);
   if (patch.steady && asset?.kind !== "video") throw new EditError("只有影片會晃，照片不用防手震。", "BLOCKED", "still");
   if (patch.whole && asset?.kind !== "image") throw new EditError("只有圖片可以整支都顯示；影片播完就沒有了。", "BLOCKED", "not-still");
   const updated = withOwn(clip, patch as unknown as Record<string, JsonValue | undefined>);
   const problem = clipOwnProblem(updated);
   if (problem) throw new EditError(problem, "OUT_OF_RANGE");
-  const missing = behindProblem(doc, behindOf(updated));
+  const missing = behindProblem(doc, behindOf(updated)) ?? sideAssetProblem(doc, sideOf(updated));
   if (missing) throw new EditError(missing, "NOT_FOUND");
+  if (sideOf(updated) && (isPersonOnly(updated) || followOf(updated) || chromaKeyOf(updated))) throw new EditError(BESIDE, "BLOCKED", "side");
   return replaceTrackClips(doc, trackIndex, asObjects(track.clips).map((item) => (item === clip ? updated : item)));
 }
 

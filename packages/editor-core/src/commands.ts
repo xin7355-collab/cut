@@ -1,4 +1,6 @@
-import type { Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, FollowPath, JsonObject, Karaoke, SlowZoom, SpeedPoint, SteadyData, TimedSound } from "@cut/project-adapter";
+import type {
+  Backdrop, Behind, CaptionLook, CaptionStyleView, ClipShape, FollowPath, JsonObject, Karaoke, SideData, SlowZoom, SpeedPoint, SteadyData, TimedSound,
+} from "@cut/project-adapter";
 
 export interface CaptionInput {
   id?: string;
@@ -72,6 +74,8 @@ export interface ClipOwnPatch {
   follow?: { path: FollowPath } | null;
   /** 防手震（用 project-adapter 的 steadyJson 產生）。 */
   steady?: SteadyData | null;
+  /** 並排：同一段裡一起放的其他畫面（用 project-adapter 的 sideJson 產生），整組換掉。只有主畫面可以。 */
+  side?: SideData | null;
 }
 
 /** 掌鏡自己的專案設定（存在專案的 cut）；null = 拿掉，沒寫 = 不動。 */
@@ -145,7 +149,7 @@ export type ClipEdge = "start" | "end";
 /**
  * 指令名稱與參數刻意沿用 Editkin 0.15 的 EditorCommand（src/domain/commandTypes.ts），
  * 讓對照測試能把同一筆指令同時丟給 Editkin 與我們，逐欄比對結果。時間單位一律是秒（Editkin 的存法）。
- * 標「掌鏡自己的」是 Editkin 沒有的指令（OWN_COMMANDS），不能送進對照測試，也不能交給 Editkin 重播。
+ * 標「掌鏡自己的」是 Editkin 0.15 沒有的指令（OWN_COMMANDS），不能送進對照測試，也不能交給 Editkin 重播。
  */
 export type EditCommand =
   | { type: "split_clip"; clipId: string; at: number; newClipId?: string }
@@ -183,6 +187,11 @@ export type EditCommand =
   | { type: "insert_gap"; at: number; seconds: number }
   /** 掌鏡自己的：複製一段接在後面；不給 newClipId 就自動產生。 */
   | { type: "duplicate_clip"; clipId: string; newClipId?: string }
+  /**
+   * 掌鏡自己的：這一段換成別的影片、照片，從新素材的第 sourceStart 秒開始；位置、長度、濾鏡、轉場、速度都不變。
+   * 名稱和參數同 Editkin 的 GPL 開發快照（schemaVersion 9）；0.15 沒有這個指令。expectedAssetId 不對就拒絕：代表畫面上看到的已經不是這一段了。
+   */
+  | { type: "replace_clip_source"; clipId: string; expectedAssetId: string; assetId: string; sourceStart: number }
   /** 掌鏡自己的：片段、整個專案的設定（慢慢推近、形狀、音樂自動接到片尾、講話時影片變小聲、背景…）。 */
   | { type: "set_clip_own"; clipId: string; patch: ClipOwnPatch }
   | { type: "set_project_own"; patch: ProjectOwnPatch }
@@ -222,6 +231,7 @@ const LABELS: Record<EditCommand["type"], string> = {
   reorder_clips: "換順序",
   insert_gap: "空出位置",
   duplicate_clip: "複製片段",
+  replace_clip_source: "換掉畫面",
   set_clip_own: "片段設定",
   set_project_own: "背景",
   set_caption_own: "這句的樣式",
@@ -233,9 +243,10 @@ const LABELS: Record<EditCommand["type"], string> = {
   batch: "多個動作",
 };
 
-/** Editkin 沒有的指令。 */
+/** Editkin 0.15 沒有的指令。 */
 export const OWN_COMMANDS: ReadonlySet<EditCommand["type"]> = new Set([
-  "set_clip_speed", "freeze_frame", "set_still_duration", "resize_clip", "reorder_clips", "insert_gap", "duplicate_clip", "set_clip_own", "set_project_own", "set_caption_own",
+  "set_clip_speed", "freeze_frame", "set_still_duration", "resize_clip", "reorder_clips", "insert_gap", "duplicate_clip", "replace_clip_source",
+  "set_clip_own", "set_project_own", "set_caption_own",
 ]);
 
 export function commandLabel(command: EditCommand): string {

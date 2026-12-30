@@ -6,8 +6,9 @@ import type { OpenedAsset } from "./decode";
 import { forwardFrames, rasterizeFrame, rasterSource, reverseFrames, stillFrames, type FrameReader } from "./frames";
 import { gradeRaster, rasterizeImage, releaseCanvas, type Raster } from "./image";
 import type { LinkedMedia } from "./library";
-import { isCutOut, segmentIndexAt, sourceTimeAt, type Segment, type VisualSegment } from "./plan";
+import { isCutOut, segmentIndexAt, sourceTimeAt, type Segment, type SideView, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
+import { panelOf, sidePicture, type SidePanel } from "./sidePicture";
 import { steadied, stillZoom, type FrameSource } from "./stage";
 import { unreadable } from "./unreadable";
 
@@ -35,9 +36,14 @@ export interface TrackContext {
   /** 打開的影片；照片不在裡面（畫到那一段才解）。 */
   opened: ReadonlyMap<string, OpenedAsset>;
   graders: GraderPool;
+  /** 輸出的大小。 */
   size: Size;
+  /** 專案的大小：並排怎麼排照它算，和預覽才會一樣。 */
+  project: Size;
   fps: number;
   frameCount: number;
+  /** 同時有幾支影片一起讀（並排的每一格各一支）。 */
+  sharing?: number;
 }
 
 /**
@@ -49,6 +55,8 @@ export class TrackFrames {
   private hint = 0;
   private reader: FrameReader | null = null;
   private still: { key: string; raster: Raster } | null = null;
+  /** 現在這一段是並排的：每一格各自一條，自己讀自己的。still：每一格都是照片、定格時，整段共用的記號。 */
+  private beside: { panel: SidePanel; tracks: TrackFrames[]; still: object | undefined } | null = null;
   private readonly cutouts: CutoutSupply;
 
   constructor(private readonly segments: readonly VisualSegment[], private readonly context: TrackContext, private readonly use: GradeUse) {
@@ -62,12 +70,20 @@ export class TrackFrames {
     if (index !== this.index) {
       await this.reader?.close();
       this.reader = null;
+      await this.closeBeside();
       this.index = index;
-      if (!segment || !isStill(segment) || this.still?.key !== stillKey(segment)) this.releaseStill();
+      if (!segment || segment.side || !isStill(segment) || this.still?.key !== stillKey(segment)) this.releaseStill();
       if (segment) {
         this.hint = index;
-        this.reader = await this.read(segment, frame, () => this.open(segment, frame));
+        if (segment.side) this.beside = this.openBeside(segment, segment.side);
+        else this.reader = await this.read(segment, frame, () => this.open(segment, frame));
       }
+    }
+    if (segment?.side && this.beside) {
+      const { panel, tracks, still } = this.beside;
+      const pictures = await Promise.all(tracks.map((track) => track.at(frame)));
+      const { project, fps } = this.context;
+      return { segment, source: sidePicture(segment.side, panel, pictures.map((picture) => picture?.source ?? null), project, frame / fps, still) };
     }
     const { reader } = this;
     const source = segment && reader ? await this.read(segment, frame, () => reader.next()) : null;
@@ -96,6 +112,23 @@ export class TrackFrames {
     this.releaseStill();
     this.cutouts.release();
     await reader?.close();
+    await this.closeBeside();
+  }
+
+  private openBeside(segment: VisualSegment, side: SideView): NonNullable<TrackFrames["beside"]> {
+    const { context, use } = this;
+    const panel = panelOf(segment, side, context.media, context.project);
+    return {
+      panel,
+      tracks: panel.cells.map((cell) => new TrackFrames([cell.segment], { ...context, sharing: panel.cells.length }, use)),
+      still: panel.cells.every((cell) => isStill(cell.segment)) ? {} : undefined,
+    };
+  }
+
+  private async closeBeside(): Promise<void> {
+    const { beside } = this;
+    this.beside = null;
+    for (const track of beside?.tracks ?? []) await track.close();
   }
 
   private releaseStill(): void {
@@ -105,7 +138,7 @@ export class TrackFrames {
 
   /** 從第 firstFrame 格開始讀這一段。 */
   private async open(segment: VisualSegment, firstFrame: number): Promise<FrameReader> {
-    const { media, opened, graders, size, fps, frameCount } = this.context;
+    const { media, opened, graders, size, fps, frameCount, sharing } = this.context;
     const { file, info } = media.get(segment.assetId)!;
     const zoom = stillZoom(segment);
     if (isStill(segment)) {
@@ -124,7 +157,7 @@ export class TrackFrames {
     const asset = opened.get(segment.assetId)!;
     const timestamps = frameTimestamps(segment, asset, fps, firstFrame, frameCount);
     if (!segment.timing?.reverse) return forwardFrames(asset.videoSink!, timestamps);
-    return reverseFrames(asset.videoSink!, [...timestamps], { width: info.width ?? size.width, height: info.height ?? size.height }, size, zoom);
+    return reverseFrames(asset.videoSink!, [...timestamps], { width: info.width ?? size.width, height: info.height ?? size.height }, size, zoom, sharing);
   }
 }
 

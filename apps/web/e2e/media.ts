@@ -142,10 +142,10 @@ export function makeSoundVideo(dir: string, name: string, samples: Float32Array)
   return path;
 }
 
-/** 純色照片：測「照片整段顯示同一張、比例和畫面不同時旁邊放什麼」。副檔名決定格式（.jpg、.png）。 */
-export function makePhoto(dir: string, name: string, color: string, width: number, height: number): string {
+/** 純色照片：測「照片整段顯示同一張、比例和畫面不同時旁邊放什麼」。副檔名決定格式（.jpg、.png）；draw 是再畫上去的 ffmpeg 濾鏡。 */
+export function makePhoto(dir: string, name: string, color: string, width: number, height: number, draw?: string): string {
   const path = join(dir, name);
-  run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}`, "-frames:v", "1", path]);
+  run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}${draw ? `,format=rgb24,${draw}` : ""}`, "-frames:v", "1", path]);
   return path;
 }
 

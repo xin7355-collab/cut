@@ -32,6 +32,7 @@ import { MyStyles } from "./MyStyles";
 import { OverlayTools } from "./OverlayTools";
 import { PreviewPlayer, type PreviewControls } from "./PreviewPlayer";
 import { recordingBar, RecordingCountdown, RecordVoice, useNarration } from "./RecordVoice";
+import { PairPhotos } from "./SidePicker";
 import { SilenceCut } from "./SilenceCut";
 import { SlowZoomAll } from "./SlowZoom";
 import { SteadyAll } from "./Steady";
@@ -262,7 +263,7 @@ export function TimelineTab(props: TimelineProps) {
       {selected ? (
         <div ref={panel} className="px-4">
           {clip ? (
-            <ClipPanel key={clip.id} controller={controller} view={view} clip={clip} playhead={aligned} tool={props.clipTool} setTool={props.setClipTool} onSelect={(id) => setSelection({ kind: "clip", id })} onClose={() => setSelection(null)} />
+            <ClipPanel key={clip.id} controller={controller} view={view} clip={clip} playhead={aligned} tool={props.clipTool} setTool={props.setClipTool} onSelect={(id) => setSelection({ kind: "clip", id })} onShow={show} onClose={() => setSelection(null)} />
           ) : title ? (
             <TitlePanel key={title.id} controller={controller} view={view} title={title} playhead={aligned} onAdded={added} onClose={() => setSelection(null)} />
           ) : null}
@@ -294,6 +295,7 @@ export function TimelineTab(props: TimelineProps) {
         </div>
         <div className="space-y-2" hidden={group !== "whole"}>
           {hasClips ? <CanvasPicker controller={controller} view={view} /> : null}
+          {hasClips ? <PairPhotos controller={controller} view={view} /> : null}
           {hasClips && linkedAny ? <FollowAll controller={controller} view={view} /> : null}
           {hasClips && linkedAny ? <SteadyAll controller={controller} view={view} /> : null}
           {hasClips ? <SlowZoomAll controller={controller} view={view} /> : null}

@@ -46,7 +46,7 @@ export function Help({ summary, children }: { summary: string; children: ReactNo
  * 停在畫面上方的預覽：下面的面板很長，調大小、顏色時才看得到變化。外面那層要有 group/tab。
  * 矮的螢幕（橫著拿）停著就沒有空間放面板了，不停；打字時也不停，鍵盤彈出來後會蓋住輸入框。
  */
-export const STICKY_PREVIEW = "top-[calc(3.75rem+env(safe-area-inset-top))] z-10 bg-slate-900 pb-2 group-has-[textarea:focus]/tab:static! [@media(min-height:600px)]:sticky";
+export const STICKY_PREVIEW = "top-[calc(3.75rem+env(safe-area-inset-top))] z-10 bg-slate-900 pb-2 group-has-[:is(textarea,input:not([type]),[type=text]):focus]/tab:static! [@media(min-height:600px)]:sticky";
 
 /** 可以展開的一列工具：收起來只佔一行，手機上才看得到全部有什麼。busy：正在忙的時候不讓它收起來。 */
 export function Section({ title, testId, busy = false, onFold, children }: { title: ReactNode; testId: string; busy?: boolean; onFold?: () => void; children: ReactNode }) {

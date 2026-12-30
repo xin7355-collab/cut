@@ -69,7 +69,7 @@ export function ClipOrder({ controller, view, onSelect }: { controller: SessionC
                 </select>
               ) : <span className="w-10 text-center tabular-nums">{index + 1}</span>}
               <button type="button" className="min-h-11 min-w-0 flex-1 px-1 text-left" onClick={() => onSelect(clip)} aria-label={`選第 ${index + 1} 段：${name}`}>
-                <span className="block truncate text-slate-100">{asset?.kind === "image" ? "🖼 " : ""}{name}</span>
+                <span className="block truncate text-slate-100">{asset?.kind === "image" ? "🖼 " : ""}{name}{clip.side ? `（並排 ${clip.side.others.length + 1} 個）` : ""}</span>
                 <span className="block text-xs text-slate-400 tabular-nums">{formatClock(clip.start)}・{clip.duration.toFixed(1)} 秒</span>
               </button>
               <Button className="min-w-11 px-0" disabled={!editable || index === 0} aria-label={`第 ${index + 1} 段往前移`} onClick={() => move(index, index - 1)}>▲</Button>

@@ -42,7 +42,7 @@ export function forwardFrames(sink: VideoSampleSink, timestamps: Iterable<number
   };
 }
 
-/** 倒著播時一批畫面最多佔多少記憶體：1080p 約 8 格、720p 約 18 格。 */
+/** 倒著播時一批畫面最多佔多少記憶體：1080p 約 8 格、720p 約 18 格。並排的好幾支一起倒著播，大家分著用。 */
 const REVERSE_BYTES = 64 * 1024 * 1024;
 const REVERSE_FRAMES = { min: 4, max: 24 };
 
@@ -50,11 +50,11 @@ const REVERSE_FRAMES = { min: 4, max: 24 };
  * 倒著播：影片只能往前解，所以一次往前解一小批、縮好存在畫布上，再從最後一格往回給。
  * 批次大小照記憶體算：一次解一整段的話，1080p 一秒就要 250 MB，iPhone 會把網頁關掉。
  * 直接留著解碼器給的畫面也不行：iPhone 的解碼器同時能給的畫面很少，留著不還會卡住。
- * timestamps 依播放順序（越來越小）。
+ * timestamps 依播放順序（越來越小）；sharing 是同時有幾支一起倒著播。
  */
-export function reverseFrames(sink: VideoSampleSink, timestamps: readonly number[], source: Size, box: Size, zoom: number): FrameReader {
+export function reverseFrames(sink: VideoSampleSink, timestamps: readonly number[], source: Size, box: Size, zoom: number, sharing = 1): FrameReader {
   const size = rasterSize(source, box, zoom);
-  const batch = Math.min(REVERSE_FRAMES.max, Math.max(REVERSE_FRAMES.min, Math.floor(REVERSE_BYTES / (size.width * size.height * 4))));
+  const batch = Math.min(REVERSE_FRAMES.max, Math.max(REVERSE_FRAMES.min, Math.floor(REVERSE_BYTES / sharing / (size.width * size.height * 4))));
   const canvases: HTMLCanvasElement[] = [];
   let cursor = 0;
   let ready: Array<FrameSource | null> = [];

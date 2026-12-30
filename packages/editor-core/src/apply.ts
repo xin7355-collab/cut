@@ -1,6 +1,6 @@
 import {
   alignTime, asObjects, captionOwnProblem, CAPTION_STYLE_RULES, chromaKeyConflict, chromaKeyProblem, editabilityOf, EDITKIN_DEFAULT_LAYER, externalReferences, isFiniteNumber, isObject, isWhole,
-  loopOf, newErrors, validateEditable, withOwn, type Issue, type JsonObject, type JsonValue,
+  loopOf, newErrors, sideOf, validateEditable, withOwn, type Issue, type JsonObject, type JsonValue,
 } from "@cut/project-adapter";
 import { duplicateClip, insertGap, renameProject, reorderClips } from "./arrange";
 import {
@@ -8,7 +8,8 @@ import {
   type ColorKey, type ColorPatch, type ColorValues, type CreativePatch, type EditCommand, type KeepRange, type TransformKey, type TransformPatch, type TransformValues,
 } from "./commands";
 import { editLoop, releaseLoop, settleLoops } from "./music";
-import { addMotionGraphic, addTrack, deleteMotionGraphic, releaseWhole, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
+import { addMotionGraphic, addTrack, BESIDE, deleteMotionGraphic, releaseWhole, setClipOwn, setProjectOwn, settleWhole, updateMotionGraphic } from "./overlays";
+import { replaceClipSource } from "./replace";
 import { resizeClip } from "./resize";
 import { freezeFrame, pieceFields, setClipSpeed, setStillDuration, sliceFields } from "./retime";
 import {
@@ -118,6 +119,8 @@ const SETTLE_MODE: Record<Exclude<EditCommand["type"], "batch">, SettleMode> = {
   reorder_clips: "full",
   insert_gap: "full",
   duplicate_clip: "full",
+  // 只換片段的素材和起點，時間軸上的位置、長度不變。
+  replace_clip_source: "none",
   set_clip_own: "none",
   set_project_own: "none",
   set_caption_own: "none",
@@ -203,6 +206,8 @@ function applyRaw(before: JsonObject, command: Exclude<EditCommand, { type: "bat
       const newClipId = command.newClipId ?? idFactory("clip");
       return { doc: duplicateClip(doc, command.clipId, newClipId), command: { ...command, newClipId } };
     }
+    case "replace_clip_source":
+      return { doc: replaceClipSource(doc, command), command };
     case "set_clip_own":
       return { doc: setClipOwn(doc, command.clipId, command.patch), command };
     case "set_project_own":
@@ -634,6 +639,7 @@ function setClipChromaKey(doc: JsonObject, clipId: string, settings: JsonObject 
     if (problem) throw new EditError(problem, "OUT_OF_RANGE");
     const conflict = settings.enabled === true ? chromaKeyConflict(doc, clip) : null;
     if (conflict) throw new EditError(conflict, "BLOCKED", "chroma-key");
+    if (sideOf(clip)) throw new EditError(BESIDE, "BLOCKED", "side");
   }
   const next = settings === undefined ? withoutKeys(clip, ["chromaKey"]) : { ...clip, chromaKey: { ...settings } };
   return replaceTrackClips(doc, trackIndex, asObjects(track.clips).map((candidate) => (candidate === clip ? next : candidate)));

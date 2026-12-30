@@ -34,6 +34,16 @@ describe("換畫面比例要改什麼", () => {
     expect(second).toBeCloseTo(3.1605 * 1.3, 3);
   });
 
+  it("並排的照新的比例重新排、大小不變：只有自己移過的位置跟著換算；不找人", () => {
+    const beside = (clipId: string, asset: string): EditCommand => ({ type: "set_clip_own", clipId, patch: { side: { at: 0, others: [{ asset, shift: 0 }] } } });
+    const doc = edit(wide([-3, -3, -3]), beside("clip-1", "asset-2"), beside("clip-2", "asset-3"), place("clip-2", { scale: 0.8, x: 192, y: 108 }));
+    for (const wanted of [undefined, "fill"] as const) {
+      const commands = formatCommands(viewOf(doc), none, format("9:16"), measure, wanted).filter((command) => "clipId" in command && command.clipId !== "clip-3");
+      expect(commands).toEqual([{ type: "update_clip_transform", clipId: "clip-2", patch: { x: 108, y: 192 } }]);
+    }
+    expect(clipsToFollow(viewOf(doc), none, [format("9:16")]).map(({ id }) => id)).toEqual(["clip-3"]);
+  });
+
   it("名稱去掉括號裡的用途", () => {
     expect(CANVAS_FORMATS.map(formatName)).toEqual(["16:9 橫式", "9:16 直式", "1:1 正方形", "4:5 直式貼文", "4:3 傳統橫式"]);
   });

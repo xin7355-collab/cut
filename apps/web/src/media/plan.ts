@@ -1,7 +1,7 @@
 import type { ColorValues } from "@cut/editor-core";
 import {
-  asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyOf, formatClock, isFrozen, isObject, NARRATION_ROLE, SOUND_EFFECT_ROLE, sourceOffsetAt, type AssetView, type Backdrop, type Behind, type CaptionView, type ChromaKey, type ClipShape,
-  type ClipTiming, type FollowPath, type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SlowZoom, type SteadyPath, type TrackView, type TransformView,
+  asObjects, BACKGROUND_MUSIC_ROLE, chromaKeyOf, DEFAULT_CROP, formatClock, isFrozen, isObject, NARRATION_ROLE, SOUND_EFFECT_ROLE, sourceOffsetAt, type AssetView, type Backdrop, type Behind, type CaptionView, type ChromaKey, type ClipShape,
+  type ClipTiming, type ClipView, type FollowPath, type GraphicView, type JsonObject, type Karaoke, type ProjectView, type SideCrop, type SideLayout, type SlowZoom, type SteadyPath, type TrackView, type TransformView,
 } from "@cut/project-adapter";
 import { captionDrawStyle, type CaptionDrawStyle } from "./captions";
 import { gradeOf } from "./color";
@@ -44,6 +44,29 @@ export interface VisualSegment extends Segment {
   follow?: FollowPath;
   /** 防手震：每一格往回移多少。 */
   steady?: SteadyPath;
+  /** 並排：這一段其實是兩三個畫面排在一起（主畫面才有）。位置、濾鏡、轉場都是對著排好的那一整張。 */
+  side?: SideView;
+}
+
+/** 並排的一格。 */
+export interface SideCell {
+  /** 這一格的畫面：時間和這一段一模一樣的一段，只是素材不同。 */
+  segment: VisualSegment;
+  crop: SideCrop;
+  /** 專案裡記的畫面大小：還沒連結檔案時挑排法用。 */
+  recorded: Size | null;
+}
+
+export interface SideView {
+  /** 沒選是 null：照畫面的長相自動挑（sideBySide.ts）。 */
+  layout: SideLayout | null;
+  /** 每一格，照格子的順序；第 own 格是這一段自己的畫面。 */
+  cells: readonly SideCell[];
+  own: number;
+  /** 中間的線；沒有是 null。 */
+  line: string | null;
+  /** 每一格標的字；都不標是 null。 */
+  labels: readonly string[] | null;
 }
 
 /**
@@ -108,12 +131,21 @@ export function isAnimated(clip: TrackView["clips"][number]): boolean {
   return clip.analysis.blockers.some((blocker) => blocker.code === "keyframes" || blocker.code === "expressions");
 }
 
-/** 片段畫面轉正後的大小：先看連結的檔案（手機讀到的、直拍已轉正），沒有才用專案裡記的素材寬高。 */
+const sizeOf = (item: { width: number | null; height: number | null } | null | undefined): Size | null => (item?.width && item.height ? { width: item.width, height: item.height } : null);
+
+/** 素材畫面轉正後的大小：先看連結的檔案（手機讀到的、直拍已轉正），沒有才用專案裡記的素材寬高。 */
 export function sourceSizeOf(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>, assetId: string): Size | null {
-  const info = media.get(assetId)?.info;
-  if (info?.width && info.height) return { width: info.width, height: info.height };
-  const asset = view.assetById.get(assetId);
-  return asset?.width && asset.height ? { width: asset.width, height: asset.height } : null;
+  return sizeOf(media.get(assetId)?.info) ?? sizeOf(view.assetById.get(assetId));
+}
+
+/** 片段整個畫面的大小：並排的是排好的那一整張（和影片一樣大），其他的就是素材。 */
+export function clipSizeOf(view: ProjectView, media: ReadonlyMap<string, LinkedMedia>, clip: Pick<ClipView, "assetId" | "side">): Size | null {
+  return clip.side ? { width: view.width, height: view.height } : sourceSizeOf(view, media, clip.assetId);
+}
+
+/** 並排的每一格畫面多大：連結的檔案優先，沒有才用專案裡記的。 */
+export function cellSizeOf(media: ReadonlyMap<string, LinkedMedia>, { segment, recorded }: SideCell): Size | null {
+  return sizeOf(media.get(segment.assetId)?.info) ?? recorded;
 }
 
 /** 鎖住的片段不能改；有動畫的片段 Editkin 的位置跟著動畫走，手機改了會和電腦版不一致。 */
@@ -146,17 +178,48 @@ export function cutoutOf({ chroma, person, behind }: TrackView["clips"][number])
   return { ...(chroma ? { chroma } : {}), ...(person ? { person } : {}), ...(behind && (person || behind !== "blur") ? { behind } : {}) };
 }
 
-/** 一條軌道上「畫得出來」的片段（影片或照片素材、長度大於 0、沒有在電腦上關掉），依時間排序。main：主畫面才跟著人走。 */
+/** 並排的其他畫面（不含這一段自己的）。 */
+export function besideOf({ side }: Pick<VisualSegment, "side">): VisualSegment[] {
+  return side ? side.cells.filter((_, index) => index !== side.own).map(({ segment }) => segment) : [];
+}
+
+/** 這一段除了自己的素材，還要用到哪些：去背後放在後面的照片、並排的其他畫面。少了哪一個，畫面就會缺一塊。 */
+export function companionsOf(segment: Pick<VisualSegment, "behind" | "side">): string[] {
+  return [behindPhotoOf(segment), ...besideOf(segment).map(({ assetId }) => assetId)].filter((id) => id !== null);
+}
+
+const isPicture = (asset: AssetView | undefined): asset is AssetView & { kind: "video" | "image" } => Boolean(asset) && !asset!.isComposition && (asset!.kind === "video" || asset!.kind === "image");
+
+/**
+ * 把這一段換成「兩三個畫面排在一起」。慢慢推近、防手震是每一格自己的事：整張一起推近的話，邊上標的字會被推到畫面外。
+ * 去背、跟著人走不能和並排一起用（寫進專案時就擋了）。有素材不見了就照一般的片段畫，檢查專案時會說是哪一個。
+ */
+function besides(view: ProjectView, { side }: ClipView, segment: VisualSegment): VisualSegment {
+  const assets = side?.others.map(({ asset }) => view.assetById.get(asset)) ?? [];
+  if (!side || !assets.every(isPicture)) return segment;
+  const { motion, steady, chroma, person, behind, follow, ...whole } = segment;
+  const { clipId, assetId, kind, start, end, sourceStart, timing } = whole;
+  const cell = (picture: Pick<VisualSegment, "assetId" | "kind" | "sourceStart" | "steady">, crop: SideCrop | null): SideCell => ({
+    segment: { clipId, start, end, ...(timing ? { timing } : {}), ...(motion ? { motion } : {}), ...picture },
+    crop: crop ?? DEFAULT_CROP,
+    recorded: sizeOf(view.assetById.get(picture.assetId)),
+  });
+  const cells = side.others.map((other, index) => cell({ assetId: other.asset, kind: assets[index]!.kind as "video" | "image", sourceStart: sourceStart + other.shift }, other.crop));
+  cells.splice(side.at, 0, cell({ assetId, kind, sourceStart, ...(steady ? { steady } : {}) }, side.crop));
+  return { ...whole, side: { layout: side.layout, cells, own: side.at, line: side.line, labels: side.labels } };
+}
+
+/** 一條軌道上「畫得出來」的片段（影片或照片素材、長度大於 0、沒有在電腦上關掉），依時間排序。main：主畫面才會跟著人走、並排。 */
 function drawableSegments(view: ProjectView, track: TrackView, main: boolean): VisualSegment[] {
   return track.clips.flatMap((clip): VisualSegment[] => {
     const asset = view.assetById.get(clip.assetId);
-    if (clip.duration <= EPSILON || clip.hidden || !asset || asset.isComposition || (asset.kind !== "video" && asset.kind !== "image")) return [];
+    if (clip.duration <= EPSILON || clip.hidden || !isPicture(asset)) return [];
     const transitions = segmentTransitions(clip);
     // 有動畫的片段不畫調色與位置（輸出前會提醒動畫不會出現）。
     const animated = isAnimated(clip);
     const grade = animated ? null : gradeOf(clip.color);
     const transform = animated || isNeutralTransform(clip.transform) ? null : clip.transform;
-    return [{
+    const segment: VisualSegment = {
       ...segmentOf(clip),
       kind: asset.kind,
       ...(transitions ? { transitions } : {}),
@@ -168,7 +231,8 @@ function drawableSegments(view: ProjectView, track: TrackView, main: boolean): V
       ...(clip.follow && main && !animated ? { follow: clip.follow } : {}),
       // 防手震是把素材自己的晃動移掉，和位置動畫不衝突。
       ...(clip.steady && asset.kind === "video" ? { steady: clip.steady } : {}),
-    }];
+    };
+    return [main ? besides(view, clip, segment) : segment];
   }).sort((a, b) => a.start - b.start);
 }
 
@@ -277,7 +341,8 @@ export function segmentIndexAt(segments: readonly Segment[], time: number, hint 
  * frame 是一格多長：倒著播時要多退一格，第一格才會是最後一個畫面（timing.ts）。
  */
 export function sourceTimeAt(segment: Segment, time: number, frame = 0): number {
-  return segment.sourceStart + sourceOffsetAt(segment.timing ?? null, segment.end - segment.start, time - segment.start, frame);
+  // 並排的另一支影片可以比這一段晚開始：還沒開始的那一小段停在它的第一格，不是黑的。
+  return Math.max(0, segment.sourceStart + sourceOffsetAt(segment.timing ?? null, segment.end - segment.start, time - segment.start, frame));
 }
 
 /** <video> 沒辦法自己播的影片片段：倒轉、定格。預覽時要一格一格跳。 */
@@ -362,9 +427,8 @@ export function buildRenderPlan(doc: JsonObject, view: ProjectView, linked: Read
     .filter((asset): asset is AssetView => Boolean(asset));
   const videoIds = new Set(video.map((segment) => segment.assetId));
   const overlayIds = allOverlays.flat().map((segment) => segment.assetId);
-  // 去背後放在後面的照片：沒有它，後面會是一片黑，和主畫面沒連結一樣要先擋下來。
-  const behindIds = [...video, ...overlays.flat()].flatMap((segment) => behindPhotoOf(segment) ?? []);
-  const missingVideo = unlinked([...videoIds, ...behindIds]);
+  // 去背後放在後面的照片、並排的其他畫面：沒有的話那裡會是一片黑，和主畫面沒連結一樣要先擋下來。
+  const missingVideo = unlinked([...videoIds, ...[...video, ...overlays.flat()].flatMap(companionsOf)]);
   const missingOverlays = unlinked(overlayIds, videoIds);
   const missingAudio = unlinked(audio.map((segment) => segment.assetId), new Set([...videoIds, ...overlayIds]));
 

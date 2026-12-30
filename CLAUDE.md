@@ -100,6 +100,8 @@
     播放時同一格不重畫：新的效果如果影片停在同一格也會自己變（例如慢慢推近），要讓 `settledAt()` 回 false，不然照片上的效果一秒才動一下。
   - 時間軸（0.22.0）：縮圖、波形 `media/filmstrip.ts`（哪一格畫第幾秒，Node 可測）＋`filmstripLoader.ts`（排隊、快取；播放頭一動就停手）＋`filmstripFrames.ts`＋`components/ClipStrip.tsx`；
     拉頭尾 `media/clipDrag.ts`（像素換秒數，Node 可測）＋`components/ClipHandles.tsx`＋`state/useResize.ts`（拉的時候算草稿，放開才寫）＋`editor-core/src/resize.ts`（指令 `resize_clip`）。
+  - 並排（0.23.0，一段放兩三個畫面，存 `cut.side`）：`media/sideBySide.ts`（排版）、`sideEdit.ts`（併、拆、換主要的）都 Node 可測＋`sidePicture.ts`（畫）＋`layerPictures.ts`（預覽的其他畫面）＋`components/SidePicker.tsx`；
+    介面一次要改好幾步用 `state/useDraft.ts`（副本做完才換上去，一筆復原）。
   - `apps/web/src/media/transitions.ts`（畫法公式，Node 可測）＋`components/TransitionPicker.tsx`：轉場（`set_clip_creative`；`cut.` 開頭的樣式是掌鏡自己的）。
   - 疊加（0.14.0）：字卡與貼圖是 `motionGraphics`，圖片與子母畫面在另一條影片軌。規則 `media/titleStyles.ts`（樣式、範本）、`titles.ts`（排版、動畫）、
     `overlayPlace.ts`（九宮格、拖動）、`addOverlay.ts`、`slowZoom.ts`、`autoColor.ts` 都 Node 可測；單元測試的假專案在 `media/testing.ts`。

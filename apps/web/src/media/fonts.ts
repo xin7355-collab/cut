@@ -85,7 +85,8 @@ function uniqueChars(texts: Iterable<string>): string {
 
 type FontGroup = { style: FontSource; texts: string[] };
 type CaptionFonts = FontSource & { translation?: FontSource };
-type TitleFonts = Pick<GraphicView, "text" | "fontFamily" | "fontWeight">;
+/** 一段要用網頁字型畫的字：字卡、並排標的字。 */
+export type TitleFonts = Pick<GraphicView, "text" | "fontFamily" | "fontWeight">;
 
 /** 字幕（主字幕照每一句自己的樣式、翻譯一組）與字卡會用到的字型與字；同字型同字重合併成一組。沒有字就不用下載。 */
 export function fontRequests(style: CaptionFonts | null, captions: readonly CaptionItem[], titles: readonly TitleFonts[] = []): FontRequest[] {

@@ -1,24 +1,16 @@
 import type { CaptionView, GraphicView } from "@cut/project-adapter";
 import { CaptionPainter, type CaptionLooks } from "./captionPainter";
 import { activeCaptions } from "./captions";
-import { gradeKey } from "./color";
 import type { GraderPool } from "./colorGl";
-import { rasterSource } from "./frames";
-import { gradeRaster, rasterizeImage, releaseCanvas } from "./image";
-import { mediaUrl, type LinkedMedia } from "./library";
-import { guardPlayback, REREAD_MS, setSource } from "./mediaServer";
-import { isCutOut, isStepped, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
+import { releaseCanvas } from "./image";
+import { LayerPictures } from "./layerPictures";
+import type { LinkedMedia } from "./library";
+import { isCutOut, segmentIndexAt, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
-import { PreviewCutout, zoomStep } from "./previewCutout";
-import { setPlaybackSpeed } from "./previewSounds";
-import { elementSource, PREVIEW_PIXELS, previewPixels } from "./previewStage";
-import { RasterCache } from "./rasterCache";
-import { Stage, steadied, stillZoom, type FrameSource, type StageProject } from "./stage";
-import { TimeKeeper } from "./timeKeeper";
+import { PreviewCutout } from "./previewCutout";
+import { PREVIEW_PIXELS, previewPixels } from "./previewStage";
+import { Stage, steadied, type FrameSource, type StageProject } from "./stage";
 import { TitlePainter } from "./titles";
-
-/** 解好的圖片最多留幾張。 */
-const MAX_RASTERS = 8;
 
 export interface OverlayFrame {
   tracks: readonly (readonly VisualSegment[])[];
@@ -28,12 +20,6 @@ export interface OverlayFrame {
   box: Size;
   project: StageProject;
   playing: boolean;
-}
-
-interface OverlayVideo {
-  element: HTMLVideoElement;
-  keeper: TimeKeeper;
-  unguard: () => void;
 }
 
 /**
@@ -47,26 +33,20 @@ function settled({ transitions: _, ...segment }: VisualSegment): VisualSegment {
 /** null：這一刻沒有東西；waiting：有，但畫面還沒讀好。 */
 type Layer = { segment: VisualSegment; source: FrameSource | "waiting" } | null;
 
-/**
- * 預覽時疊在主畫面上的東西：子母畫面的影片、圖片、浮水印。畫在另一張透明的畫布上，和輸出同一套畫法（Stage.overlay）。
- * 每一層一個看不見的 <video>，而且一律靜音：iPhone 同時只讓一支有聲音的影片播，第二支一出聲，主畫面就會被暫停。
- */
+/** 預覽時疊在主畫面上的東西：子母畫面的影片、圖片、浮水印。畫在另一張透明的畫布上，和輸出同一套畫法（Stage.overlay）。 */
 export class PreviewOverlays {
-  /** 第幾層 → 那一層的播放器；圖片那幾層沒有。 */
-  private readonly videos = new Map<number, OverlayVideo>();
+  /** 每一層的畫面從哪裡來。 */
+  private readonly pictures: LayerPictures;
   /** 第幾層 → 那一層的去背；沒有去背的層沒有。 */
   private readonly cutouts = new Map<number, PreviewCutout>();
-  private readonly rasters: RasterCache;
   private stage: Stage | null = null;
   private stageKey = "";
   /** 畫布上現在是哪幾段。 */
   private shown = "";
-  private again: ReturnType<typeof setTimeout> | undefined;
-  private disposed = false;
 
   /** host：看不見的 <video> 放在哪個元素裡。onReady：畫面讀好了，停住時請再畫一次。 */
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly host: HTMLElement, private readonly graders: GraderPool, private readonly onReady: () => void) {
-    this.rasters = new RasterCache(onReady, MAX_RASTERS);
+  constructor(private readonly canvas: HTMLCanvasElement, host: HTMLElement, private readonly graders: GraderPool, private readonly onReady: () => void) {
+    this.pictures = new LayerPictures(host, graders, onReady);
   }
 
   paint(frame: OverlayFrame): void {
@@ -74,24 +54,21 @@ export class PreviewOverlays {
     if (!box.width || !box.height) return;
     const pixels = previewPixels(box, PREVIEW_PIXELS);
     const layers = tracks.map((segments, level): Layer => {
+      const slot = `overlay-${level}` as const;
       const segment = segments[segmentIndexAt(segments, time)];
       const linked = segment && frame.media.get(segment.assetId);
       if (!segment || !linked || segment.kind !== linked.info.kind) {
-        this.videos.get(level)?.element.pause();
+        this.pictures.rest(slot);
         return null;
       }
-      const shown = segment.kind === "image" ? this.picture(segment, linked, level, pixels) : this.movie(segment, linked, level, frame);
+      const shown = this.pictures.at(slot, segment, linked, { time, fps: project.fps, playing: frame.playing, box: pixels }, slot);
       const picture = shown && shown !== "waiting" ? steadied(segment, shown, frame.media) : shown;
       const source = picture && picture !== "waiting" && isCutOut(segment)
-        ? this.cutoutOf(level).dress(segment, picture, { media: frame.media, box: pixels, use: `overlay-${level}`, playing: frame.playing })
+        ? this.cutoutOf(level).dress(segment, picture, { media: frame.media, box: pixels, use: slot, playing: frame.playing })
         : picture;
       return source && { segment: frame.playing ? segment : settled(segment), source };
     });
-    for (const [level, video] of this.videos) {
-      if (level < tracks.length) continue;
-      release(video);
-      this.videos.delete(level);
-    }
+    this.pictures.keep((slot) => Number(slot.slice("overlay-".length)) < tracks.length);
     for (const [level, cutout] of this.cutouts) {
       if (level < tracks.length) continue;
       cutout.dispose();
@@ -113,17 +90,13 @@ export class PreviewOverlays {
 
   /** 停止播放：子母畫面也停在現在這一格。 */
   stop(): void {
-    for (const { element } of this.videos.values()) element.pause();
+    this.pictures.stop();
   }
 
   dispose(): void {
-    this.disposed = true;
-    clearTimeout(this.again);
-    this.videos.forEach(release);
-    this.videos.clear();
+    this.pictures.dispose();
     this.cutouts.forEach((cutout) => cutout.dispose());
     this.cutouts.clear();
-    this.rasters.dispose();
     this.stage?.dispose();
     this.stage = null;
     releaseCanvas(this.canvas);
@@ -148,70 +121,6 @@ export class PreviewOverlays {
     }
     return cutout;
   }
-
-  /** 照片、圖片：先縮成用得到的大小再貼，每一格都從原圖縮會很慢。濾鏡也先套好；要去背的不行，去背和調色要在畫的時候一起做。 */
-  private picture(segment: VisualSegment, linked: LinkedMedia, level: number, box: Size): FrameSource | "waiting" | null {
-    const zoom = zoomStep(stillZoom(segment));
-    const grade = isCutOut(segment) ? undefined : segment.grade;
-    const key = [segment.assetId, box.width, box.height, zoom, grade ? gradeKey(grade) : ""].join("|");
-    const raster = this.rasters.get(key, async () => {
-      const picture = await rasterizeImage(linked.file, linked.file.name, box, zoom);
-      if (grade && !this.disposed) gradeRaster(picture, grade, this.graders.get(`overlay-${level}`));
-      return picture;
-    });
-    return raster === "waiting" ? "waiting" : raster && rasterSource(raster, grade !== undefined);
-  }
-
-  private movie(segment: VisualSegment, linked: LinkedMedia, level: number, { time, project, playing }: OverlayFrame): FrameSource | "waiting" | null {
-    const url = mediaUrl(linked);
-    // 太大、這支手機先不預覽的檔案（mediaServer.ts）：輸出照樣會有。
-    if (!url) return null;
-    const video = this.videos.get(level) ?? this.open();
-    this.videos.set(level, video);
-    const { element, keeper } = video;
-    if (setSource(element, url)) keeper.reset(true);
-    const target = linked.info.startTime + sourceTimeAt(segment, time, 1 / project.fps);
-    const loaded = element.readyState >= HTMLMediaElement.HAVE_METADATA;
-    if (playing && !isStepped(segment)) {
-      setPlaybackSpeed(element, segment, time, true);
-      if (loaded) keeper.follow(target);
-      if (keeper.hold) element.pause();
-      else if (element.paused) element.play().catch(() => undefined);
-    } else {
-      element.pause();
-      if (loaded && !element.seeking) keeper.place(target);
-      // 檔案這裡壞掉，還不能再讀：停著時不會每一格都來，過一下自己再畫一次，不然拉到好的地方還是停在舊的畫面。
-      if (element.error) {
-        clearTimeout(this.again);
-        this.again = setTimeout(this.onReady, REREAD_MS);
-      }
-    }
-    return elementSource(element) ?? "waiting";
-  }
-
-  private open(): OverlayVideo {
-    const element = document.createElement("video");
-    element.muted = true;
-    element.playsInline = true;
-    element.preload = "auto";
-    element.disablePictureInPicture = true;
-    element.dataset.testid = "preview-overlay-video";
-    element.className = "pointer-events-none absolute inset-0 h-full w-full opacity-0";
-    // 先看著再聽事件：重讀之後它會回到壞掉的那一秒，我們要的位置要在那之後才設。
-    const unguard = guardPlayback(element);
-    for (const type of ["loadedmetadata", "loadeddata", "seeked"]) element.addEventListener(type, this.onReady);
-    this.host.append(element);
-    return { element, keeper: new TimeKeeper(element, true), unguard };
-  }
-}
-
-function release({ element, unguard }: OverlayVideo): void {
-  unguard();
-  element.pause();
-  element.removeAttribute("src");
-  // 拿掉網址後要再 load 一次，瀏覽器才會真的放掉解碼器。
-  element.load();
-  element.remove();
 }
 
 /** 文字用的畫布照螢幕的密度開，字才不會糊。 */

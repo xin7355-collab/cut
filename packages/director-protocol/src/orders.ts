@@ -60,6 +60,8 @@ export type Order =
   | { do: "transitions"; transition: keyof typeof ORDER_TRANSITIONS }
   | { do: "speed"; rate: number; clip?: number }
   | { do: "slow_zoom"; move: keyof typeof ZOOM_MOVES; photos?: boolean }
+  /** 並排：有 clip 是那一段和緊接在後面的那段；沒有是整支連著的照片兩兩排好。 */
+  | { do: "side_by_side"; clip?: number }
   | { do: "title" | "ending"; text: string }
   | { do: "caption_size"; change: keyof typeof CAPTION_SIZES }
   | { do: "caption_place"; place: keyof typeof CAPTION_PLACES }
@@ -128,6 +130,7 @@ const KINDS: Record<Order["do"], Kind> = {
   steady: { fields: {}, example: '{"do":"steady"}', means: "防手震，讓畫面穩一點" },
   brighten: { fields: {}, example: '{"do":"brighten"}', means: "自動調整亮度和顏色" },
   slow_zoom: { fields: { move: oneOf(ZOOM_MOVES), "photos?": flag }, example: '{"do":"slow_zoom","move":"in"}', means: `每一段的鏡頭，只要照片動時加上 "photos":true。${choices(ZOOM_MOVES)}` },
+  side_by_side: { fields: { "clip?": clipNumber }, example: '{"do":"side_by_side"}', means: '連著的照片兩張兩張排在同一個畫面（並排、拼貼）；要把某一段和緊接在它後面的那段排在一起時加上 "clip":第幾段' },
   title: { fields: { text: words }, example: '{"do":"title","text":"澎湖三天兩夜"}', means: `影片開頭放標題（${MAX_ORDER_TEXT} 字以內）` },
   ending: { fields: { text: words }, example: '{"do":"ending","text":"謝謝觀看"}', means: `影片最後放一行大字（${MAX_ORDER_TEXT} 字以內）` },
   caption_size: { fields: { change: oneOf(CAPTION_SIZES) }, example: '{"do":"caption_size","change":"bigger"}', means: `字幕大小：${choices(CAPTION_SIZES)}` },

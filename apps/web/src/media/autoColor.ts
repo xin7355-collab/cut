@@ -2,7 +2,7 @@ import type { ColorPatch, EditCommand } from "@cut/editor-core";
 import type { ClipView, ProjectView } from "@cut/project-adapter";
 import { decode709 } from "./color";
 import type { LinkedMedia } from "./library";
-import { segmentOf, sourceTimeAt, visualSegments, type VisualSegment } from "./plan";
+import { besideOf, segmentOf, sourceTimeAt, visualSegments, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { sampleMedia } from "./samples";
 
@@ -136,19 +136,27 @@ export interface AutoColorPlan {
 export async function planAutoColor(view: ProjectView, clips: readonly ClipView[], media: ReadonlyMap<string, LinkedMedia>, onProgress: (done: number, total: number) => void): Promise<AutoColorPlan> {
   const known = new Map(visualSegments(view).map((segment) => [segment.clipId, segment]));
   const groups = new Map<string, ClipView[]>();
-  for (const clip of clips) groups.set(clip.assetId, [...(groups.get(clip.assetId) ?? []), clip]);
+  // 並排的自己一組：調色套在排好的整張畫面上，每一格都要看，不能照其中一支的數字。
+  for (const clip of clips) {
+    const key = clip.side ? `side:${clip.id}` : clip.assetId;
+    groups.set(key, [...(groups.get(key) ?? []), clip]);
+  }
   const plan: AutoColorPlan = { commands: [], dark: 0, unlinked: 0 };
   let done = 0;
-  for (const [assetId, group] of groups) {
+  for (const group of groups.values()) {
     onProgress(done, groups.size);
     done += 1;
-    const linked = media.get(assetId);
+    const linked = media.get(group[0]!.assetId);
     if (!linked) {
       plan.unlinked += group.length;
       continue;
     }
     const segments = group.map((clip): VisualSegment => known.get(clip.id) ?? { ...segmentOf(clip), kind: linked.info.kind === "image" ? "image" : "video" });
     const samples = await sampleMedia(linked, sampleTimes(segments), SAMPLE_BOX);
+    for (const beside of segments.flatMap(besideOf)) {
+      const other = media.get(beside.assetId);
+      if (other) samples.push(...await sampleMedia(other, sampleTimes([beside]), SAMPLE_BOX));
+    }
     const value = autoColorOf(samples.map(({ pixels }) => pixels));
     if (!value) {
       plan.dark += group.length;

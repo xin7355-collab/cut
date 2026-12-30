@@ -30,9 +30,9 @@ function samePlace(a: Place, b: Place, height: number): boolean {
   return Math.abs(a.scale / b.scale - 1) < 0.01 && Math.abs(a.x - b.x) < height * 0.01 && Math.abs(a.y - b.y) < height * 0.01;
 }
 
-/** 這兩段的接點是不是跳接：同一支影片、緊接著、但素材的時間不連續。連續的（只是切開來套不同濾鏡）不會跳，不用處理。 */
+/** 這兩段的接點是不是跳接：同一支影片、緊接著、但素材的時間不連續。連續的（只是切開來套不同濾鏡）不會跳，不用處理。並排的不放大：旁邊的畫面會被推出去。 */
 function isJumpCut(left: ClipView, right: ClipView, fps: number): boolean {
-  if (left.assetId !== right.assetId || Math.abs(left.end - right.start) > 0.5 / fps) return false;
+  if (left.side || right.side || left.assetId !== right.assetId || Math.abs(left.end - right.start) > 0.5 / fps) return false;
   if (isFrozen(left.timing) || isFrozen(right.timing) || left.timing?.reverse || right.timing?.reverse) return false;
   return Math.abs(left.sourceStart + left.sourceDuration - right.sourceStart) > 1 / fps;
 }

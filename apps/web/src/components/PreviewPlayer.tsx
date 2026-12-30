@@ -8,11 +8,14 @@ import { mediaUrl, useMedia, type LinkedMedia } from "../media/library";
 import { duckGain } from "../media/mastering";
 import { blockedNote, guardPlayback, retryPreview, useMediaServerVersion } from "../media/mediaServer";
 import { clipBox, hits, placeOf, titleBox, type PlacedBox } from "../media/overlayPlace";
-import { duckWindows, isAnimated, isStepped, mainVolumes, overlaySegments, segmentIndexAt, sourceSizeOf, sourceTimeAt, titlesOf, trackSounds, visualSegments, type Segment, type VisualSegment } from "../media/plan";
+import {
+  besideOf, duckWindows, isAnimated, isStepped, mainVolumes, overlaySegments, segmentIndexAt, sourceSizeOf, sourceTimeAt, titlesOf, trackSounds, visualSegments, type Segment, type VisualSegment,
+} from "../media/plan";
 import { PLAYER_COUNT, PreviewSounds, setPlaybackSpeed } from "../media/previewSounds";
 import { PreviewCaptions, PreviewOverlays, PreviewTitles } from "../media/previewOverlays";
 import { CPU_PREVIEW_INTERVAL_MS, CPU_PREVIEW_PIXELS, PREVIEW_PIXELS, PreviewStage, previewPixels } from "../media/previewStage";
 import { cssPlacementOf, type Size } from "../media/placement";
+import { labelFonts } from "../media/sidePicture";
 import { framingAt, needsStage, segmentEffectAt } from "../media/stage";
 import { measureText } from "../media/titles";
 import { containRect, NO_EFFECT, outward, type Rect } from "../media/transitions";
@@ -106,7 +109,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const titles = useMemo(() => titlesOf(view), [view]);
   const staged = useMemo(() => needsStage(segments, view, ({ assetId }) => sourceSizeOf(view, media, assetId)), [segments, view, media]);
   const style = useMemo(() => captionDrawStyle(doc), [doc]);
-  const fontEpoch = useFonts(style, view.captions, titles);
+  const words = useMemo(() => [...titles, ...labelFonts(segments)], [titles, segments]);
+  const fontEpoch = useFonts(style, view.captions, words);
   const { captions, karaoke } = view;
   const voice = useVoice(view, media, karaoke !== null && captions.length > 0);
   const looks = useMemo(() => ({ style, karaoke, voice }), [style, karaoke, voice]);
@@ -134,6 +138,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const graders = useRef<GraderPool | null>(null);
   /** 整個畫面用畫布畫（有滑動、溶解這類轉場、去背時）。 */
   const stageCanvas = useRef<HTMLCanvasElement>(null);
+  /** 並排的其他格，看不見的 <video> 放在這裡面。 */
+  const stageHost = useRef<HTMLDivElement>(null);
   const stage = useRef<PreviewStage | null>(null);
   /** 最後畫的是哪個來源、哪個時間點、哪組濾鏡：沒變就不重畫。 */
   const gradeState = useRef({ stamp: "", source: "", lastCpu: 0 });
@@ -157,9 +163,13 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   const current = segmentIndexAt(segments, shown);
   const currentSegment = current >= 0 ? segments[current]! : null;
   const currentMissing = currentSegment !== null && !media.has(currentSegment.assetId);
-  const currentLinked = currentSegment ? media.get(currentSegment.assetId) : undefined;
+  /** 並排的其他格有的還沒連結（自己那一格有）。 */
+  const besideMissing = !currentMissing && currentSegment !== null && besideOf(currentSegment).some(({ assetId }) => !media.has(assetId));
   // 每次畫面更新都重算（serverVersion 變了也會重畫）：太大先不預覽時，說明原因和還能做什麼。
-  const currentBlocked = currentLinked ? blockedNote(currentLinked.file, currentLinked.info.kind) : null;
+  const currentBlocked = (currentSegment ? [currentSegment, ...besideOf(currentSegment)] : []).reduce<ReturnType<typeof blockedNote>>((note, { assetId }) => {
+    const linked = media.get(assetId);
+    return note ?? (linked ? blockedNote(linked.file, linked.info.kind) : null);
+  }, null);
   /** 播放頭這一刻有要用 AI 去背的畫面。 */
   const cutsPerson = [currentSegment, ...overlays.map((list) => list[segmentIndexAt(list, shown)])].some((segment) => segment?.person);
 
@@ -305,9 +315,10 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
   // 換成用畫布畫（或換回來）：畫布蓋在影片上面，影片變透明但繼續播。
   useEffect(() => {
     const canvas = stageCanvas.current;
+    const host = stageHost.current;
     const target = layer.current;
-    if (!staged || !canvas || !target) return;
-    const player = new PreviewStage(canvas, (graders.current ??= new GraderPool()), () => {
+    if (!staged || !canvas || !host || !target) return;
+    const player = new PreviewStage(canvas, host, (graders.current ??= new GraderPool()), () => {
       if (state.current.mode === null) paint(latest.current.shown, true);
     });
     stage.current = player;
@@ -393,6 +404,7 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
     cancelAnimationFrame(state.current.frame);
     Object.assign(state.current, { mode: null, silent: false, keepTime: false, clock: null, shown: null });
     video.current?.pause();
+    stage.current?.stop();
     overlayPlayer.current?.stop();
     soundPlayer.current?.pause();
     setPlaying(false);
@@ -463,7 +475,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
       }
       // 剛換片段、還在跳轉時 currentTime 是舊值；還沒讀到檔頭時（剛換網址）currentTime 是 0：先不動播放頭，免得時間軸往回閃一下。
       if (element.seeking || state.current.pendingSeek !== null || element.readyState < HTMLMediaElement.HAVE_METADATA) {
-        // 子母畫面也停一下：自己繼續放會跑到前面去，回頭還要再跳一次。
+        // 子母畫面、並排的其他格也停一下：自己繼續放會跑到前面去，回頭還要再跳一次。
+        stage.current?.stop();
         overlayPlayer.current?.stop();
         state.current.frame = requestAnimationFrame(tick);
         return;
@@ -702,8 +715,13 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
           <canvas ref={graded} className="pointer-events-none absolute hidden" aria-hidden="true" data-testid="preview-graded" />
           {/* 閃白：plus-lighter 是把顏色加上去（和輸出一樣，不是蓋一層白）；Safari 9.1、Chrome 100 起支援（MDN 相容性資料）。 */}
           <div ref={flash} className="pointer-events-none absolute hidden bg-white [mix-blend-mode:plus-lighter]" aria-hidden="true" />
-          {/* 滑動、溶解、模糊這類轉場、去背：整個畫面用畫布畫（PreviewStage），蓋在影片上面。 */}
-          {staged ? <canvas ref={stageCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-stage" /> : null}
+          {/* 滑動、溶解、模糊這類轉場、去背、並排：整個畫面用畫布畫（PreviewStage），蓋在影片上面。 */}
+          {staged ? (
+            <>
+              <div ref={stageHost} className="pointer-events-none absolute inset-0 opacity-0" aria-hidden="true" data-testid="preview-beside" />
+              <canvas ref={stageCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="preview-stage" />
+            </>
+          ) : null}
         </div>
         {hasOverlays ? (
           <>
@@ -716,8 +734,8 @@ export function PreviewPlayer({ sessionKey, view, doc, playhead, setPlayhead, se
         {cutsPerson ? <VisionNote onRetry={() => paint(latest.current.shown, true)} /> : null}
         {!anyLinked ? (
           <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">選好手機裡的影片後，這裡會顯示畫面</p>
-        ) : currentMissing ? (
-          <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-amber-200">{currentSegment?.kind === "image" ? "這張照片還沒連結" : "這段影片還沒連結"}</p>
+        ) : currentMissing || besideMissing ? (
+          <p className="absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-sm text-amber-200">{besideMissing ? "並排的畫面有一個還沒連結" : currentSegment?.kind === "image" ? "這張照片還沒連結" : "這段影片還沒連結"}</p>
         ) : currentBlocked ? (
           <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 space-y-2 text-center text-sm text-amber-200" data-testid="preview-blocked">
             <p>{currentBlocked.text}</p>

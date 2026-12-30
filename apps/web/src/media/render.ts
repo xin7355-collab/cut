@@ -10,7 +10,8 @@ import {
 } from "./exportFile";
 import { fontNotes, fontRequests, loadFonts, withoutFamilies } from "./fonts";
 import { edgeFade, programFade } from "./mastering";
-import { AUDIO_BITRATE, estimateBytes, outputSize, videoBitrate, type QualityId } from "./plan";
+import { AUDIO_BITRATE, besideOf, estimateBytes, outputSize, videoBitrate, type QualityId } from "./plan";
+import { labelFonts } from "./sidePicture";
 import { Stage } from "./stage";
 import { TitlePainter } from "./titles";
 import { TrackFrames } from "./trackFrames";
@@ -58,7 +59,8 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
 
   try {
     // 照片不經過影音函式庫：畫到那一段時才用 <img> 解（rasterizeImage）。
-    const videos = new Set([...plan.video, ...plan.overlays.flat()].filter((segment) => segment.kind === "video").map((segment) => segment.assetId));
+    const pictures = [...plan.video, ...plan.overlays.flat()].flatMap((segment) => [segment, ...besideOf(segment)]);
+    const videos = new Set(pictures.filter((segment) => segment.kind === "video").map((segment) => segment.assetId));
     await openAssets(new Set([...videos, ...plan.audio.map((segment) => segment.assetId)]), media, signal, opened);
     for (const assetId of videos) {
       const asset = opened.get(assetId)!;
@@ -72,7 +74,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     if (hasSound && !audioCodec) notes.push(`${NO_AUDIO_SUPPORT}，所以這次輸出的影片沒有聲音。更新 iOS 後再輸出一次就會有聲音。`);
 
     // 畫布不會等網頁字型：先把字幕、字卡用到的字型下載好，否則畫出來的是備援字型，而且使用者不會知道。
-    const fonts = fontRequests(plan.captionStyle, plan.captions, plan.graphics);
+    const fonts = fontRequests(plan.captionStyle, plan.captions, [...plan.graphics, ...labelFonts(plan.video)]);
     if (fonts.length) {
       options.onProgress?.({ frame: 0, frameCount: plan.frameCount, elapsedMs: 0, stage: "fonts" });
       const report = await loadFonts(fonts, { timeoutMs: FONT_TIMEOUT_MS, signal, retryFailed: true });
@@ -151,7 +153,7 @@ export async function renderVideo(options: RenderOptions): Promise<RenderResult>
     stage = new Stage(size, plan, graders);
     titles = new TitlePainter(size, plan);
     const captions = new CaptionPainter(size, plan, { style: plan.captionStyle, karaoke: plan.karaoke, voice: voiceOf(plan.audio, media) });
-    const context = { media, opened, graders, size, fps: plan.fps, frameCount: plan.frameCount };
+    const context = { media, opened, graders, size, project: plan, fps: plan.fps, frameCount: plan.frameCount };
     const main = new TrackFrames(plan.video, context, "main");
     const overlays = plan.overlays.map((segments, level) => new TrackFrames(segments, context, `overlay-${level}`));
     tracks = [main, ...overlays];

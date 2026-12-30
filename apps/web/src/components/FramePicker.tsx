@@ -196,7 +196,7 @@ export function ClipFramePicker({ controller, view, clip }: { controller: Sessio
         <p className="text-xs text-slate-400">還沒連結這段的影片，不知道畫面大小：「填滿畫面」要先連結影片。</p>
       ) : null}
       {empty ? <BackdropChoice controller={controller} view={view} label="空的地方放什麼（整支影片一起換）" panel /> : null}
-      <FollowClip controller={controller} view={view} clip={clip} />
+      {clip.side ? null : <FollowClip controller={controller} view={view} clip={clip} />}
       <SteadyChoice controller={controller} view={view} clip={clip} />
       <SlowZoomChoice controller={controller} clip={clip} />
       <details className="rounded-xl bg-slate-800/50 px-3 text-sm" data-testid="frame-adjust">

@@ -2,11 +2,13 @@ import type { GraderPool } from "./colorGl";
 import { CutoutSupply } from "./cutoutFrames";
 import { rasterSource } from "./frames";
 import { rasterizeImage, releaseCanvas, type Raster } from "./image";
+import { LayerPictures } from "./layerPictures";
 import type { LinkedMedia } from "./library";
-import { isCutOut, segmentIndexAt, sourceTimeAt, type VisualSegment } from "./plan";
+import { isCutOut, segmentIndexAt, sourceTimeAt, type SideView, type VisualSegment } from "./plan";
 import type { Size } from "./placement";
 import { PreviewCutout } from "./previewCutout";
-import { shownMoment } from "./shownFrame";
+import { elementSource, type PictureElement } from "./shownFrame";
+import { panelOf, sidePicture, sideStill } from "./sidePicture";
 import { settledAt, Stage, steadied, stillZoom, type FrameSource, type StageProject } from "./stage";
 import { heldTransitionAt, needsPrevious } from "./transitions";
 
@@ -20,26 +22,16 @@ export const CPU_PREVIEW_INTERVAL_MS = 100;
  * 還是最多隔這麼久就重畫一次：手機把網頁放到背景時可能清掉畫布，不重畫的話那一段會一直是空的。
  */
 const SAME_FRAME_MS = 1000;
+/** 並排的其他格還沒讀好時，播放中最多等這麼久（先留著上一張），再久就先畫好了的那幾格，不要整個畫面卡住。 */
+const BESIDE_WAIT_MS = 300;
+/** 播放時提早幾秒把下一段並排的其他畫面讀好：輪到它時才開始讀的話，那一格會先空一下。 */
+const BESIDE_AHEAD_SECONDS = 1.5;
 
 /** 顯示大小（CSS 像素）換成畫布像素：照螢幕的密度，但總數不超過 limit。 */
 export function previewPixels(box: Size, limit: number): Size {
   const ratio = Math.min(3, window.devicePixelRatio || 1);
   const scale = Math.min(ratio, Math.sqrt(limit / Math.max(1, box.width * box.height)));
   return { width: Math.max(1, Math.round(box.width * scale)), height: Math.max(1, Math.round(box.height * scale)) };
-}
-
-type PictureElement = HTMLVideoElement | HTMLImageElement;
-
-/** <video>、<img> 目前的畫面；還沒讀好、正在跳轉時是 null。 */
-export function elementSource(element: PictureElement | null): FrameSource | null {
-  if (!element) return null;
-  const video = element instanceof HTMLVideoElement;
-  const width = video ? element.videoWidth : element.naturalWidth;
-  const height = video ? element.videoHeight : element.naturalHeight;
-  const ready = video ? element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !element.seeking : element.complete;
-  if (!ready || !width || !height) return null;
-  // 同一個 <img> 會換著顯示不同的照片：用現在真的顯示的那個網址分辨是哪一張。
-  return { width, height, ...(video ? { moment: shownMoment(element) } : { still: element.currentSrc }), draw: (ctx, rect) => ctx.drawImage(element, rect.x, rect.y, rect.width, rect.height) };
 }
 
 /** 影片或照片某一刻的靜止畫面。影音函式庫用到才下載：不用這種轉場的人不必多等。 */
@@ -78,17 +70,22 @@ export class PreviewStage {
   private stageKey = "";
   private lastIndex = -1;
   private lastPaint = 0;
-  /** 畫布上現在是哪一段的哪一格；還會自己變的（正在轉場、去背還在算）是 null。 */
+  /** 畫布上現在是哪一段；空隙是 null。 */
+  private lastSegment: VisualSegment | null = null;
+  /** 是它的哪一格；還會自己變的（正在轉場、去背還在算）是 null。 */
   private painted: { stage: Stage; segment: VisualSegment; at: unknown } | null = null;
   /** 留著的是哪一段的最後一格、正在解哪一段的。 */
   private held: string | null = null;
   private grabbing: string | null = null;
   private disposed = false;
   private readonly cutout: PreviewCutout;
+  /** 並排的其他格的畫面從哪裡來。 */
+  private readonly beside: LayerPictures;
 
-  /** onReady：前一段的最後一格解好了、去背算好了，停住時請再畫一次。 */
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly graders: GraderPool, private readonly onReady: () => void) {
+  /** host：看不見的 <video> 放在哪個元素裡。onReady：前一段的最後一格解好了、去背算好了、並排的其他格讀好了，停住時請再畫一次。 */
+  constructor(private readonly canvas: HTMLCanvasElement, host: HTMLElement, private readonly graders: GraderPool, private readonly onReady: () => void) {
     this.cutout = new PreviewCutout(onReady);
+    this.beside = new LayerPictures(host, graders, onReady);
   }
 
   paint(frame: PreviewFrame): void {
@@ -112,12 +109,15 @@ export class PreviewStage {
       stage.hold(this.canvas);
       this.held = wanted;
     }
-    const shown = frame.expected ? elementSource(frame.element) : null;
-    if (frame.expected && !shown) return;
-    const now = shown && segment && settledAt(segment, time, 1 / project.fps) ? { stage, segment, at: shown.still ?? shown.moment } : null;
+    const own = frame.expected ? elementSource(frame.element) : null;
+    if (frame.expected && !own) return;
+    const arranged = this.arrange(frame, index, own, stage.size);
+    if (arranged === "waiting") return;
+    const at = arranged ? arranged.at : own?.still ?? own?.moment;
+    const now = at !== undefined && segment && settledAt(segment, time, 1 / project.fps) ? { stage, segment, at } : null;
     if (frame.playing && now && this.painted?.stage === stage && this.painted.segment === segment && this.painted.at === now.at
       && performance.now() - this.lastPaint < SAME_FRAME_MS) return;
-    const picture = shown && segment ? steadied(segment, shown, frame.media) : shown;
+    const picture = arranged ? arranged.picture : own && segment ? steadied(segment, own, frame.media) : own;
     const source = picture && segment ? this.cutout.dress(segment, picture, { media: frame.media, box: stage.size, use: "main", playing: frame.playing }) : picture;
     if (source === "waiting") return;
     if (wanted && this.held !== wanted && heldTransitionAt(segment!.transitions, time - segment!.start, 1 / project.fps)) {
@@ -129,17 +129,59 @@ export class PreviewStage {
     this.canvas.dataset.cutout = !segment || !isCutOut(segment) ? "none" : segment.person && !source?.person ? "waiting" : "done";
     this.painted = now;
     this.lastIndex = index;
+    this.lastSegment = segment;
     this.lastPaint = performance.now();
+  }
+
+  /** 停止播放：並排的其他格也停在現在這一格。 */
+  stop(): void {
+    this.beside.stop();
   }
 
   dispose(): void {
     this.disposed = true;
     this.cutout.dispose();
+    this.beside.dispose();
     this.stage?.dispose();
     this.stage = null;
     this.painted = null;
+    this.lastSegment = null;
     this.held = null;
     releaseCanvas(this.canvas);
+  }
+
+  /**
+   * 並排的這一段現在排好的樣子（own 是播放器給的、這一段自己的畫面）；不是並排是 null。at：每一格現在各是哪一張，都沒變就不用重畫。
+   * waiting：其他格還在讀，先留著畫布上那一張。播放時快輪到的下一段，也先把它的其他格讀好、跳到開頭。
+   */
+  private arrange(frame: PreviewFrame, index: number, own: FrameSource | null, box: Size): { at: string | undefined; picture: FrameSource } | "waiting" | null {
+    const { segments, media, project, time, playing } = frame;
+    const segment = segments[index];
+    const used = new Set<string>();
+    const read = (one: VisualSegment, side: SideView, moment: { time: number; playing: boolean }) => {
+      const panel = panelOf(one, side, media, project);
+      const sources = panel.cells.map((cell, position) => {
+        if (position === side.own) return own && steadied(cell.segment, own, media);
+        const linked = media.get(cell.segment.assetId);
+        if (!linked) return null;
+        const slot = `${one.clipId}|${position}`;
+        used.add(slot);
+        return this.beside.at(slot, cell.segment, linked, { ...moment, fps: project.fps, box });
+      });
+      return { side, panel, sources };
+    };
+    const now = segment?.side ? read(segment, segment.side, { time, playing }) : null;
+    const next = segments[index + 1];
+    if (playing && next?.side && next.start - time < BESIDE_AHEAD_SECONDS) read(next, next.side, { time: next.start, playing: false });
+    this.beside.keep((slot) => used.has(slot));
+    if (!now) return null;
+    const { side, panel, sources } = now;
+    if (sources.includes("waiting") && this.lastSegment === segment && (!playing || performance.now() - this.lastPaint < BESIDE_WAIT_MS)) return "waiting";
+    const ready = sources.map((source) => (source === "waiting" ? null : source));
+    const marks = ready.map((source) => source?.still ?? source?.moment);
+    const at = marks.includes(undefined) ? undefined : marks.join("|");
+    const still = ready.every((source) => source?.still !== undefined) ? at : undefined;
+    return { at, picture: sidePicture(side, panel, ready, project, time, still) };
   }
 
   /** 大小或專案設定變了才重建。 */
@@ -160,15 +202,21 @@ export class PreviewStage {
   private async grab(key: string, previous: VisualSegment, frame: PreviewFrame): Promise<void> {
     if (this.grabbing === key) return;
     this.grabbing = key;
-    const linked = frame.media.get(previous.assetId);
-    const step = 1 / frame.project.fps;
+    const { media, project } = frame;
+    const step = 1 / project.fps;
     const time = previous.end - step;
-    const cutouts = new CutoutSupply(frame.media, this.canvas, "main");
-    let raster: Raster | null = null;
+    const cutouts = new CutoutSupply(media, this.canvas, "main");
+    const rasters: Raster[] = [];
+    const still = async (segment: VisualSegment): Promise<FrameSource | null> => {
+      const linked = media.get(segment.assetId);
+      const raster = linked ? await grabStill(linked, segment, time, step, this.canvas) : null;
+      if (!raster) return null;
+      rasters.push(raster);
+      return steadied(segment, rasterSource(raster), media);
+    };
     let source: FrameSource | null = null;
     try {
-      raster = linked ? await grabStill(linked, previous, time, step, this.canvas) : null;
-      const plain = raster && steadied(previous, rasterSource(raster), frame.media);
+      const plain = await (previous.side ? sideStill(previous, previous.side, media, project, time, still) : still(previous));
       source = plain && (await cutouts.dress(previous, plain).catch(() => plain));
     } catch {
       // 解不出來（例如檔案被系統清掉）：前一段當成黑畫面，不讓預覽整個停住。
@@ -181,7 +229,7 @@ export class PreviewStage {
       this.grabbing = null;
       this.onReady();
     }
-    releaseCanvas(raster?.canvas ?? null);
+    rasters.forEach(({ canvas }) => releaseCanvas(canvas));
     cutouts.release();
   }
 }

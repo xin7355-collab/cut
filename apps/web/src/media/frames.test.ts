@@ -103,6 +103,14 @@ describe("reverseFrames：倒著播", () => {
     await reader.close();
   });
 
+  it("並排的好幾支一起倒著播：記憶體大家分著用，一批就少解幾格", async () => {
+    const { sink, calls } = fakeSink();
+    const reader = reverseFrames(sink, range(1, 20).reverse(), { width: 1920, height: 1080 }, box, 1, 2);
+    await reader.next();
+    expect(calls[0]).toHaveLength(4);
+    await reader.close();
+  });
+
   it("解不出來的格（影片開頭之前）是 null，其他格不會錯位", async () => {
     const { sink } = fakeSink();
     const reader = reverseFrames(sink, [2, 1, -1, -2], { width: 640, height: 360 }, box, 1);
